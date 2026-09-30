@@ -103,6 +103,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     const projects = await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(projects.status, 200);
     assert.deepEqual(await projects.json(), { projects: [
+      { repoId: "inbox", name: "Inbox", branch: "main" },
       { repoId: "repo_1", name: "Ctx", branch: "phone-project-picker" },
       { repoId: "repo_2", name: "Voice", branch: null },
     ] });
@@ -132,6 +133,63 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     await service.update({ resetPin: true });
     const revoked = await fetch(`http://127.0.0.1:${port}/api/session`, { headers: { authorization: `Bearer ${token}` } });
     assert.equal(revoked.status, 401);
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Phone Bridge lists the default inbox and lands a call without a project on it", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-inbox-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+  const managerRepoIds: string[] = [];
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [
+      { repoId: "inbox", kind: "inbox", name: "Inbox", branch: "main", repoRoot: "/private/inbox" },
+      { repoId: "repo_1", kind: "repo", name: "Ctx", branch: "phone-project-picker", repoRoot: "/private/ctx" },
+    ] } as never,
+    runService: {
+      subscribe() { return () => {}; },
+      async sendManagerDesk(input: { repoId: string }) { managerRepoIds.push(input.repoId); return { id: "run_1" }; },
+    } as never,
+    speechService: {
+      async startStream() {},
+      pushStreamChunk() {},
+      async endStream() { return { text: "现在项目怎么样", provider: "fake", model: "fake" }; },
+      async cancelStream() {},
+    },
+    phoneSynthesis: { async prepare() {}, async synthesizeStream() {} },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+    const projects = await fetch(`http://127.0.0.1:${port}/api/projects`, { headers: { authorization: `Bearer ${token}` } });
+    assert.deepEqual(await projects.json(), { projects: [
+      { repoId: "inbox", name: "Inbox", branch: "main" },
+      { repoId: "repo_1", name: "Ctx", branch: "phone-project-picker" },
+    ] });
+
+    const url = `ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`;
+    await runDialCall(url, { type: "call:start" });
+    await waitForIdleCall(service);
+    assert.deepEqual(managerRepoIds, ["inbox"], "a call without a project targets the default inbox");
+
+    await runDialCall(url, { type: "call:start", repoId: "inbox" });
+    await waitForIdleCall(service);
+    assert.deepEqual(managerRepoIds, ["inbox", "inbox"], "the inbox stays callable when selected explicitly");
+
+    const unavailable = await runDialCall(url, { type: "call:start", repoId: "repo_missing" });
+    assert.ok(unavailable.some((message) => message.type === "call:error" && String(message.message).includes("no longer available")));
+    assert.deepEqual(managerRepoIds, ["inbox", "inbox"], "an unknown project never reaches the Manager desk");
   } finally {
     await service.stop();
   }
@@ -269,6 +327,32 @@ async function unusedPort(): Promise<number> {
   const port = address.port;
   await new Promise<void>((resolve) => server.close(() => resolve()));
   return port;
+}
+
+function runDialCall(url: string, start: Record<string, unknown>): Promise<Array<Record<string, unknown>>> {
+  return new Promise((resolve, reject) => {
+    const socket = new WebSocket(url);
+    const messages: Array<Record<string, unknown>> = [];
+    const timer = setTimeout(() => { socket.close(); reject(new Error("Timed out waiting for phone dial flow")); }, 3_000);
+    socket.on("open", () => socket.send(JSON.stringify(start)));
+    socket.on("message", (data, isBinary) => {
+      if (isBinary) return;
+      const message = JSON.parse(data.toString()) as Record<string, unknown>;
+      messages.push(message);
+      if (message.type === "call:status" && message.state === "listening") socket.send(JSON.stringify({ type: "audio:turn_end" }));
+      if (message.type === "call:status" && message.state === "thinking") socket.close();
+      if (message.type === "call:error") socket.close();
+    });
+    socket.on("close", () => { clearTimeout(timer); resolve(messages); });
+    socket.on("error", reject);
+  });
+}
+
+async function waitForIdleCall(service: PhoneBridgeService): Promise<void> {
+  for (let attempt = 0; attempt < 50 && service.status().activeCall; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  assert.equal(service.status().activeCall, false, "the previous call released the single live socket");
 }
 
 function runNewChatCall(url: string, repoId: string): Promise<Array<Record<string, unknown>>> {
