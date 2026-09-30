@@ -38,6 +38,8 @@ import {
   type AskMainAgentInput,
   messageTaskOwnerTool,
   type MessageTaskOwnerInput,
+  mentionTaskAgentTool,
+  type MentionTaskAgentInput,
   assignAgentWorkTool,
   createAgentTool,
   createProjectTool,
@@ -1107,7 +1109,9 @@ export class TaskRunService {
     const parentContext = await this.parentLaneContext(taskId, DIRECT_PARENT_MESSAGE_COUNT, DIRECT_PARENT_CONTEXT_MAX, mention.agentId);
     const stageInstructions = [
       invitedBy
-        ? `${invitedBy}, the owning Agent of this task, mentioned you in the main conversation. Reply directly to that message.`
+        ? (invitedBy === "Manager"
+          ? "Manager mentioned you on this task for a review. Reply directly to that message."
+          : `${invitedBy}, the owning Agent of this task, mentioned you in the main conversation. Reply directly to that message.`)
         : "The user mentioned you in the main conversation of this task. Reply directly to that message.",
       "",
       "Mentioning message:",
@@ -1482,6 +1486,70 @@ export class TaskRunService {
       taskId: task.id,
       title: task.title,
       status: delivery,
+      reason: input.reason,
+      deliveredAt: new Date().toISOString(),
+    });
+  }
+
+  private async executeMentionTaskAgent(context: ToolContext, input: MentionTaskAgentInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (!isDeskTaskId(active.taskId)) throw new Error("Only Manager can mention an Agent on another task.");
+    if (isDeskTaskId(input.taskId)) throw new Error("Desk is not a construction task.");
+    const currentRepoId = await this.repoIdForRun(active.taskId);
+    const task = await this.projectService.getTask(input.taskId);
+    if (task.repoId !== currentRepoId) throw new Error("Task is not in this project.");
+    if (task.status === "accepted" || task.status === "abandoned") {
+      throw new Error(`Task is ${task.status} and cannot be messaged.`);
+    }
+    const runs = await this.workflowService.listTaskAgentRuns(task.id);
+    const latestMain = runs.filter((run) => run.lane === "main").at(-1) ?? null;
+    if (!latestMain) throw new Error("Start the task before mentioning Agents.");
+
+    const roster = (await this.agentService.listAgents()).filter((agent) => agent.status === "active");
+    const agent = roster.find((candidate) => candidate.id === input.agentId);
+    if (!agent) throw new Error(`Agent ${input.agentId} is not on the active roster.`);
+    if (agent.id === task.ownerAgentId) {
+      throw new Error(`Agent ${agent.name} is the owning Agent of this task; use message_task_owner to message the owner.`);
+    }
+    if (agent.id === MANAGER_AGENT_ID) {
+      throw new Error("Manager cannot mention itself on a construction task.");
+    }
+    const livePair = this.livePair(task.id);
+    if (livePair && livePair.agentId === agent.id) {
+      throw new Error(`${agent.name} is already watching as Pair.`);
+    }
+
+    const mention: AgentMention = {
+      agentId: agent.id,
+      name: agent.name,
+      ...(input.runtimeOverride ? { runtimeOverride: input.runtimeOverride } : {}),
+    };
+
+    const mentionMessage = input.reason
+      ? `[Reason: ${input.reason}]\n\n${input.message}`
+      : input.message;
+
+    await this.mentionDirectRun(task.id, mention, mentionMessage, "Manager");
+
+    const directRuns = (await this.workflowService.listTaskAgentRuns(task.id)).filter(
+      (run) => run.lane === "direct" && run.agent.agentId === agent.id,
+    );
+    const directRun = directRuns.at(-1);
+
+    await this.recordAndEmit(active, {
+      taskId: active.taskId,
+      kind: "status",
+      status: "running",
+      message: `Mentioned @${agent.name} on task ${task.title}.`,
+    });
+
+    return JSON.stringify({
+      taskId: task.id,
+      title: task.title,
+      agentId: agent.id,
+      agentName: agent.name,
+      runId: directRun?.id ?? null,
+      status: directRun?.status ?? "started",
       reason: input.reason,
       deliveredAt: new Date().toISOString(),
     });
@@ -4455,6 +4523,7 @@ ${message}`;
       ...(desk ? [
         readTaskTranscriptTool((input, ctx) => this.executeReadTaskTranscript(ctx, input)),
         messageTaskOwnerTool((input, ctx) => this.executeMessageTaskOwner(ctx, input)),
+        mentionTaskAgentTool((input, ctx) => this.executeMentionTaskAgent(ctx, input)),
         setSupervisorModeTool((input, ctx) => this.executeSetSupervisorMode(ctx, input)),
       ] : []),
       showImageTool((input, ctx) => this.executeShowImage(ctx, input)),

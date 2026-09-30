@@ -444,6 +444,145 @@ test("message_task_owner rejects desk, other projects, terminal, and unstarted t
   await runService.shutdown();
 });
 
+test("Manager can mention another Agent on a construction task for a direct review", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-mention-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const service = new FakeOpenCodeRun();
+    services.push(service);
+    return service;
+  }));
+
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Watch the floor", runtimeTarget: DEFAULT_TARGET });
+  const manager = services[0]!;
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Reviewable task", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[1]!;
+
+  // Verify non-Manager (e.g. task owner) cannot call mention_task_agent via tool
+  await assert.rejects(
+    () => owner.starts[0]!.toolSession!.invoke("mention_task_agent", { taskId: task.id, agentId: "agent_builder", message: "Review this" }),
+    /Unknown tool/,
+  );
+
+  owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "Finished initial implementation.", delta: "Finished initial implementation." });
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(() => {
+    const live = (runService as unknown as { liveMain(id: string): { sessionIdle: boolean; idleHandling: boolean; sendingFollowup: boolean } | null }).liveMain(task.id);
+    return Boolean(live && live.sessionIdle && !live.idleHandling && !live.sendingFollowup);
+  });
+
+  const managerTools = manager.starts[0]?.toolSession;
+  assert.ok(managerTools);
+  const result = await managerTools.invoke("mention_task_agent", {
+    taskId: task.id,
+    agentId: "agent_builder",
+    message: "Please review the security and architecture.",
+    reason: "Security check",
+  });
+
+  const parsed = JSON.parse(result);
+  assert.equal(parsed.taskId, task.id);
+  assert.equal(parsed.agentId, "agent_builder");
+  assert.equal(parsed.status, "running");
+  assert.equal(parsed.reason, "Security check");
+
+  // Check direct run was created on the task with invitedBy: "Manager"
+  const runs = await runService.listTaskAgentRuns(task.id);
+  const directRun = runs.find((run) => run.lane === "direct" && run.agent.agentId === "agent_builder");
+  assert.ok(directRun);
+  assert.equal(directRun.invitedBy, "Manager");
+
+  // Check the direct run prompt received by Builder
+  await waitFor(() => services.length >= 3);
+  const reviewer = services[2]!;
+  await waitFor(() => reviewer.prompts.length > 0);
+  assert.match(reviewer.prompts[0]!.prompt, /Manager mentioned you on this task for a review/);
+  assert.match(reviewer.prompts[0]!.prompt, /\[Reason: Security check\]/);
+  assert.match(reviewer.prompts[0]!.prompt, /Please review the security and architecture/);
+  assert.match(reviewer.prompts[0]!.prompt, /Finished initial implementation/);
+
+  // Check that the direct run events include the initial mention message
+  const directEvents = await runService.listRunEvents(directRun.id);
+  const mentionEvent = directEvents.find((event) => event.kind === "followup" && event.payload.source === "direct-mention");
+  assert.ok(mentionEvent);
+  assert.match(String(mentionEvent.payload.message), /\[Reason: Security check\]/);
+  assert.match(String(mentionEvent.payload.message), /Please review the security and architecture/);
+
+  await runService.shutdown();
+});
+
+test("mention_task_agent rejects desk, unstarted, terminal, foreign, unknown, self, and owner", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-mention-reject-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.sendManagerDesk({ repoId: preflight.repoId, message: "Watch the floor", runtimeTarget: DEFAULT_TARGET });
+  const tools = fake.starts[0]?.toolSession;
+  assert.ok(tools);
+  const deskId = deskTaskId(preflight.repoId);
+
+  // Reject desk
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: deskId, agentId: "agent_builder", message: "Hi" }),
+    /Desk is not a construction task/,
+  );
+
+  // Reject unstarted task
+  const queued = await projectService.createTask({ repoId: preflight.repoId, title: "Queued never started", checkCommand: "" });
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: queued.id, agentId: "agent_builder", message: "Review" }),
+    /Start the task before mentioning Agents/,
+  );
+
+  // Reject foreign repo
+  const otherRepo = makeRepo();
+  const other = await projectService.selectRepository(otherRepo);
+  const foreign = await projectService.createTask({ repoId: other.repoId, title: "Other project", checkCommand: "" });
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: foreign.id, agentId: "agent_builder", message: "Review" }),
+    /not in this project/,
+  );
+
+  // Start task
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Active task", checkCommand: "" });
+  await runService.runTask(task.id);
+
+  // Reject unknown agent
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: task.id, agentId: "agent_nonexistent", message: "Review" }),
+    /not on the active roster/,
+  );
+
+  // Reject task owner (should use message_task_owner)
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: task.id, agentId: "agent_generalist", message: "Review" }),
+    /is the owning Agent of this task; use message_task_owner/,
+  );
+
+  // Reject Manager mentioning itself
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: task.id, agentId: "agent_manager", message: "Review" }),
+    /Manager cannot mention itself/,
+  );
+
+  // Reject accepted / terminal task
+  fake.emit({ kind: "idle", sessionId: fake.sessions[1] ?? fake.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+  await runService.acceptDelivery(task.id, { skipCheck: true });
+  await assert.rejects(
+    tools.invoke("mention_task_agent", { taskId: task.id, agentId: "agent_builder", message: "Too late" }),
+    /accepted and cannot be messaged/,
+  );
+
+  await runService.shutdown();
+});
+
 test("Manager can resume a parked owner with a Manager intervention", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-intervene-resume-"));

@@ -103,6 +103,11 @@ import {
   MESSAGE_TASK_OWNER_MESSAGE_MAX,
   MESSAGE_TASK_OWNER_REASON_MAX,
   parseMessageTaskOwnerInput,
+  mentionTaskAgentTool,
+  MENTION_TASK_AGENT_NAME,
+  MENTION_TASK_AGENT_MESSAGE_MAX,
+  MENTION_TASK_AGENT_REASON_MAX,
+  parseMentionTaskAgentInput,
   renameTaskTool,
   RENAME_TASK_NAME,
   saveClaimTool,
@@ -458,6 +463,56 @@ test("message_task_owner is a bounded main-lane Manager tool", () => {
   );
 });
 
+test("mention_task_agent is a bounded main-lane Manager tool", () => {
+  const tool = mentionTaskAgentTool(async () => "ok");
+  assert.equal(tool.name, MENTION_TASK_AGENT_NAME);
+  assert.deepEqual(selectTools([tool], context).map((item) => item.name), [MENTION_TASK_AGENT_NAME]);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "pair" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(
+    parseMentionTaskAgentInput({
+      taskId: " task_1 ",
+      agentId: " agent_qa ",
+      message: "  Review this change.  ",
+      reason: "  Security check.  ",
+      runtimeId: "pi",
+      providerId: "openai",
+      modelId: "gpt-5",
+    }),
+    {
+      taskId: "task_1",
+      agentId: "agent_qa",
+      message: "Review this change.",
+      reason: "Security check.",
+      runtimeOverride: {
+        runtimeId: "pi",
+        profileId: null,
+        model: { providerId: "openai", modelId: "gpt-5" },
+        reasoningEffort: null,
+      },
+    },
+  );
+  assert.deepEqual(
+    parseMentionTaskAgentInput({ taskId: "task_1", agentId: "agent_qa", message: "Review this change." }),
+    { taskId: "task_1", agentId: "agent_qa", message: "Review this change.", reason: null },
+  );
+  assert.throws(() => parseMentionTaskAgentInput({}), /taskId required/);
+  assert.throws(() => parseMentionTaskAgentInput({ taskId: "task_1" }), /agentId required/);
+  assert.throws(() => parseMentionTaskAgentInput({ taskId: "task_1", agentId: "agent_qa" }), /message is required/);
+  assert.throws(() => parseMentionTaskAgentInput({ taskId: "task_1", agentId: "agent_qa", message: "   " }), /message is required/);
+  assert.throws(
+    () => parseMentionTaskAgentInput({ taskId: "task_1", agentId: "agent_qa", message: "a".repeat(MENTION_TASK_AGENT_MESSAGE_MAX + 1) }),
+    /exceeds 2000 characters/,
+  );
+  assert.throws(
+    () => parseMentionTaskAgentInput({ taskId: "task_1", agentId: "agent_qa", message: "Review.", reason: "a".repeat(MENTION_TASK_AGENT_REASON_MAX + 1) }),
+    /exceeds 400 characters/,
+  );
+});
+
 test("read_task_transcript is a bounded main-lane tool with task paging", () => {
   const tool = readTaskTranscriptTool(async () => "messages");
   assert.deepEqual(selectTools([tool], context).map((item) => item.name), [READ_TASK_TRANSCRIPT_NAME]);
@@ -615,6 +670,19 @@ test("run-service registers message_task_owner on the Manager desk tool list", (
   const deskExclusionStart = source.indexOf("...(desk ? [] : [");
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
   assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /messageTaskOwnerTool/);
+});
+
+test("run-service registers mention_task_agent on the Manager desk tool list", () => {
+  const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  assert.ok(deskToolsStart >= 0);
+  const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
+  const deskTools = source.slice(deskToolsStart, deskToolsEnd);
+  assert.match(deskTools, /mentionTaskAgentTool/);
+  assert.match(source, /executeMentionTaskAgent/);
+  const deskExclusionStart = source.indexOf("...(desk ? [] : [");
+  const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);
+  assert.doesNotMatch(source.slice(deskExclusionStart, deskExclusionEnd), /mentionTaskAgentTool/);
 });
 
 test("run-service registers set_supervisor_mode on the Manager desk tool list only", () => {

@@ -66,6 +66,11 @@ export const MESSAGE_TASK_OWNER_DESCRIPTION = "Send guidance to the owner of a c
 export const MESSAGE_TASK_OWNER_MESSAGE_MAX = 2000;
 export const MESSAGE_TASK_OWNER_REASON_MAX = 400;
 
+export const MENTION_TASK_AGENT_NAME = "mention_task_agent";
+export const MENTION_TASK_AGENT_DESCRIPTION = "Mention a roster Agent on a construction task in this project to start or resume a read-only direct review card. The mentioned Agent reviews the task worktree and recent context without interrupting or queuing the owning Agent. Same-project, non-terminal tasks with an active or started session only. Manager only.";
+export const MENTION_TASK_AGENT_MESSAGE_MAX = 2000;
+export const MENTION_TASK_AGENT_REASON_MAX = 400;
+
 export const ASK_MAIN_AGENT_NAME = "ask_main_agent";
 export const ASK_MAIN_AGENT_DESCRIPTION = "Raise a bounded question to the main Agent (driver). At most one question will be delivered at the next safe turn boundary after a main work turn. Use only when you see a bad assumption, missed risk, or cheaper path.";
 export const ASK_MAIN_AGENT_QUESTION_MAX = 800;
@@ -733,6 +738,76 @@ export function messageTaskOwnerTool(
       promptGuidelines: [
         "Use message_task_owner after inspect_task or read_task_transcript when the user asks you to steer, unblock, or correct in-progress work.",
         "The message is guidance from Manager, not a user order. It queues until a safe turn boundary if the owner is busy, or wakes an idle session. Do not poll the board or send autonomous interventions.",
+      ],
+    },
+  };
+}
+
+export interface MentionTaskAgentInput {
+  taskId: string;
+  agentId: string;
+  message: string;
+  reason: string | null;
+  runtimeOverride?: RuntimeTarget | null;
+}
+
+export function parseMentionTaskAgentInput(input: unknown): MentionTaskAgentInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as Record<string, unknown>
+    : {};
+  if (typeof record.taskId !== "string" || !record.taskId.trim()) throw new Error("taskId required");
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  const message = typeof record.message === "string" ? record.message.trim() : "";
+  if (!message) throw new Error("message is required");
+  if (message.length > MENTION_TASK_AGENT_MESSAGE_MAX) {
+    throw new Error(`message exceeds ${MENTION_TASK_AGENT_MESSAGE_MAX} characters limit`);
+  }
+  const reason = typeof record.reason === "string" ? record.reason.trim() : "";
+  if (reason.length > MENTION_TASK_AGENT_REASON_MAX) {
+    throw new Error(`reason exceeds ${MENTION_TASK_AGENT_REASON_MAX} characters limit`);
+  }
+  const runtimeOverride = parseRuntimeDefaults(record);
+  return {
+    taskId: record.taskId.trim(),
+    agentId: record.agentId.trim(),
+    message,
+    reason: reason || null,
+    ...(runtimeOverride ? { runtimeOverride } : {}),
+  };
+}
+
+export function mentionTaskAgentTool(
+  execute: (input: MentionTaskAgentInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: MENTION_TASK_AGENT_NAME,
+    description: MENTION_TASK_AGENT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        taskId: { type: "string", description: "Task id from list_tasks or inspect_task. Must belong to this project." },
+        agentId: { type: "string", description: "Active roster Agent id to mention for review (e.g. agent_builder, agent_qa)." },
+        message: { type: "string", description: `Guidance or review request for the mentioned Agent (max ${MENTION_TASK_AGENT_MESSAGE_MAX} characters).` },
+        reason: { type: "string", description: `Optional short reason for the review or intervention (max ${MENTION_TASK_AGENT_REASON_MAX} characters).` },
+        ...RUNTIME_OVERRIDE_PROPERTIES,
+      },
+      required: ["taskId", "agentId", "message"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseMentionTaskAgentInput,
+    execute: (input, context) => execute(input as MentionTaskAgentInput, context),
+    pi: {
+      label: "Mention task agent",
+      promptSnippet: "Mention an Agent on a construction task for a read-only review",
+      promptGuidelines: [
+        "Use mention_task_agent to bring any active roster Agent into a construction task for a read-only direct review card.",
+        "The direct conversation runs in the task worktree and does not interrupt or queue the owning Agent.",
+        "Optional runtimeId, profileId, providerId, modelId, and reasoningEffort override the runtime for this review only.",
       ],
     },
   };
