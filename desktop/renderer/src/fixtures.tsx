@@ -3065,6 +3065,23 @@ const catalog: FixtureSection[] = [
     files: ["Sidebar.tsx"],
     fixtures: [
       { id: "open", title: "Open", note: "4 agents ready", frame: "sidebar", render: () => <AgentDockFixture /> },
+      { id: "projects", title: "Sidebar projects", note: "compact project rows with selection", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} narrowSidebar projects={multiSidebarProjects} selectedTaskId={null} /> },
+      {
+        id: "projects-dark",
+        title: "Sidebar projects · dark theme",
+        note: "compact project rows with selection in dark theme",
+        width: 230,
+        frame: "sidebar",
+        render: () => (
+          <AgentDockFixture
+            openDock={false}
+            narrowSidebar
+            projects={multiSidebarProjects}
+            selectedTaskId={null}
+            appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }}
+          />
+        ),
+      },
       { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
       { id: "project-add-menu", title: "Project add menu", note: "menu on plus icon with new and open options", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openAddProjectMenu narrowSidebar /> },
       { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
