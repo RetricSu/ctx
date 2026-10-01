@@ -638,6 +638,7 @@ export class ProjectService {
       : null;
     const updated = {
       ...applyTaskStatus(task, status, this.isoNow(), issue),
+      ...(diffBaseHead !== task.baseHead ? { baseHead: diffBaseHead } : {}),
       ...(captured ? { diffLedger: captured } : {}),
     };
     state.tasks[taskId] = updated;
@@ -965,7 +966,12 @@ export class ProjectService {
    */
   async carryWorktreeChanges(sourceTaskId: string, targetWorktree: string): Promise<void> {
     const task = await this.requireTask(sourceTaskId);
-    const patch = await git(task.worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", task.baseHead, "--"]);
+    const state = await this.loadState();
+    const repo = state.repos[task.repoId];
+    const diffBaseHead = repo
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+      : task.baseHead;
+    const patch = await git(task.worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", diffBaseHead, "--"]);
     if (patch.trim()) {
       const temporary = await mkdtemp(path.join(os.tmpdir(), "ctx-handoff-"));
       const patchPath = path.join(temporary, "handoff.patch");
@@ -1680,7 +1686,12 @@ export class ProjectService {
   async getWorktreeFingerprint(taskId: string): Promise<string> {
     const task = await this.requireTask(taskId);
     await assertDirectory(task.worktreePath);
-    return computeWorktreeFingerprint(task.worktreePath, task.baseHead);
+    const state = await this.loadState();
+    const repo = state.repos[task.repoId];
+    const diffBaseHead = repo
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+      : task.baseHead;
+    return computeWorktreeFingerprint(task.worktreePath, diffBaseHead);
   }
 
   async captureDeliverySnapshot(taskId: string): Promise<CapturedDeliverySnapshot> {
@@ -1689,10 +1700,19 @@ export class ProjectService {
       throw new Error(`Task is ${task.status} and cannot capture delivery evidence.`);
     }
     await assertDirectory(task.worktreePath);
-    const snapshot = await collectDeliverySnapshot(task.worktreePath, task.baseHead, task.ctxInit === "pending");
+    const state = await this.loadState();
+    const repo = state.repos[task.repoId];
+    const diffBaseHead = repo
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+      : task.baseHead;
+    if (diffBaseHead !== task.baseHead) {
+      state.tasks[taskId] = { ...task, baseHead: diffBaseHead };
+      await this.saveState(state);
+    }
+    const snapshot = await collectDeliverySnapshot(task.worktreePath, diffBaseHead, task.ctxInit === "pending");
     return {
       taskId,
-      baseHead: task.baseHead,
+      baseHead: diffBaseHead,
       repositoryHead: await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => null),
       changedFiles: snapshot.changedFiles,
       diffStat: snapshot.diffStat,
@@ -1742,7 +1762,11 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (snapshot.taskId !== taskId || snapshot.baseHead !== task.baseHead) {
+    const repo = state.repos[task.repoId];
+    const diffBaseHead = repo
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+      : task.baseHead;
+    if (snapshot.taskId !== taskId || (snapshot.baseHead !== task.baseHead && snapshot.baseHead !== diffBaseHead)) {
       throw new Error("Delivery snapshot does not belong to this task baseline.");
     }
     const previous = state.deliveryReviews[taskId] ?? null;
@@ -1959,7 +1983,8 @@ export class ProjectService {
     state.deliveryReceipts[receipt.id] = receipt;
     state.tasks[taskId] = {
       ...applyTaskStatus(task, "accepted", receipt.acceptedAt, null),
-      ...(captured ? { diffLedger: captured } : {}),
+      ...(diffBaseHead !== task.baseHead ? { baseHead: diffBaseHead } : {}),
+      diffLedger: captured ?? task.diffLedger ?? null,
     };
     await this.saveState(state);
     return receipt;
@@ -2066,8 +2091,13 @@ export class ProjectService {
     const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
     const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot);
     const captured = await this.readLiveDiffLedger(task, source, diffBaseHead);
-    if (captured && (cold || !taskDiffLedgerPayloadEqual(task.diffLedger, captured))) {
-      state.tasks[taskId] = { ...task, diffLedger: captured };
+    const baseChanged = diffBaseHead !== task.baseHead;
+    if (captured && (cold || baseChanged || !taskDiffLedgerPayloadEqual(task.diffLedger, captured))) {
+      state.tasks[taskId] = {
+        ...task,
+        ...(baseChanged ? { baseHead: diffBaseHead } : {}),
+        diffLedger: captured,
+      };
       await this.saveState(state);
     }
 
@@ -2108,12 +2138,17 @@ export class ProjectService {
         dirty: false,
         frozen: true,
         capturedAt: null,
-        baseHead: task.baseHead,
+        baseHead: diffBaseHead,
         tipHead: null,
       };
     }
-    if (cold || !taskDiffLedgerPayloadEqual(task.diffLedger, captured)) {
-      state.tasks[taskId] = { ...task, diffLedger: captured };
+    const baseChanged = diffBaseHead !== task.baseHead;
+    if (cold || baseChanged || !taskDiffLedgerPayloadEqual(task.diffLedger, captured)) {
+      state.tasks[taskId] = {
+        ...task,
+        ...(baseChanged ? { baseHead: diffBaseHead } : {}),
+        diffLedger: captured,
+      };
       await this.saveState(state);
     }
     if (cold) return worktreeDiffSummaryFromLedger({ ...task, diffLedger: captured }, captured);
@@ -2163,31 +2198,128 @@ export class ProjectService {
   private async resolveTaskDiffBaseHead(task: TaskRecord, repoRoot: string): Promise<string> {
     if (path.resolve(task.worktreePath) === path.resolve(repoRoot)) return task.baseHead;
 
-    const primaryHead = await git(repoRoot, ["rev-parse", "--verify", "HEAD"])
-      .then((value) => value.trim())
-      .catch(() => "");
-    if (!primaryHead || primaryHead === task.baseHead) return task.baseHead;
-
     const taskHead = await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"])
       .then((value) => value.trim())
       .catch(() => "");
     if (!taskHead) return task.baseHead;
 
-    const primaryAdvancedFromBase = await git(repoRoot, [
-      "merge-base",
-      "--is-ancestor",
-      task.baseHead,
-      primaryHead,
-    ]).then(() => true).catch(() => false);
-    if (!primaryAdvancedFromBase) return task.baseHead;
+    const state = await this.loadState();
+    const repo = state.repos[task.repoId];
+    const preflightBranch = repo?.lastPreflight?.branch?.trim();
 
-    const taskContainsPrimary = await git(repoRoot, [
-      "merge-base",
-      "--is-ancestor",
-      primaryHead,
-      taskHead,
-    ]).then(() => true).catch(() => false);
-    return taskContainsPrimary ? primaryHead : task.baseHead;
+    const candidateRefs: string[] = [];
+
+    // 1. Primary repo HEAD
+    const primaryHead = await git(repoRoot, ["rev-parse", "--verify", "HEAD"])
+      .then((value) => value.trim())
+      .catch(() => "");
+    if (primaryHead) candidateRefs.push(primaryHead);
+
+    // 2. Preflight branch in local and remote
+    if (preflightBranch) {
+      candidateRefs.push(`refs/heads/${preflightBranch}`);
+      candidateRefs.push(`refs/remotes/origin/${preflightBranch}`);
+      candidateRefs.push(`refs/remotes/upstream/${preflightBranch}`);
+    }
+
+    // 3. Upstream of task branch in worktree (if configured)
+    const taskUpstream = await git(task.worktreePath, ["rev-parse", "--verify", "@{upstream}"])
+      .then((value) => value.trim())
+      .catch(() => "");
+    if (taskUpstream) candidateRefs.push(taskUpstream);
+
+    // 4. Standard default branches
+    candidateRefs.push(
+      "refs/heads/main",
+      "refs/remotes/origin/main",
+      "refs/heads/master",
+      "refs/remotes/origin/master",
+      "refs/remotes/origin/HEAD",
+    );
+
+    // 5. Look for rebase / pull --rebase finish targets in reflog
+    const reflogOutput = await git(task.worktreePath, [
+      "reflog",
+      "show",
+      "-n",
+      "30",
+      "--format=%gs",
+      task.branchName || "HEAD",
+    ]).catch(() => "");
+
+    const reflogShas = new Set<string>();
+    const rebaseFinishRegex = /(?:rebase|pull\s+--rebase)[^:]*\(finish\):.*onto\s+([0-9a-f]{40})/gi;
+    let match: RegExpExecArray | null;
+    while ((match = rebaseFinishRegex.exec(reflogOutput)) !== null) {
+      if (match[1]) reflogShas.add(match[1]);
+    }
+    if (reflogShas.size === 0) {
+      const headReflog = await git(task.worktreePath, [
+        "reflog",
+        "show",
+        "-n",
+        "30",
+        "--format=%gs",
+        "HEAD",
+      ]).catch(() => "");
+      while ((match = rebaseFinishRegex.exec(headReflog)) !== null) {
+        if (match[1]) reflogShas.add(match[1]);
+      }
+    }
+
+    for (const sha of reflogShas) {
+      const isAncestor = await git(task.worktreePath, ["merge-base", "--is-ancestor", sha, taskHead])
+        .then(() => true)
+        .catch(() => false);
+      if (!isAncestor) continue;
+
+      const branches = await git(task.worktreePath, ["branch", "-a", "--contains", sha])
+        .then((out) => out.split("\n").map((b) => b.replace(/^\*?\s+/, "").trim()).filter(Boolean))
+        .catch(() => []);
+      const isUpstream = branches.some((b) => b !== task.branchName && !b.startsWith("ctx/task-"));
+      if (isUpstream) {
+        candidateRefs.push(sha);
+      }
+    }
+
+    const candidateBases = new Set<string>();
+    if (task.baseHead) candidateBases.add(task.baseHead);
+
+    for (const ref of candidateRefs) {
+      const mb = await git(task.worktreePath, ["merge-base", ref, taskHead])
+        .then((value) => value.trim())
+        .catch(() => "");
+      if (mb) {
+        candidateBases.add(mb);
+      }
+    }
+
+    let bestBase = task.baseHead;
+    let baseIsAncestorOfHead = false;
+    if (task.baseHead) {
+      baseIsAncestorOfHead = await git(task.worktreePath, ["merge-base", "--is-ancestor", task.baseHead, taskHead])
+        .then(() => true)
+        .catch(() => false);
+    }
+
+    for (const candidate of candidateBases) {
+      if (!candidate) continue;
+      if (!bestBase || !baseIsAncestorOfHead) {
+        bestBase = candidate;
+        baseIsAncestorOfHead = true;
+        continue;
+      }
+      if (candidate === bestBase) continue;
+
+      const candidateIsDescendant = await git(task.worktreePath, ["merge-base", "--is-ancestor", bestBase, candidate])
+        .then(() => true)
+        .catch(() => false);
+      if (candidateIsDescendant) {
+        bestBase = candidate;
+      }
+    }
+
+    return bestBase;
   }
 
   async previewProjectFile(repoId: string, taskId: string | null, relativePath: string): Promise<ProjectFilePreview> {

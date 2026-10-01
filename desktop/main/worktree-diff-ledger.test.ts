@@ -122,6 +122,135 @@ test("task diff views use the advanced primary HEAD after a rebase", async () =>
   assert.equal(accepted.additions, beforeRebase.additions);
 });
 
+test("task diff summary resolves advanced base when rebased onto remote tracking branch with untouched primary", async () => {
+  const remote = mkdtempSync(path.join(os.tmpdir(), "ctx-remote-"));
+  git(remote, "init", "--bare");
+
+  const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-primary-"));
+  git(repo, "init");
+  writeFileSync(path.join(repo, "README.md"), "# repo\n");
+  git(repo, "add", "README.md");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
+  const primaryBranch = git(repo, "branch", "--show-current").trim() || "master";
+  git(repo, "remote", "add", "origin", remote);
+  git(repo, "push", "-u", "origin", primaryBranch);
+
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Remote rebased task",
+  });
+
+  // Task makes 1 small change
+  writeFileSync(path.join(task.worktreePath, "task.txt"), "task content\n");
+  git(task.worktreePath, "add", "task.txt");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task commit");
+
+  // Remote advances via another clone with 100 lines
+  const clone = mkdtempSync(path.join(os.tmpdir(), "ctx-clone-"));
+  git(clone, "clone", remote, ".");
+  writeFileSync(path.join(clone, "upstream.txt"), "upstream line 1\nupstream line 2\n");
+  git(clone, "add", "upstream.txt");
+  git(clone, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "upstream commit");
+  git(clone, "push");
+  const remoteHead = git(clone, "rev-parse", "HEAD").trim();
+
+  // Task fetches and rebases onto origin/primaryBranch in its worktree
+  // Notice: primary repo (repoRoot) is NOT touched!
+  git(task.worktreePath, "fetch", "origin");
+  git(task.worktreePath, "rebase", `origin/${primaryBranch}`);
+
+  const summary = await service.listWorktreeDiffSummary(preflight.repoId, task.id);
+  assert.equal(summary.baseHead, remoteHead);
+  assert.equal(summary.changed, 1);
+  assert.equal(summary.additions, 1);
+  assert.equal(summary.deletions, 0);
+
+  const stored = await service.getTask(task.id);
+  assert.equal(stored.baseHead, remoteHead);
+  assert.deepEqual(stored.diffLedger?.files?.map((f) => f.path), ["task.txt"]);
+});
+
+test("task diff summary uses merge base when primary HEAD moves beyond the rebase point", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Rebased then primary moved",
+  });
+
+  writeFileSync(path.join(task.worktreePath, "task.txt"), "task change\n");
+  git(task.worktreePath, "add", "task.txt");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task work");
+
+  // Upstream commit 1
+  writeFileSync(path.join(repo, "upstream1.txt"), "upstream 1\n");
+  git(repo, "add", "upstream1.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "upstream work 1");
+  const upstream1Head = git(repo, "rev-parse", "HEAD").trim();
+  const primaryBranch = git(repo, "branch", "--show-current").trim();
+
+  // Task rebases onto upstream 1
+  git(task.worktreePath, "rebase", primaryBranch);
+
+  // Upstream advances again with commit 2
+  writeFileSync(path.join(repo, "upstream2.txt"), "upstream 2\n");
+  git(repo, "add", "upstream2.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "upstream work 2");
+
+  // Diff summary should resolve baseHead to upstream1Head (the merge base), NOT fall back to initial baseHead!
+  const summary = await service.listWorktreeDiffSummary(preflight.repoId, task.id);
+  assert.equal(summary.baseHead, upstream1Head);
+  assert.equal(summary.changed, 1);
+  assert.equal(summary.additions, 1);
+  assert.equal(summary.deletions, 0);
+
+  const tree = await service.listProjectFileTree(preflight.repoId, task.id);
+  assert.equal(tree.stats.changed, 1);
+  assert.deepEqual(tree.entries.map((e) => e.name), ["task.txt"]);
+});
+
+test("task diff summary retains all task changes after interactive squash within the branch", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Interactive squashed task",
+  });
+
+  writeFileSync(path.join(task.worktreePath, "file1.txt"), "file 1 content\n");
+  git(task.worktreePath, "add", "file1.txt");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task commit 1");
+
+  writeFileSync(path.join(task.worktreePath, "file2.txt"), "file 2 content\n");
+  git(task.worktreePath, "add", "file2.txt");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task commit 2");
+
+  // Squash commit 2 into commit 1 via interactive rebase
+  execFileSync("git", ["rebase", "-i", "HEAD~2"], {
+    cwd: task.worktreePath,
+    env: {
+      ...process.env,
+      GIT_EDITOR: "true",
+      GIT_SEQUENCE_EDITOR: 'sed -i -e "2s/pick/fixup/"',
+    },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+
+  const summary = await service.listWorktreeDiffSummary(preflight.repoId, task.id);
+  assert.equal(summary.baseHead, task.baseHead);
+  assert.equal(summary.changed, 2);
+  assert.equal(summary.additions, 2);
+  assert.equal(summary.deletions, 0);
+
+  const tree = await service.listProjectFileTree(preflight.repoId, task.id);
+  assert.equal(tree.stats.changed, 2);
+  assert.deepEqual(tree.entries.map((e) => e.name).sort(), ["file1.txt", "file2.txt"]);
+});
+
 test("legacy ledger without files shows counts, empty tree, and note", async () => {
   const repo = makeRepo();
   const service = makeService();
