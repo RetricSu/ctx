@@ -9,7 +9,7 @@ export const PHONE_PWA_MANIFEST = JSON.stringify({
 });
 
 export const PHONE_PWA_SERVICE_WORKER = `
-const CACHE = "ctx-manager-phone-v9";
+const CACHE = "ctx-manager-phone-v10";
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"])).then(() => self.skipWaiting())));
 self.addEventListener("activate", event => event.waitUntil(Promise.all([
   caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("ctx-manager-phone-") && key !== CACHE).map(key => caches.delete(key)))),
@@ -1069,7 +1069,13 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       if(speaker==="manager")activeAgentCaption=row; else activeAgentCaption=null;
     }
     const body=row.querySelector("p");
-    body.textContent=append?body.textContent+text:text;
+    if(append&&body.textContent){
+      const prev=body.textContent;
+      const needsSpace=/[A-Za-z0-9.,!?;:]$/.test(prev)&&/^[A-Za-z0-9]/.test(text);
+      body.textContent=prev+(needsSpace?" ":"")+text;
+    } else {
+      body.textContent=text;
+    }
     requestAnimationFrame(()=>{captions.scrollTop=captions.scrollHeight;});
   };
   const stateCopy={

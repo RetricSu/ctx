@@ -1616,7 +1616,7 @@ export type TaskRunEvent = TaskRunEventIdentity & (
   | { kind: "status"; status: TaskStatus; message: string }
   | { kind: "task-renamed"; title: string; label?: TaskLabel }
   | { kind: "task-deleted" }
-  | { kind: "text"; sessionId: string; text: string }
+  | { kind: "text"; sessionId: string; text: string; delta?: string | undefined }
   | { kind: "image"; attachment: ImageAttachmentMetadata; caption: string | null }
   | { kind: "text-preview"; name: string; content: string; caption: string | null; truncated: boolean }
   | {

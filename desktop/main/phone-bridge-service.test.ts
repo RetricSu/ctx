@@ -6,7 +6,7 @@ import path from "node:path";
 import test from "node:test";
 import { WebSocket } from "ws";
 import { deskTaskId, type TaskRunEvent } from "../shared/ipc.js";
-import { PhoneBridgeService } from "./phone-bridge-service.js";
+import { extractTextDelta, PhoneBridgeService } from "./phone-bridge-service.js";
 
 test("Phone Bridge authenticates a PWA call and carries speech through Manager Desk", async () => {
   const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
@@ -317,6 +317,109 @@ test("Phone Bridge acquires power blocker when listening and releases it on stop
   await service.stop();
   assert.equal(acquired, 2);
   assert.equal(released, 2);
+});
+
+test("extractTextDelta extracts incremental deltas from cumulative and delta events", () => {
+  const state = { lastRecordId: null, lastRecordText: "" };
+  assert.equal(extractTextDelta({ kind: "text", text: "Done. ", recordId: "rec1", delta: "Done. " }, state), "Done. ");
+  assert.equal(extractTextDelta({ kind: "text", text: "Done. The tests passed.", recordId: "rec1", delta: "The tests passed." }, state), "The tests passed.");
+
+  const state2 = { lastRecordId: null, lastRecordText: "" };
+  assert.equal(extractTextDelta({ kind: "text", text: "Done. ", recordId: "rec1" }, state2), "Done. ");
+  assert.equal(extractTextDelta({ kind: "text", text: "Done. The tests passed.", recordId: "rec1" }, state2), "The tests passed.");
+
+  // New recordId after a tool call
+  assert.equal(extractTextDelta({ kind: "text", text: "Next answer.", recordId: "rec2" }, state2), "Next answer.");
+  assert.equal(extractTextDelta({ kind: "text", text: "Next answer. Everything looks clean.", recordId: "rec2" }, state2), " Everything looks clean.");
+
+  // Without recordId, cumulative text
+  const state3 = { lastRecordId: null, lastRecordText: "" };
+  assert.equal(extractTextDelta({ kind: "text", text: "Done. " }, state3), "Done. ");
+  assert.equal(extractTextDelta({ kind: "text", text: "Done. All good." }, state3), "All good.");
+});
+
+test("Phone Bridge streams cumulative text events without duplicating text or repeating initial words", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-stream-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+  let listener: ((event: TaskRunEvent) => void) | null = null;
+  const synthesized: string[] = [];
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [
+      { repoId: "repo_stream", kind: "repo", name: "Stream", branch: "main", repoRoot: "/private/stream" },
+    ] } as never,
+    runService: {
+      subscribe(callback: (event: TaskRunEvent) => void) { listener = callback; return () => { listener = null; }; },
+      async sendManagerDesk(input: { repoId: string; message: string }) {
+        // Stream cumulative text events as RunEventStore produces them
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_stream", agentId: "manager", kind: "text", sessionId: "session_1", recordId: "rec_1", text: "Done. ", delta: "Done. " });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_stream", agentId: "manager", kind: "text", sessionId: "session_1", recordId: "rec_1", text: "Done. I have reviewed all changes, ", delta: "I have reviewed all changes, " });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_stream", agentId: "manager", kind: "text", sessionId: "session_1", recordId: "rec_1", text: "Done. I have reviewed all changes, and tests are passing.", delta: "and tests are passing." });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_stream", agentId: "manager", kind: "idle", sessionId: "session_1" });
+        return { id: "run_stream" };
+      },
+    } as never,
+    speechService: {
+      async startStream() {},
+      pushStreamChunk() {},
+      async endStream() { return { text: "What is the status?", provider: "fake", model: "fake" }; },
+      async cancelStream() {},
+    },
+    phoneSynthesis: {
+      async prepare() {},
+      async synthesizeStream(text: string, _lang, _speaker, options) {
+        synthesized.push(text);
+        options.onChunk({ pcm: new Uint8Array([1, 0]), sampleRate: 24_000, progress: 1 });
+      },
+    },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    const agentChunks: string[] = [];
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => { socket.close(); reject(new Error("Timeout")); }, 3000);
+      socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId: "repo_stream" })));
+      socket.on("message", (data, isBinary) => {
+        if (isBinary) return;
+        const msg = JSON.parse(data.toString()) as { type: string; textChunk?: string; state?: string };
+        if (msg.type === "transcript:agent" && msg.textChunk) agentChunks.push(msg.textChunk);
+        if (msg.type === "call:status" && msg.state === "listening") {
+          if (agentChunks.length === 0) {
+            socket.send(JSON.stringify({ type: "audio:turn_start" }));
+            socket.send(new Uint8Array([1, 0, 2, 0]));
+            socket.send(JSON.stringify({ type: "audio:turn_end" }));
+          } else {
+            clearTimeout(timer);
+            socket.close();
+            resolve();
+          }
+        }
+      });
+      socket.on("error", reject);
+    });
+
+    const fullTranscript = agentChunks.join(" ");
+    // Verify no repeated "Done" or duplicated phrases
+    assert.doesNotMatch(fullTranscript, /Done.*Done/i, `Transcript should not contain duplicated Done: ${fullTranscript}`);
+    assert.equal(fullTranscript.startsWith("Done."), true, `Transcript should start cleanly with Done: ${fullTranscript}`);
+    for (const chunk of synthesized) {
+      assert.doesNotMatch(chunk, /Done.*Done/i, `Synthesized chunk should not contain duplicated Done: ${chunk}`);
+    }
+  } finally {
+    await service.stop();
+  }
 });
 
 async function unusedPort(): Promise<number> {
