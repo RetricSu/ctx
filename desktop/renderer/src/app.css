@@ -342,7 +342,7 @@ button.project-row {
 .project-row {
   position: relative;
   display: grid;
-  height: var(--row-height);
+  height: var(--control-md);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
   gap: 2px;
@@ -355,7 +355,7 @@ button.project-row {
 .project-row-main {
   display: grid;
   min-width: 0;
-  height: var(--row-height);
+  height: var(--control-md);
   grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
