@@ -1297,7 +1297,7 @@ export interface HandoffArtifact {
   toAgentId: string | null;
   goal: string;
   successCriteria: string[];
-  /** Handoff brief written by the previous Agent session when handing off; null when no live session was available. */
+  /** Handoff brief or discussion transcript fallback from the previous Agent session; null when unavailable. */
   summaryDocument: string | null;
   baseHead: string;
   repositoryHead: string | null;
