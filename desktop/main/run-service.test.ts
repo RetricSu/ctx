@@ -2108,7 +2108,7 @@ test("handoff opens a new task chat, carries worktree changes, and keeps the sou
   await runService.stopTask(created.id);
 });
 
-test("handoff falls back to the structured snapshot when the brief prompt hangs", async () => {
+test("handoff falls back to transcript excerpt when the brief prompt hangs", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -2142,8 +2142,69 @@ test("handoff falls back to the structured snapshot when the brief prompt hangs"
 
   const state = await projectService.getStateStore().read();
   const handoff = Object.values(state.handoffs).find((item) => item.taskId === created.id);
-  assert.equal(handoff?.summaryDocument, null);
+  assert.ok(handoff?.summaryDocument);
+  assert.match(handoff.summaryDocument, /Continue without the discussion brief/);
+  assert.match(handoff.summaryDocument, /Conversation transcript excerpt/);
+  assert.match(handoff.summaryDocument, /Hanging handoff/);
   assert.match(successor.prompts[0]?.prompt ?? "", /Continue without the discussion brief\./);
+  assert.match(successor.prompts[0]?.prompt ?? "", /Hanging handoff/);
+  await runService.stopTask(created.id);
+});
+
+test("handoff falls back to transcript excerpt when previous agent session has ended", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Initial request from user",
+    checkCommand: "",
+  });
+  const previousAgent = new FakeOpenCodeRun();
+  const successorAgent = new FakeOpenCodeRun();
+  const services = [previousAgent, successorAgent];
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => services.shift()!),
+  );
+
+  await runService.runTask(task.id);
+  // Previous agent emits text and user sends a follow-up
+  previousAgent.emit({ kind: "text", sessionId: "session-run", text: "I have investigated the issue and made progress." });
+  previousAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  await runService.sendFollowup({ taskId: task.id, message: "Please check the secondary index as well." });
+  previousAgent.emit({ kind: "text", sessionId: "session-run", text: "Checked the secondary index, everything looks good." });
+  previousAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => previousAgent.prompts.length === 2);
+
+  // Stop the task so there is no active session (session has ended)
+  await runService.stopTask(task.id);
+  assert.equal(runService.listLiveSessions().sessions.length, 0);
+
+  const created = await runService.createHandoffTask({
+    taskId: task.id,
+    agentId: "agent_builder",
+    note: "Finish the remaining verification.",
+    runtimeTarget: { runtimeId: "opencode", profileId: null, model: null, reasoningEffort: null },
+  });
+
+  const handoff = await runService.getTaskHandoff(created.id);
+  assert.ok(handoff?.summaryDocument);
+  // Verify first user message is included
+  assert.match(handoff.summaryDocument, /Initial request from user/);
+  // Verify conversation history excerpt is included
+  assert.match(handoff.summaryDocument, /Please check the secondary index as well/);
+  assert.match(handoff.summaryDocument, /Checked the secondary index, everything looks good/);
+  // Verify user's handoff note is included
+  assert.match(handoff.summaryDocument, /Finish the remaining verification/);
+  // Verify the successor agent's prompt received the summaryDocument
+  assert.match(successorAgent.prompts[0]?.prompt ?? "", /Initial request from user/);
+  assert.match(successorAgent.prompts[0]?.prompt ?? "", /Please check the secondary index as well/);
+  assert.match(successorAgent.prompts[0]?.prompt ?? "", /Checked the secondary index, everything looks good/);
+
   await runService.stopTask(created.id);
 });
 

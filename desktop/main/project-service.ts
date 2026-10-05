@@ -678,10 +678,11 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (!canChangeTaskRuntime(task.status)) {
+    const resolved = this.resolveRuntimeTargetForSelection(task, runtimeSelection, state);
+    const sameRuntime = task.runtimeTarget?.runtimeId === resolved.runtimeId;
+    if (!canChangeTaskRuntime(task.status) && !(task.status === "running" && sameRuntime)) {
       throw new Error(`Task runtime cannot be changed while the task is ${task.status}.`);
     }
-    const resolved = this.resolveRuntimeTargetForSelection(task, runtimeSelection, state);
     const updated: TaskRecord = {
       ...task,
       runtimeTarget: resolved,

@@ -1586,10 +1586,22 @@ export class TaskRunService {
       } catch (error) {
         throw new Error(`Handoff could not carry the worktree changes: ${errorMessage(error)}`);
       }
-      const sourceRun = (await this.workflowService.listTaskAgentRuns(source.id)).at(-1) ?? null;
+      const taskRuns = await this.workflowService.listTaskAgentRuns(source.id);
+      const sourceRun = [...taskRuns].reverse().find((run) => run.lane === "main") ?? taskRuns.at(-1) ?? null;
       const note = input.note.trim();
+      let resolvedSummary = summaryDocument?.trim() || null;
+      if (!resolvedSummary && sourceRun) {
+        const excerpt = await this.transcriptExcerpt(sourceRun.id, source.initialMessage ?? source.title);
+        if (excerpt) {
+          resolvedSummary = note ? `Handoff note:\n${note}\n\n${excerpt}` : excerpt;
+        } else if (note) {
+          resolvedSummary = `Handoff note:\n${note}`;
+        }
+      } else if (!resolvedSummary && note) {
+        resolvedSummary = `Handoff note:\n${note}`;
+      }
       const handoff = await this.workflowService.saveHandoff(
-        await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note, summaryDocument),
+        await this.handoffDraft(newTask, sourceRun, input.agentId, snapshot, note, resolvedSummary),
       );
       await this.projectService.linkHandoffTasks(source.id, newTask.id);
       const prepared = await this.agentService.prepareTaskRun(newTask.id, inventory);
