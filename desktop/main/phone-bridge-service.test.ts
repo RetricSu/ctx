@@ -646,6 +646,175 @@ test("Phone Bridge prevents stale socket close from cancelling new socket's spee
   }
 });
 
+test("Phone Bridge serializes speech operations so a pending startStream during reconnect cleans up and does not throw already active", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+
+  let streamingState = false;
+  let deferredStartResolve: (() => void) | null = null;
+  const speech = {
+    get streamOpen() { return streamingState; },
+    async startStream() {
+      if (streamingState) throw new Error("A speech stream is already active.");
+      if (deferredStartResolve) {
+        await new Promise<void>((resolve) => { deferredStartResolve = resolve; });
+      }
+      streamingState = true;
+    },
+    pushStreamChunk() {},
+    async endStream() {
+      if (!streamingState) throw new Error("No active speech stream to finish.");
+      streamingState = false;
+      return { text: "hello", provider: "fake", model: "fake" };
+    },
+    async cancelStream() {
+      streamingState = false;
+    },
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [{ repoId: "repo_1", kind: "repo", name: "Ctx", branch: "main", repoRoot: "/private/ctx" }] } as never,
+    runService: {
+      subscribe() { return () => {}; },
+      async sendManagerDesk() { return { id: "run_1" }; },
+      async releaseManagerDesk() { return { id: "run_1" }; },
+    } as never,
+    speechService: speech,
+    phoneSynthesis: { async prepare() {}, async synthesizeStream() {} },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+
+    // Make socket 1's startStream hang pending
+    deferredStartResolve = () => {};
+
+    const socket1 = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    await new Promise<void>((resolve) => socket1.once("open", resolve));
+    socket1.send(JSON.stringify({ type: "call:start", repoId: "repo_1" }));
+
+    // Wait until socket 1 is waiting on startStream
+    await new Promise((r) => setTimeout(r, 20));
+
+    // While socket 1's startStream is pending, socket 1 disconnects (e.g. network dropped)
+    socket1.close();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Socket 2 arrives (reconnect)
+    const socket2 = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    await new Promise<void>((resolve) => socket2.once("open", resolve));
+
+    // Now resolve socket 1's hanging startStream, and socket 2 calls startStream
+    const resolver = deferredStartResolve;
+    deferredStartResolve = null; // socket 2 should resolve immediately
+    resolver?.();
+
+    // Socket 2 sends call:start
+    const socket2Ready = new Promise<void>((resolve, reject) => {
+      socket2.on("message", (data) => {
+        const msg = JSON.parse(data.toString()) as { type: string; state?: string };
+        if (msg.type === "call:status" && msg.state === "listening") resolve();
+        if (msg.type === "call:error") reject(new Error(msg.state));
+      });
+      socket2.once("error", reject);
+    });
+    socket2.send(JSON.stringify({ type: "call:start", repoId: "repo_1" }));
+
+    await socket2Ready;
+    assert.equal(speech.streamOpen, true, "Socket 2 successfully opened stream without already active error");
+
+    socket2.close();
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Phone Bridge drops in-flight turn if socket disconnects during pending endStream, not calling sendManagerDesk", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+
+  let managerDeskCalls = 0;
+  let deferredEnd = false;
+  let resolveEnd: ((val: { text: string; provider: string; model: string }) => void) | undefined;
+  const speech = {
+    streaming: false,
+    async startStream() { this.streaming = true; },
+    pushStreamChunk() {},
+    async endStream() {
+      this.streaming = false;
+      if (deferredEnd) {
+        return await new Promise<{ text: string; provider: string; model: string }>((resolve) => {
+          resolveEnd = resolve;
+        });
+      }
+      return { text: "immediate", provider: "fake", model: "fake" };
+    },
+    async cancelStream() { this.streaming = false; },
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [{ repoId: "repo_1", kind: "repo", name: "Ctx", branch: "main", repoRoot: "/private/ctx" }] } as never,
+    runService: {
+      subscribe() { return () => {}; },
+      async sendManagerDesk() { managerDeskCalls++; return { id: "run_1" }; },
+      async releaseManagerDesk() { return { id: "run_1" }; },
+    } as never,
+    speechService: speech,
+    phoneSynthesis: { async prepare() {}, async synthesizeStream() {} },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+
+    const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    await new Promise<void>((resolve, reject) => {
+      socket.once("open", () => socket.send(JSON.stringify({ type: "call:start", repoId: "repo_1" })));
+      socket.on("message", (data) => {
+        const msg = JSON.parse(data.toString()) as { type: string; state?: string };
+        if (msg.type === "call:status" && msg.state === "listening") resolve();
+      });
+      socket.once("error", reject);
+    });
+
+    // Setup deferred endStream
+    deferredEnd = true;
+
+    // Send audio turn_end
+    socket.send(JSON.stringify({ type: "audio:turn_end" }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // While endStream is pending, socket closes
+    socket.close();
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Now resolve endStream
+    resolveEnd?.({ text: "CEO message that should be dropped", provider: "fake", model: "fake" });
+    await new Promise((r) => setTimeout(r, 50));
+
+    assert.equal(managerDeskCalls, 0, "sendManagerDesk must NOT be called for a socket that closed during endStream");
+  } finally {
+    await service.stop();
+  }
+});
+
 async function unusedPort(): Promise<number> {
   const server = createServer();
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

@@ -245,6 +245,10 @@ function setupPwaHarness(options?: {
   initialRepoId?: string;
   sessionOk?: boolean;
   sessionStatus?: number;
+  customGetUserMedia?: () => Promise<any>;
+  customResume?: () => Promise<void>;
+  customWakeLock?: () => Promise<any>;
+  customFetch?: (url: string, opts?: any) => Promise<any>;
 }) {
   MockWebSocket.instances = [];
   const elements = new Map<string, any>();
@@ -314,7 +318,8 @@ function setupPwaHarness(options?: {
   let sessionOk = options?.sessionOk ?? true;
   let sessionStatus = options?.sessionStatus ?? 200;
 
-  const mockFetch = async (url: string) => {
+  const mockFetch = async (url: string, opts?: any) => {
+    if (options?.customFetch) return options.customFetch(url, opts);
     if (url.startsWith("/api/session")) {
       return {
         ok: sessionOk,
@@ -342,7 +347,10 @@ function setupPwaHarness(options?: {
     createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
     createBuffer() { return { copyToChannel() {}, duration: 0.1 }; }
     createBufferSource() { return { connect() {}, start() {}, stop() {}, onended: null }; }
-    async resume() { audioContextState = "running"; }
+    async resume() {
+      if (options?.customResume) await options.customResume();
+      audioContextState = "running";
+    }
   }
 
   const timers = new FakeTimerHarness();
@@ -350,13 +358,19 @@ function setupPwaHarness(options?: {
   const mockNavigator = {
     vibrate() {},
     mediaDevices: {
-      getUserMedia: async () => ({
-        getTracks: () => [{ stop() {} }],
-        getAudioTracks: () => [{ enabled: true, stop() {} }],
-      }),
+      getUserMedia: async () => {
+        if (options?.customGetUserMedia) return options.customGetUserMedia();
+        return {
+          getTracks: () => [{ stop() {} }],
+          getAudioTracks: () => [{ enabled: true, stop() {} }],
+        };
+      },
     },
     wakeLock: {
-      request: async () => ({ release: async () => {} }),
+      request: async () => {
+        if (options?.customWakeLock) return options.customWakeLock();
+        return { release: async () => {} };
+      },
     },
     serviceWorker: { register: async () => {} },
   };
@@ -424,8 +438,8 @@ test("phone PWA behavioral: dial timeout on unresponsive connection triggers bou
   const status = harness.getElem("status");
   assert.equal(status.textContent, "正在连接");
 
-  // Advance time past dial timeout (10s) without open
-  await harness.timers.tick(10_000);
+  // Advance time past dial timeout (15s) without open
+  await harness.timers.tick(15_000);
 
   // ws1 should be closed by dial timeout, and reconnect scheduled
   assert.equal(ws1.readyState, 3, "Unresponsive socket must be closed on dial timeout");
@@ -607,4 +621,232 @@ test("phone PWA behavioral: foreground visibility change resumes AudioContext an
 
   // Link should have been pinged to check health
   assert.ok(ws1.sentMessages.some((msg) => typeof msg === "string" && msg.includes("call:ping")), "Socket should be pinged on foreground");
+});
+
+test("phone PWA behavioral: hangup during pending getUserMedia stops tracks immediately and prevents call setup", async () => {
+  let resolveUserMedia: ((stream: any) => void) | null = null;
+  let tracksStopped = false;
+  const mockTrack = { stop: () => { tracksStopped = true; } };
+  const mockStream = { getTracks: () => [mockTrack], getAudioTracks: () => [{ enabled: true, stop: () => { tracksStopped = true; } }] };
+
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    customGetUserMedia: async () => {
+      return new Promise<any>((resolve) => { resolveUserMedia = resolve; });
+    },
+  });
+  await harness.timers.flush();
+
+  // User clicks call
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // getUserMedia is pending in startCapture. User now hangs up!
+  harness.getElem("hang").onclick();
+  await harness.timers.flush();
+  assert.equal(harness.getElem("main").classList.contains("in-call"), false);
+
+  // Now getUserMedia finally resolves
+  resolveUserMedia!(mockStream);
+  await harness.timers.flush();
+
+  // Tracks must have been immediately stopped, and UI stays idle
+  assert.equal(tracksStopped, true, "Local stream tracks must be stopped when getUserMedia resolves after hangup");
+  assert.equal(harness.getElem("main").classList.contains("in-call"), false, "Must not resurrect into call");
+  assert.equal(harness.getElem("status").textContent, "准备呼叫");
+});
+
+test("phone PWA behavioral: hangup during pending audioContext.resume does not open websocket", async () => {
+  let resolveResume: (() => void) | null = null;
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    customResume: async () => {
+      return new Promise<void>((resolve) => { resolveResume = resolve; });
+    },
+  });
+  harness.setAudioContextState("suspended");
+  await harness.timers.flush();
+
+  // User clicks call
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  assert.equal(MockWebSocket.instances.length, 0, "WebSocket not yet created while resume is pending");
+
+  // User hangs up before resume resolves
+  harness.getElem("hang").onclick();
+  await harness.timers.flush();
+
+  // Now resume resolves
+  resolveResume!();
+  await harness.timers.flush();
+
+  assert.equal(MockWebSocket.instances.length, 0, "WebSocket must not be created after hangup");
+  assert.equal(harness.getElem("main").classList.contains("in-call"), false);
+});
+
+test("phone PWA behavioral: wakeLock resolving after hangup is released immediately", async () => {
+  let resolveWakeLock: ((lock: any) => void) | null = null;
+  let lockReleased = false;
+  const mockLock = { release: async () => { lockReleased = true; } };
+
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    customWakeLock: async () => {
+      return new Promise<any>((resolve) => { resolveWakeLock = resolve; });
+    },
+  });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // wakeLock is pending. User hangs up!
+  harness.getElem("hang").onclick();
+  await harness.timers.flush();
+
+  // Now wakeLock resolves
+  resolveWakeLock!(mockLock);
+  await harness.timers.flush();
+
+  assert.equal(lockReleased, true, "Late wakeLock must be released immediately");
+});
+
+test("phone PWA behavioral: 503 during session check preserves token and continues retry", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox", initialToken: "valid-token" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // Server gives 503 (e.g. gateway error)
+  harness.setSessionAuth(false, 503);
+  ws1.close(1006, "Network drop");
+
+  // Advance time to reconnect
+  await harness.timers.tick(1500);
+
+  // Token must still be present!
+  assert.equal(harness.mockLocalStorage.getItem("ctx-phone-token"), "valid-token", "Token must be kept on 503");
+  // A second WebSocket attempt should be spawned
+  assert.equal(MockWebSocket.instances.length, 2, "Reconnect should continue despite 503");
+});
+
+test("phone PWA behavioral: hanging session fetch aborts on timeout and preserves token", async () => {
+  let abortSignalReceived: any = null;
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    initialToken: "persisted-token",
+    customFetch: async (url: string, opts?: any) => {
+      if (url.startsWith("/api/session")) {
+        abortSignalReceived = opts?.signal;
+        return new Promise<any>((_resolve, reject) => {
+          opts?.signal?.addEventListener("abort", () => {
+            const err = new Error("aborted");
+            err.name = "AbortError";
+            reject(err);
+          });
+        });
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // Socket closes, starts checkAuthBeforeReconnect which hangs on fetch
+  ws1.close(1006);
+  await harness.timers.flush();
+
+  assert.ok(abortSignalReceived, "AbortSignal must be passed to fetch");
+  assert.equal(abortSignalReceived.aborted, false);
+
+  // Advance 5000ms: AbortController timeout fires
+  await harness.timers.tick(5000);
+  assert.equal(abortSignalReceived.aborted, true, "Hanging fetch must be aborted by timeout");
+
+  // Token must be preserved!
+  assert.equal(harness.mockLocalStorage.getItem("ctx-phone-token"), "persisted-token");
+});
+
+test("phone PWA behavioral: stale 401 from old session does not revoke new token", async () => {
+  let resolveSessionFetch: ((res: any) => void) | null = null;
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    initialToken: "token-1",
+    customFetch: async (url: string) => {
+      if (url.startsWith("/api/session")) {
+        return new Promise<any>((resolve) => { resolveSessionFetch = resolve; });
+      }
+      return { ok: true, status: 200, json: async () => ({}) };
+    },
+  });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // ws1 drops, triggers reconnect check
+  ws1.close(1006);
+  await harness.timers.flush();
+
+  // Session check is pending. Now user sets a new token and hangs up!
+  harness.mockLocalStorage.setItem("ctx-phone-token", "token-2");
+  harness.getElem("hang").onclick();
+  await harness.timers.flush();
+
+  // Now old session check returns 401
+  resolveSessionFetch!({ status: 401, ok: false });
+  await harness.timers.flush();
+
+  // New token must NOT have been wiped by the old epoch's 401!
+  assert.equal(harness.mockLocalStorage.getItem("ctx-phone-token"), "token-2", "New token must be preserved against stale 401");
+});
+
+test("phone PWA behavioral: open socket without call:status times out and halts after 6 retries", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+
+  // Simulate initial attempt + 6 retry attempts (total 7 sockets)
+  for (let attempt = 1; attempt <= 7; attempt++) {
+    const ws = MockWebSocket.instances[attempt - 1]!;
+    ws.open();
+    await harness.timers.flush();
+    // Advance past STATUS_TIMEOUT_MS (30s)
+    await harness.timers.tick(30_000);
+    // ws is closed by status timeout
+    assert.equal(ws.readyState, 3);
+    // If not the final attempt, advance backoff delay to trigger next retry
+    if (attempt < 7) {
+      const delay = Math.min(10000, Math.floor(1500 * Math.pow(1.5, attempt - 1)));
+      await harness.timers.tick(delay);
+    }
+  }
+
+  // After 6 retries, retry stops (total 7 sockets, no 8th socket)
+  assert.equal(MockWebSocket.instances.length, 7, "Must halt after 6 retries (7 total attempts)");
+  assert.match(harness.getElem("stateError").textContent, /已停止自动重试/);
+
+  // Advance another 60s to ensure no further sockets are spawned
+  await harness.timers.tick(60_000);
+  assert.equal(MockWebSocket.instances.length, 7);
 });
