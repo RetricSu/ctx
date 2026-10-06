@@ -4,6 +4,7 @@ import {
   ArrowRightLeft,
   Ban,
   Bot,
+  ChevronDown,
   ChevronRight,
   CircleCheck,
   CircleDashed,
@@ -15,6 +16,7 @@ import {
   Eye,
   FastForward,
   FolderOpen,
+  GitFork,
   History,
   Hourglass,
   KeyRound,
@@ -43,6 +45,7 @@ import type {
 } from "../../../shared/ipc.js";
 import { canDeleteTask, hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
 import { deliveryCheckFailed, deliveryCheckFeedback, isAcceptanceCheckIssue } from "../delivery-check.js";
+import { splitAcceptanceCommand } from "../acceptance-check-preset.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
 import { ImpactCard, isTransportFailure, type HandoffProgressState } from "./Conversation.js";
@@ -90,6 +93,9 @@ interface AgentControlPanelProps {
   onRequestClaimUpdate(impact: DeliveryImpactCard): void;
   onFinish(): void;
   onSkipCheck(): void;
+  onAcceptWithoutMerge?: (() => void) | undefined;
+  openEscapeMenu?: boolean | undefined;
+  escapeConfirming?: ("skip_check_merge" | "accept_without_merge" | "skip_check_accept") | undefined;
   /** True while an accept-without-check (skip) delivery is in flight. */
   deliverySkippingCheck: boolean;
   onSendDeliveryFeedback(message: string): void;
@@ -411,6 +417,9 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
               onRequestClaimUpdate={props.onRequestClaimUpdate}
               onFinish={props.onFinish}
               onSkipCheck={props.onSkipCheck}
+              onAcceptWithoutMerge={props.onAcceptWithoutMerge}
+              openEscapeMenu={props.openEscapeMenu}
+              escapeConfirming={props.escapeConfirming}
               skipping={props.deliverySkippingCheck}
               onSendDeliveryFeedback={props.onSendDeliveryFeedback}
               onStop={props.onStopDeliveryCheck}
@@ -595,12 +604,14 @@ function DeliveryControl(props: {
   onRequestClaimUpdate(impact: DeliveryImpactCard): void;
   onFinish(): void;
   onSkipCheck(): void;
+  onAcceptWithoutMerge?: (() => void) | undefined;
+  openEscapeMenu?: boolean | undefined;
+  escapeConfirming?: ("skip_check_merge" | "accept_without_merge" | "skip_check_accept") | undefined;
   skipping: boolean;
   checkTimeoutMs: number;
   onSendDeliveryFeedback(message: string): void;
   onStop(): void;
 }): ReactElement {
-  const [skipConfirming, setSkipConfirming] = useState(false);
   if (props.task.status === "accepted") {
     return (
       <section className="agent-control-section delivery-control is-complete">
@@ -649,6 +660,14 @@ function DeliveryControl(props: {
     ? "No project changes"
     : `${props.review.changedFiles.length} files · ${props.review.impacts.length} Context impacts`;
   const residualBlockers = props.review.acceptBlockers.filter((blocker) => !isRestatedBlocker(blocker, props.review!));
+  const fullCommand = props.review.check.command.trim();
+  const { checkCommand, mergeStrategy } = splitAcceptanceCommand(fullCommand);
+  const hasCheck = Boolean(checkCommand.trim());
+  const hasMerge = mergeStrategy !== "none";
+  const primaryLabel = props.acceptingDelivery
+    ? (hasMerge ? "Accepting & merging…" : "Accepting delivery…")
+    : (hasMerge ? "Accept & merge" : "Accept delivery");
+
   return (
     <section className={`agent-control-section delivery-control${props.acceptingDelivery ? " is-running" : ""}`}>
       <DeliveryControlHeader heading={heading} detail={detail} running={props.acceptingDelivery} />
@@ -691,15 +710,20 @@ function DeliveryControl(props: {
         </ul>
       ) : null}
       <div className="agent-control-finish">
-        <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>{props.acceptingDelivery ? "Accepting delivery…" : "Accept delivery"}</button>
+        <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>
+          {primaryLabel}
+        </button>
         {props.review.check.command.trim() && props.review.canAccept ? (
-          <SkipCheckAccept
+          <DeliveryEscapeHatch
             busy={props.busy}
             accepting={props.acceptingDelivery}
             canAccept={props.canResolve && props.review.canAccept}
-            confirming={skipConfirming}
-            setConfirming={setSkipConfirming}
-            onSkip={props.onSkipCheck}
+            hasCheck={hasCheck}
+            hasMerge={hasMerge}
+            initialOpen={props.openEscapeMenu}
+            initialConfirming={props.escapeConfirming}
+            onSkipCheck={props.onSkipCheck}
+            onAcceptWithoutMerge={props.onAcceptWithoutMerge ?? props.onSkipCheck}
           />
         ) : null}
       </div>
@@ -765,33 +789,196 @@ function DeliveryAcceptanceProgress(props: { onStop(): void }): ReactElement {
   );
 }
 
-function SkipCheckAccept(props: {
+function DeliveryEscapeHatch(props: {
   busy: boolean;
   accepting: boolean;
   canAccept: boolean;
-  confirming: boolean;
-  setConfirming(value: boolean): void;
-  onSkip(): void;
-}): ReactElement {
-  return (
-    <div className="delivery-skip">
-      {props.confirming ? (
+  hasCheck: boolean;
+  hasMerge: boolean;
+  initialOpen?: boolean | undefined;
+  initialConfirming?: ("skip_check_merge" | "accept_without_merge" | "skip_check_accept") | undefined;
+  onSkipCheck(): void;
+  onAcceptWithoutMerge(): void;
+}): ReactElement | null {
+  const [confirming, setConfirming] = useState<"skip_check_merge" | "accept_without_merge" | "skip_check_accept" | null>(props.initialConfirming ?? null);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+
+  useEffect(() => {
+    if (!detailsRef.current) return;
+    const handlePointerDown = (event: MouseEvent) => {
+      const details = detailsRef.current;
+      if (!details || !details.open) return;
+      if (!details.contains(event.target as Node)) {
+        details.open = false;
+      }
+    };
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => document.removeEventListener("mousedown", handlePointerDown);
+  }, []);
+
+  if (!props.hasCheck && !props.hasMerge) {
+    return null;
+  }
+
+  if (confirming === "skip_check_merge") {
+    return (
+      <div className="delivery-skip">
         <span className="delivery-skip-confirm">
-          <button className="button-quiet delivery-skip-link" type="button" disabled={props.busy || props.accepting || !props.canAccept} onClick={props.onSkip}>
+          <button
+            className="button-quiet delivery-skip-link"
+            type="button"
+            disabled={props.busy || props.accepting || !props.canAccept}
+            onClick={() => {
+              setConfirming(null);
+              props.onSkipCheck();
+            }}
+          >
+            Merge without the check
+          </button>
+          <button className="button-quiet" type="button" disabled={props.busy || props.accepting} onClick={() => setConfirming(null)}>Keep</button>
+          <small className="delivery-skip-note">Skips the check; branch will still be merged into primary.</small>
+        </span>
+      </div>
+    );
+  }
+
+  if (confirming === "accept_without_merge") {
+    return (
+      <div className="delivery-skip">
+        <span className="delivery-skip-confirm">
+          <button
+            className="button-quiet delivery-skip-link"
+            type="button"
+            disabled={props.busy || props.accepting || !props.canAccept}
+            onClick={() => {
+              setConfirming(null);
+              props.onAcceptWithoutMerge();
+            }}
+          >
+            Accept without merging
+          </button>
+          <button className="button-quiet" type="button" disabled={props.busy || props.accepting} onClick={() => setConfirming(null)}>Keep</button>
+          <small className="delivery-skip-note">Marks task accepted without running merge. Task branch is kept separate.</small>
+        </span>
+      </div>
+    );
+  }
+
+  if (confirming === "skip_check_accept") {
+    return (
+      <div className="delivery-skip">
+        <span className="delivery-skip-confirm">
+          <button
+            className="button-quiet delivery-skip-link"
+            type="button"
+            disabled={props.busy || props.accepting || !props.canAccept}
+            onClick={() => {
+              setConfirming(null);
+              props.onSkipCheck();
+            }}
+          >
             Accept without the check
           </button>
-          <button className="button-quiet" type="button" disabled={props.busy || props.accepting} onClick={() => props.setConfirming(false)}>Keep</button>
+          <button className="button-quiet" type="button" disabled={props.busy || props.accepting} onClick={() => setConfirming(null)}>Keep</button>
           <small className="delivery-skip-note">Skips the check; delivery is accepted anyway.</small>
         </span>
-      ) : (
-        <button className="button-quiet delivery-skip-link" type="button" title="Accept delivery without running the acceptance check" disabled={props.busy || props.accepting || !props.canAccept} onClick={() => props.setConfirming(true)}>
-          <FastForward size={12} />
-          Skip check &amp; accept
+      </div>
+    );
+  }
+
+  // Case A: Both check and merge configured: show clear escape dropdown
+  if (props.hasCheck && props.hasMerge) {
+    return (
+      <div className="delivery-skip">
+        <details className="delivery-escape-menu" ref={detailsRef} open={props.initialOpen}>
+          <summary
+            className="button-quiet delivery-skip-link delivery-escape-trigger"
+            title="Escape routes: skip checks or accept without merging"
+            aria-label="Delivery escape options"
+          >
+            <FastForward size={12} aria-hidden="true" />
+            <span>Skip options…</span>
+            <ChevronDown size={11} aria-hidden="true" />
+          </summary>
+          <div className="menu-panel delivery-escape-panel" role="menu">
+            <button
+              className="menu-item delivery-escape-item"
+              type="button"
+              role="menuitem"
+              disabled={props.busy || props.accepting || !props.canAccept}
+              title="Skip the acceptance check and merge into primary checkout directly"
+              onClick={() => {
+                if (detailsRef.current) detailsRef.current.open = false;
+                setConfirming("skip_check_merge");
+              }}
+            >
+              <FastForward size={13} aria-hidden="true" />
+              <div className="delivery-escape-item-text">
+                <strong>Skip check &amp; merge</strong>
+                <small>Bypass CI checks and run merge script directly</small>
+              </div>
+            </button>
+            <button
+              className="menu-item delivery-escape-item"
+              type="button"
+              role="menuitem"
+              disabled={props.busy || props.accepting || !props.canAccept}
+              title="Accept delivery and keep the branch separate without merging"
+              onClick={() => {
+                if (detailsRef.current) detailsRef.current.open = false;
+                setConfirming("accept_without_merge");
+              }}
+            >
+              <GitFork size={13} aria-hidden="true" />
+              <div className="delivery-escape-item-text">
+                <strong>Accept without merging</strong>
+                <small>Keep task branch separate without merging</small>
+              </div>
+            </button>
+          </div>
+        </details>
+      </div>
+    );
+  }
+
+  // Case B: Merge configured, but NO pre-check command:
+  // Shows ONLY "Accept without merging" (avoids misleading "Skip check")
+  if (!props.hasCheck && props.hasMerge) {
+    return (
+      <div className="delivery-skip">
+        <button
+          className="button-quiet delivery-skip-link"
+          type="button"
+          title="Accept delivery and keep the branch separate without merging"
+          disabled={props.busy || props.accepting || !props.canAccept}
+          onClick={() => setConfirming("accept_without_merge")}
+        >
+          <GitFork size={12} aria-hidden="true" />
+          Accept without merging
         </button>
-      )}
+      </div>
+    );
+  }
+
+  // Case C: Pre-check configured, but NO merge:
+  // Shows "Skip check & accept"
+  return (
+    <div className="delivery-skip">
+      <button
+        className="button-quiet delivery-skip-link"
+        type="button"
+        title="Accept delivery without running the acceptance check"
+        disabled={props.busy || props.accepting || !props.canAccept}
+        onClick={() => setConfirming("skip_check_accept")}
+      >
+        <FastForward size={12} aria-hidden="true" />
+        Skip check &amp; accept
+      </button>
     </div>
   );
 }
+
+const SkipCheckAccept = DeliveryEscapeHatch;
 
 function DeliveryCheckStopButton(props: { onStop(): void }): ReactElement {
   return (

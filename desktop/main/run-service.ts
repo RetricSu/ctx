@@ -2269,7 +2269,11 @@ export class TaskRunService {
 
   async acceptDelivery(
     taskId: string,
-    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void; skipCheck?: boolean } = {},
+    options: {
+      onCheckEvent?: (event: DeliveryCheckEvent) => void;
+      skipCheck?: boolean;
+      skipMerge?: boolean;
+    } = {},
   ): Promise<DeliveryReceipt> {
     const active = this.activeRun(taskId);
     if (this.live(taskId, "side")) throw new Error("Finish or stop the side chat before accepting delivery.");
@@ -2286,7 +2290,9 @@ export class TaskRunService {
       await this.dockPair(taskId, "Task delivery was accepted.");
       if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
       // Release the task worktree when the app is configured to delete it on accept.
-      if ((await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
+      // If the user explicitly skipped merge (skipMerge: true), preserve the worktree
+      // so the user can inspect/PR/test the separate branch.
+      if (!options.skipMerge && (await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
         await this.projectService.removeAcceptedTaskWorktree(taskId).catch(() => undefined);
       }
       const task = await this.projectService.getTask(taskId).catch(() => null);
