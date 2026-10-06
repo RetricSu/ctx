@@ -215,6 +215,7 @@ class MockWebSocket {
   onmessage: ((ev?: { data: unknown }) => void) | null = null;
   onerror: ((ev?: unknown) => void) | null = null;
   sentMessages: unknown[] = [];
+  delayCloseEvent = false;
 
   constructor(url: string) {
     this.url = url;
@@ -222,15 +223,29 @@ class MockWebSocket {
   }
 
   send(data: unknown) {
-    if (this.readyState !== 1) {
+    if (this.readyState === 0) {
       const err = new Error("WebSocket is not open: readyState " + this.readyState);
       err.name = "InvalidStateError";
       throw err;
+    }
+    if (this.readyState === 2 || this.readyState === 3) {
+      return;
     }
     this.sentMessages.push(data);
   }
 
   close(code = 1000, reason = "") {
+    if (this.readyState === 3) return;
+    if (this.delayCloseEvent) {
+      this.readyState = 2;
+      return;
+    }
+    this.readyState = 3;
+    this.onclose?.({ code, reason });
+  }
+
+  triggerCloseEvent(code = 1000, reason = "") {
+    if (this.readyState === 3) return;
     this.readyState = 3;
     this.onclose?.({ code, reason });
   }
@@ -1029,4 +1044,129 @@ test("phone PWA behavioral: socket close invalidates pending getUserMedia and wa
 
   // Lock must be released immediately and not retained
   assert.equal(lock1Released, true, "WakeLock resolving after socket close must be released immediately");
+});
+
+test("phone PWA behavioral: returning to foreground after 6 retries exhausted automatically redials", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+
+  // Exhaust all 7 attempts (initial + 6 retries)
+  for (let attempt = 1; attempt <= 7; attempt++) {
+    const ws = MockWebSocket.instances[attempt - 1]!;
+    ws.open();
+    await harness.timers.flush();
+    await harness.timers.tick(30_000); // status timeout
+    if (attempt < 7) {
+      const delay = Math.min(10000, Math.floor(1500 * Math.pow(1.5, attempt - 1)));
+      await harness.timers.tick(delay);
+    }
+  }
+
+  assert.equal(MockWebSocket.instances.length, 7);
+  assert.match(harness.getElem("stateError").textContent, /已停止自动重试/);
+  // Last socket is strictly CLOSED
+  const lastWs = MockWebSocket.instances[6]!;
+  assert.equal(lastWs.readyState, 3);
+
+  // User returns to foreground
+  harness.mockDocument.visibilityState = "visible";
+  harness.mockDocument.dispatch("visibilitychange");
+  await harness.timers.flush();
+
+  // Redial must have been triggered! Socket 8 spawned!
+  assert.equal(MockWebSocket.instances.length, 8, "Foreground return after exhaustion must trigger redial");
+  const ws8 = MockWebSocket.instances[7]!;
+  assert.equal(ws8.readyState, 0);
+
+  // ws8 connects and reaches listening
+  ws8.open();
+  await harness.timers.flush();
+  ws8.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+  assert.equal(harness.getElem("status").textContent, "正在听你说");
+});
+
+test("phone PWA behavioral: explicit hangup never resurrects on foreground visibility change or online", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+  ws1.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+
+  // User explicitly hangs up
+  harness.getElem("hang").onclick();
+  await harness.timers.flush();
+  assert.equal(harness.getElem("main").classList.contains("in-call"), false);
+  assert.equal(harness.getElem("status").textContent, "准备呼叫");
+
+  // Foreground and online events fire
+  harness.mockDocument.visibilityState = "visible";
+  harness.mockDocument.dispatch("visibilitychange");
+  harness.mockWindow.dispatch("online");
+  await harness.timers.flush();
+
+  // No new socket must be spawned
+  assert.equal(MockWebSocket.instances.length, 1, "Must never resurrect on foreground when explicitly hung up");
+  assert.equal(harness.getElem("status").textContent, "准备呼叫");
+});
+
+test("phone PWA behavioral: connecting socket is not duplicated by foreground or online events", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  // User initiates call -> socket is in CONNECTING (0)
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  assert.equal(MockWebSocket.instances.length, 1);
+  const ws1 = MockWebSocket.instances[0]!;
+  assert.equal(ws1.readyState, 0);
+
+  // While CONNECTING, foreground and online fire simultaneously
+  harness.mockDocument.visibilityState = "visible";
+  harness.mockDocument.dispatch("visibilitychange");
+  harness.mockWindow.dispatch("online");
+  await harness.timers.flush();
+
+  // Must NOT spawn a second socket!
+  assert.equal(MockWebSocket.instances.length, 1, "Must not duplicate connection while already CONNECTING");
+});
+
+test("phone PWA behavioral: dial timeout with delayed close does not lose reconnection scheduling", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  assert.equal(ws1.readyState, 0);
+
+  // Enable delayed close event (CLOSING state before close event)
+  ws1.delayCloseEvent = true;
+
+  // Advance to dial timeout (15s)
+  await harness.timers.tick(15_000);
+
+  // ws1 is in CLOSING (2)
+  assert.equal(ws1.readyState, 2);
+
+  // Now close event fires from the network/browser
+  ws1.triggerCloseEvent(1006, "Timeout handshake finished");
+  await harness.timers.flush();
+  assert.equal(ws1.readyState, 3);
+
+  // Advance backoff delay (1500ms)
+  await harness.timers.tick(1500);
+
+  // Socket 2 must have connected!
+  assert.equal(MockWebSocket.instances.length, 2, "Reconnection must not be lost when close event is delayed");
+  const ws2 = MockWebSocket.instances[1]!;
+  ws2.open();
+  await harness.timers.flush();
+  assert.ok(ws2.sentMessages.some((m) => typeof m === "string" && m.includes("call:start")));
 });

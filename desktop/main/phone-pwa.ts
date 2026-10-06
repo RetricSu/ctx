@@ -1404,7 +1404,6 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       if(ws.readyState!==1){
         showCallError("连接已断开，正在重新连接…");
         try{ws.close();}catch{}
-        scheduleReconnect(currentEpoch);
       }
     },DIAL_TIMEOUT_MS);
 
@@ -1529,7 +1528,12 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     try{
       if(audioContext&&audioContext.state==="suspended")await audioContext.resume();
     }catch{}
-    if(resumeEpoch!==sessionEpoch||isExplicitHangup||!socket||socket!==currentWs||socket.readyState!==1)return;
+    if(resumeEpoch!==sessionEpoch||isExplicitHangup)return;
+    if(!socket||socket.readyState===3){
+      retryCall();
+      return;
+    }
+    if(socket!==currentWs||socket.readyState!==1)return;
     try{
       if(!wakeLock&&navigator.wakeLock){
         const lock=await navigator.wakeLock.request("screen");
@@ -1540,11 +1544,16 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         }
       }
     }catch{}
-    if(resumeEpoch!==sessionEpoch||isExplicitHangup||!socket||socket!==currentWs||socket.readyState!==1)return;
+    if(resumeEpoch!==sessionEpoch||isExplicitHangup||!socket||socket!==currentWs)return;
+    if(socket.readyState===3){
+      retryCall();
+      return;
+    }
+    if(socket.readyState!==1)return;
     if(lastServerMessageAt>0&&Date.now()-lastServerMessageAt>CLIENT_HEARTBEAT_TIMEOUT_MS){
       retryCall();
     }else{
-      socket.send(JSON.stringify({type:"call:ping"}));
+      try{socket.send(JSON.stringify({type:"call:ping"}));}catch{}
     }
   };
   window.addEventListener("online",handleResume);
