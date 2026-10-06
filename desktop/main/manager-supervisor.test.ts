@@ -86,7 +86,11 @@ function deterministicIds(): () => string {
   };
 }
 
-async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 25_000): Promise<void> {
+// Integration waits here poll real git-backed state; on a loaded machine a
+// delivery review or worktree creation can take tens of seconds. The budget
+// only bounds failure reporting — passing runs return as soon as the
+// condition holds.
+async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 60000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
     if (await predicate()) return;
