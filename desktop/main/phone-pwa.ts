@@ -1283,41 +1283,62 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     isExplicitHangup=false;
     connect(true).catch(showCallError);
   };
-  const startCapture=async epoch=>{
-    stopCapture();
-    const localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
-    if(epoch!==sessionEpoch||isExplicitHangup){
-      localStream.getTracks().forEach(track=>{try{track.stop();}catch{}});
-      return false;
-    }
-    stream=localStream;
-    audioContext ||= new AudioContext();
-    if(audioContext.state==="suspended")await audioContext.resume();
-    if(epoch!==sessionEpoch||isExplicitHangup){
-      stopCapture();
-      return false;
-    }
-    source=audioContext.createMediaStreamSource(stream); processor=audioContext.createScriptProcessor(2048,1,1);
-    source.connect(processor); processor.connect(audioContext.destination);
-    processor.onaudioprocess=event=>{
-      if(epoch!==sessionEpoch||!socket||socket.readyState!==1)return;
-      const input=event.inputBuffer.getChannelData(0), ratio=event.inputBuffer.sampleRate/16000, length=Math.floor(input.length/ratio), pcm=new Int16Array(length), frameMs=input.length/event.inputBuffer.sampleRate*1000;
-      let sum=0;
-      for(let i=0;i<length;i++){
-        const from=Math.floor(i*ratio), to=Math.max(from+1,Math.floor((i+1)*ratio));
-        let mixed=0;
-        for(let j=from;j<to&&j<input.length;j++)mixed+=input[j];
-        const sample=Math.max(-1,Math.min(1,mixed/(to-from)));
-        pcm[i]=sample<0?sample*32768:sample*32767;
+  const startCapture=async (epoch,ws)=>{
+    let localStream=null, localSource=null, localProcessor=null;
+    try {
+      localStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+      if(epoch!==sessionEpoch||isExplicitHangup||!socket||socket!==ws||ws.readyState!==1){
+        localStream.getTracks().forEach(track=>{try{track.stop();}catch{}});
+        return false;
       }
-      for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
-      const level=Math.sqrt(sum/input.length);
-      orb.style.setProperty("--level",recording?Math.min(1,level*18):0);
-      if(!recording||isMuted)return;
-      recordedMs+=frameMs; socket.send(pcm.buffer);
-      if(recordedMs>=MAX_TURN_MS)finishTurn();
-    };
-    return true;
+      audioContext ||= new AudioContext();
+      if(audioContext.state==="suspended")await audioContext.resume();
+      if(epoch!==sessionEpoch||isExplicitHangup||!socket||socket!==ws||ws.readyState!==1){
+        localStream.getTracks().forEach(track=>{try{track.stop();}catch{}});
+        return false;
+      }
+      localSource=audioContext.createMediaStreamSource(localStream);
+      localProcessor=audioContext.createScriptProcessor(2048,1,1);
+      localSource.connect(localProcessor);
+      localProcessor.connect(audioContext.destination);
+      if(epoch!==sessionEpoch||isExplicitHangup||!socket||socket!==ws||ws.readyState!==1){
+        try{localProcessor.disconnect();}catch{}
+        try{localSource.disconnect();}catch{}
+        localStream.getTracks().forEach(track=>{try{track.stop();}catch{}});
+        return false;
+      }
+      stopCapture();
+      stream=localStream;
+      source=localSource;
+      processor=localProcessor;
+      processor.onaudioprocess=event=>{
+        if(epoch!==sessionEpoch||isExplicitHangup||!socket||socket!==ws||socket.readyState!==1)return;
+        const input=event.inputBuffer.getChannelData(0), ratio=event.inputBuffer.sampleRate/16000, length=Math.floor(input.length/ratio), pcm=new Int16Array(length), frameMs=input.length/event.inputBuffer.sampleRate*1000;
+        let sum=0;
+        for(let i=0;i<length;i++){
+          const from=Math.floor(i*ratio), to=Math.max(from+1,Math.floor((i+1)*ratio));
+          let mixed=0;
+          for(let j=from;j<to&&j<input.length;j++)mixed+=input[j];
+          const sample=Math.max(-1,Math.min(1,mixed/(to-from)));
+          pcm[i]=sample<0?sample*32768:sample*32767;
+        }
+        for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
+        const level=Math.sqrt(sum/input.length);
+        orb.style.setProperty("--level",recording?Math.min(1,level*18):0);
+        if(!recording||isMuted)return;
+        recordedMs+=frameMs; socket.send(pcm.buffer);
+        if(recordedMs>=MAX_TURN_MS)finishTurn();
+      };
+      return true;
+    } catch(error) {
+      try{localProcessor?.disconnect();}catch{}
+      try{localSource?.disconnect();}catch{}
+      localStream?.getTracks().forEach(track=>{try{track.stop();}catch{}});
+      if(epoch===sessionEpoch&&!isExplicitHangup&&socket===ws&&ws.readyState===1){
+        throw error;
+      }
+      return false;
+    }
   };
   const stopCapture=()=>{
     try{processor?.disconnect();}catch{}
@@ -1388,14 +1409,14 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     },DIAL_TIMEOUT_MS);
 
     ws.onopen=async()=>{
-      if(currentEpoch!==sessionEpoch||isExplicitHangup){
+      if(currentEpoch!==sessionEpoch||isExplicitHangup||socket!==ws){
         try{ws.close();}catch{}
         return;
       }
       clearTimeouts();
       try {
-        const ok=await startCapture(currentEpoch);
-        if(!ok||currentEpoch!==sessionEpoch||isExplicitHangup){
+        const ok=await startCapture(currentEpoch,ws);
+        if(!ok||currentEpoch!==sessionEpoch||isExplicitHangup||socket!==ws||ws.readyState!==1){
           try{ws.close();}catch{}
           return;
         }
@@ -1403,11 +1424,10 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         lastServerMessageAt=Date.now();
 
         statusTimeoutTimer=setTimeout(()=>{
-          if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
+          if(currentEpoch!==sessionEpoch||isExplicitHangup||socket!==ws)return;
           if(callState==="ringing"){
             showCallError("连接已断开，正在重新连接…");
             try{ws.close();}catch{}
-            scheduleReconnect(currentEpoch);
           }
         },STATUS_TIMEOUT_MS);
 
@@ -1423,7 +1443,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         }
         if(!timer){
           timer=setInterval(()=>{
-            if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
+            if(currentEpoch!==sessionEpoch||isExplicitHangup||socket!==ws)return;
             const seconds=Math.floor((Date.now()-connectedAt)/1000);
             callTimer.textContent=formatCallTimer(seconds);
             status.dataset.time=String(seconds);
@@ -1435,7 +1455,8 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         }
         try{
           const lock=await navigator.wakeLock?.request("screen");
-          if(currentEpoch===sessionEpoch&&!isExplicitHangup){
+          if(currentEpoch===sessionEpoch&&!isExplicitHangup&&socket===ws&&ws.readyState===1){
+            if(wakeLock&&wakeLock!==lock)Promise.resolve(wakeLock.release?.()).catch(()=>{});
             wakeLock=lock;
           }else{
             Promise.resolve(lock?.release?.()).catch(()=>{});
@@ -1444,7 +1465,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         haptic(25);
         syncCallUi();
       } catch(error) {
-        if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
+        if(currentEpoch!==sessionEpoch||isExplicitHangup||socket!==ws)return;
         showCallError(error);
         try{ws.close();}catch{}
         project.disabled=!repoId; call.disabled=!repoId;
@@ -1483,7 +1504,8 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
       if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
     };
     ws.onclose=()=>{
-      if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
+      if(currentEpoch!==sessionEpoch||isExplicitHangup||(socket&&socket!==ws))return;
+      const retryEpoch=++sessionEpoch;
       clearTimeouts();
       if(timer){clearInterval(timer);timer=null;}
       stopCapture();
@@ -1496,31 +1518,32 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         stopAudio();
         addCaption("notice","网络连接中断，Manager 回答已暂停，正在重新连接…");
       }
-      scheduleReconnect(currentEpoch);
+      scheduleReconnect(retryEpoch);
     };
   };
 
   const handleResume=async()=>{
     if(isExplicitHangup||main.dataset.state==="idle")return;
     const resumeEpoch=sessionEpoch;
+    const currentWs=socket;
     try{
       if(audioContext&&audioContext.state==="suspended")await audioContext.resume();
     }catch{}
-    if(resumeEpoch!==sessionEpoch||isExplicitHangup)return;
+    if(resumeEpoch!==sessionEpoch||isExplicitHangup||!socket||socket!==currentWs||socket.readyState!==1)return;
     try{
       if(!wakeLock&&navigator.wakeLock){
         const lock=await navigator.wakeLock.request("screen");
-        if(resumeEpoch===sessionEpoch&&!isExplicitHangup){
+        if(resumeEpoch===sessionEpoch&&!isExplicitHangup&&socket===currentWs&&socket.readyState===1){
           wakeLock=lock;
         }else{
           Promise.resolve(lock?.release?.()).catch(()=>{});
         }
       }
     }catch{}
-    if(resumeEpoch!==sessionEpoch||isExplicitHangup)return;
-    if(!socket||socket.readyState!==1||(lastServerMessageAt>0&&Date.now()-lastServerMessageAt>CLIENT_HEARTBEAT_TIMEOUT_MS)){
+    if(resumeEpoch!==sessionEpoch||isExplicitHangup||!socket||socket!==currentWs||socket.readyState!==1)return;
+    if(lastServerMessageAt>0&&Date.now()-lastServerMessageAt>CLIENT_HEARTBEAT_TIMEOUT_MS){
       retryCall();
-    }else if(socket.readyState===1){
+    }else{
       socket.send(JSON.stringify({type:"call:ping"}));
     }
   };

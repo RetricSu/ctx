@@ -222,6 +222,11 @@ class MockWebSocket {
   }
 
   send(data: unknown) {
+    if (this.readyState !== 1) {
+      const err = new Error("WebSocket is not open: readyState " + this.readyState);
+      err.name = "InvalidStateError";
+      throw err;
+    }
     this.sentMessages.push(data);
   }
 
@@ -338,13 +343,33 @@ function setupPwaHarness(options?: {
   };
 
   let audioContextState = "running";
+  const createdSources: any[] = [];
+  const createdProcessors: any[] = [];
   class MockAudioContext {
     get state() { return audioContextState; }
     set state(v: string) { audioContextState = v; }
     currentTime = 0;
     destination = {};
-    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
-    createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
+    createMediaStreamSource(str: any) {
+      const s = {
+        stream: str,
+        disconnected: false,
+        connect() {},
+        disconnect() { this.disconnected = true; },
+      };
+      createdSources.push(s);
+      return s;
+    }
+    createScriptProcessor() {
+      const p = {
+        disconnected: false,
+        connect() {},
+        disconnect() { this.disconnected = true; },
+        onaudioprocess: null,
+      };
+      createdProcessors.push(p);
+      return p;
+    }
     createBuffer() { return { copyToChannel() {}, duration: 0.1 }; }
     createBufferSource() { return { connect() {}, start() {}, stop() {}, onended: null }; }
     async resume() {
@@ -354,16 +379,23 @@ function setupPwaHarness(options?: {
   }
 
   const timers = new FakeTimerHarness();
+  const createdStreams: any[] = [];
 
   const mockNavigator = {
     vibrate() {},
     mediaDevices: {
       getUserMedia: async () => {
         if (options?.customGetUserMedia) return options.customGetUserMedia();
-        return {
-          getTracks: () => [{ stop() {} }],
-          getAudioTracks: () => [{ enabled: true, stop() {} }],
+        const track = { stopped: false, stop() { this.stopped = true; } };
+        const audioTrack = { enabled: true, stopped: false, stop() { this.stopped = true; } };
+        const s = {
+          tracks: [track],
+          audioTracks: [audioTrack],
+          getTracks: () => [track],
+          getAudioTracks: () => [audioTrack],
         };
+        createdStreams.push(s);
+        return s;
       },
     },
     wakeLock: {
@@ -412,6 +444,9 @@ function setupPwaHarness(options?: {
     mockDocument,
     timers,
     mockLocalStorage,
+    createdStreams,
+    createdSources,
+    createdProcessors,
     setSessionAuth: (ok: boolean, status: number) => {
       sessionOk = ok;
       sessionStatus = status;
@@ -849,4 +884,149 @@ test("phone PWA behavioral: open socket without call:status times out and halts 
   // Advance another 60s to ensure no further sockets are spawned
   await harness.timers.tick(60_000);
   assert.equal(MockWebSocket.instances.length, 7);
+});
+
+test("phone PWA behavioral: late resume from old capture does not kill new call active stream or audio nodes", async () => {
+  let resolveOldResume: (() => void) | undefined;
+  let resumeCallCount = 0;
+
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    customResume: async () => {
+      resumeCallCount++;
+      if (resumeCallCount === 1) {
+        // First call's resume hangs
+        return new Promise<void>((resolve) => { resolveOldResume = resolve; });
+      }
+      // Subsequent calls resolve immediately
+    },
+  });
+  await harness.timers.flush();
+
+  // Call 1 initiates
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // Call 1 is now awaiting audioContext.resume() inside startCapture!
+  assert.equal(harness.createdStreams.length, 1, "Stream 1 created for Call 1");
+  const stream1 = harness.createdStreams[0];
+
+  // Now Call 1 drops or reconnect occurs!
+  ws1.close(1006, "Network drop");
+  await harness.timers.flush();
+
+  // Advance time to fire reconnect timer -> Call 2 connects!
+  await harness.timers.tick(1500);
+  assert.equal(MockWebSocket.instances.length, 2, "Call 2 initiated");
+  const ws2 = MockWebSocket.instances[1]!;
+  ws2.open();
+  await harness.timers.flush();
+  ws2.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+
+  // Call 2 has established Stream 2 and its audio nodes
+  assert.equal(harness.createdStreams.length, 2, "Stream 2 created for Call 2");
+  const stream2 = harness.createdStreams[1];
+  assert.equal(stream2.tracks[0].stopped, false, "Stream 2 must be active");
+  assert.equal(harness.createdProcessors.length >= 1, true);
+  const processor2 = harness.createdProcessors[harness.createdProcessors.length - 1];
+  assert.equal(processor2.disconnected, false, "Call 2 processor must be active");
+
+  // NOW: Old Call 1's resume() finally resolves late!
+  resolveOldResume?.();
+  await harness.timers.flush();
+
+  // VERIFY:
+  // 1. Old Call 1's stream1 tracks were stopped
+  assert.equal(stream1.tracks[0].stopped, true, "Old stream 1 tracks must be stopped");
+  // 2. New Call 2's stream2 tracks were NOT stopped!
+  assert.equal(stream2.tracks[0].stopped, false, "New Call 2 stream tracks must NOT be stopped by old late resume");
+  // 3. New Call 2's processor was NOT disconnected!
+  assert.equal(processor2.disconnected, false, "New Call 2 processor must NOT be disconnected by old late resume");
+  // 4. Call 2 remains in-call and listening
+  assert.equal(harness.getElem("main").classList.contains("in-call"), true);
+  assert.equal(harness.getElem("status").textContent, "正在听你说");
+});
+
+test("phone PWA behavioral: socket close invalidates pending getUserMedia and wakeLock, preventing resource commit and closed send", async () => {
+  let resolveUserMedia: ((stream: any) => void) | undefined;
+  let resolveWakeLock: ((lock: any) => void) | undefined;
+  let stream1TracksStopped = false;
+  let lock1Released = false;
+  let mediaCallCount = 0;
+
+  const mockTrack = { stopped: false, stop() { this.stopped = true; stream1TracksStopped = true; } };
+  const mockStream = {
+    tracks: [mockTrack],
+    getTracks: () => [mockTrack],
+    getAudioTracks: () => [{ enabled: true, stop() { mockTrack.stop(); } }],
+  };
+  const mockLock = {
+    released: false,
+    release: async () => { mockLock.released = true; lock1Released = true; },
+  };
+
+  const harness = setupPwaHarness({
+    initialRepoId: "inbox",
+    customGetUserMedia: async () => {
+      mediaCallCount++;
+      if (mediaCallCount === 1) {
+        return new Promise<any>((resolve) => { resolveUserMedia = resolve; });
+      }
+      return {
+        tracks: [{ stop() {} }],
+        getTracks: () => [{ stop() {} }],
+        getAudioTracks: () => [{ enabled: true, stop() {} }],
+      };
+    },
+    customWakeLock: async () => {
+      return new Promise<any>((resolve) => { resolveWakeLock = resolve; });
+    },
+  });
+  await harness.timers.flush();
+
+  // Call initiates
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // getUserMedia is pending!
+  assert.ok(resolveUserMedia);
+
+  // Now socket 1 closes unexpectedly (e.g. network failure) while getUserMedia is still pending
+  ws1.close(1006, "Connection dropped");
+  await harness.timers.flush();
+
+  // Now getUserMedia resolves AFTER socket 1 closed!
+  resolveUserMedia?.(mockStream);
+  await harness.timers.flush();
+
+  // VERIFY:
+  // 1. stream1 tracks were immediately stopped
+  assert.equal(stream1TracksStopped, true, "Pending stream tracks must be stopped when resolving after socket close");
+  // 2. ws1 did NOT send call:start after closing (MockWebSocket.send would throw InvalidStateError on closed socket!)
+  assert.equal(ws1.sentMessages.length, 0, "No messages should be sent on closed socket");
+
+  // Reconnect fires: ws2 connects
+  await harness.timers.tick(1500);
+  assert.equal(MockWebSocket.instances.length, 2);
+  const ws2 = MockWebSocket.instances[1]!;
+  ws2.open();
+  await harness.timers.flush();
+  assert.ok(resolveWakeLock);
+
+  // While wakeLock is pending on ws2, ws2 closes
+  ws2.close(1006, "Drop again");
+  await harness.timers.flush();
+
+  // Now wakeLock resolves after ws2 closed!
+  resolveWakeLock?.(mockLock);
+  await harness.timers.flush();
+
+  // Lock must be released immediately and not retained
+  assert.equal(lock1Released, true, "WakeLock resolving after socket close must be released immediately");
 });
