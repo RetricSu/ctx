@@ -6,6 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import {
+  buildTree,
   inspectProjectFilePreview,
   inspectProjectFileTree,
   inspectProjectWorktrees,
@@ -255,6 +256,82 @@ test("after commit, file tree and preview against baseHead still show modified w
   assert.equal(preview.original, "# repo\n");
   assert.equal(preview.content, "# repo\nchanged in task\n");
   assert.ok((preview.additions ?? 0) > 0);
+});
+
+test("inspectProjectFileTree and diff summary expand untracked directories into files", async () => {
+  const repo = makeRepo();
+  const baseHead = git(repo, "rev-parse", "HEAD").trim();
+
+  // Create untracked directories with files inside them (e.g. .build and output)
+  mkdirSync(path.join(repo, ".build"), { recursive: true });
+  writeFileSync(path.join(repo, ".build", "temp.txt"), "build temp\n");
+  mkdirSync(path.join(repo, "output"), { recursive: true });
+  writeFileSync(path.join(repo, "output", "slides.txt"), "slide contents\n");
+
+  const tree = await inspectProjectFileTree({
+    repoId: "repo_test",
+    cwd: repo,
+    rootName: "repo",
+    baseHead,
+    view: "changes",
+  });
+
+  // Verify that .build and output are directory nodes, not file nodes
+  assert.equal(tree.stats.changed, 2);
+  assert.equal(tree.stats.files, 2);
+  const buildNode = tree.entries.find((e) => e.name === ".build");
+  assert.ok(buildNode);
+  assert.equal(buildNode.kind, "directory");
+  assert.equal(buildNode.children?.length, 1);
+  assert.equal(buildNode.children?.[0]?.name, "temp.txt");
+  assert.equal(buildNode.children?.[0]?.kind, "file");
+
+  const outputNode = tree.entries.find((e) => e.name === "output");
+  assert.ok(outputNode);
+  assert.equal(outputNode.kind, "directory");
+  assert.equal(outputNode.children?.length, 1);
+  assert.equal(outputNode.children?.[0]?.name, "slides.txt");
+  assert.equal(outputNode.children?.[0]?.kind, "file");
+
+  // Verify the preview succeeds on the child file
+  const filePreview = await inspectProjectFilePreview({
+    repoId: "repo_test",
+    cwd: repo,
+    path: ".build/temp.txt",
+    baseHead,
+  });
+  assert.equal(filePreview.kind, "text");
+  assert.equal(filePreview.status, "untracked");
+  assert.equal(filePreview.content, "build temp\n");
+
+  // Verify diff summary counts files, not directories
+  const summary = await inspectWorktreeDiffSummary({
+    repoId: "repo_test",
+    cwd: repo,
+    baseHead,
+  });
+  assert.equal(summary.untracked, 2);
+  assert.equal(summary.files?.some((f) => f.path === ".build/temp.txt"), true);
+  assert.equal(summary.files?.some((f) => f.path === "output/slides.txt"), true);
+  assert.equal(summary.files?.some((f) => f.path.endsWith("/")), false);
+});
+
+test("buildTree treats explicit directory paths ending with slash as directory kind", () => {
+  const files = new Map([
+    [".build/", { status: "untracked" as const, additions: null, deletions: null }],
+    ["output/slides.txt", { status: "untracked" as const, additions: null, deletions: null }],
+  ]);
+  const nodes = buildTree(files);
+  const buildNode = nodes.find((n) => n.name === ".build");
+  assert.ok(buildNode);
+  assert.equal(buildNode.kind, "directory");
+  assert.equal(buildNode.path, ".build");
+
+  const outputNode = nodes.find((n) => n.name === "output");
+  assert.ok(outputNode);
+  assert.equal(outputNode.kind, "directory");
+  assert.equal(outputNode.children?.[0]?.name, "slides.txt");
+  assert.equal(outputNode.children?.[0]?.kind, "file");
 });
 
 function makeRepo(): string {

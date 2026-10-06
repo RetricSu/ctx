@@ -2452,7 +2452,7 @@ export function App(): ReactElement {
     });
   }, [canResolveDelivery, selectedTask, selectedTaskBusy, sendDeliveryFeedback]);
 
-  const finishTask = useCallback(async (options?: { skipCheck?: boolean }) => {
+  const finishTask = useCallback(async (options?: { skipCheck?: boolean; skipMerge?: boolean }) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || memberLive) return;
     const taskId = selectedTask.id;
@@ -3367,6 +3367,7 @@ export function App(): ReactElement {
                 onRequestClaimUpdate={(impact) => void requestClaimUpdate(impact)}
                 onFinish={() => void finishTask()}
                 onSkipCheck={() => void finishTask({ skipCheck: true })}
+                onAcceptWithoutMerge={() => void finishTask({ skipMerge: true, skipCheck: true })}
                 onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
                 onStopDeliveryCheck={() => void stopDeliveryCheck()}
               />

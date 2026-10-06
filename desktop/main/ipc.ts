@@ -1071,16 +1071,22 @@ function assertString(value: unknown, name: string): asserts value is string {
   }
 }
 
-function assertAcceptDeliveryOptions(value: unknown): { skipCheck?: boolean } {
+function assertAcceptDeliveryOptions(value: unknown): { skipCheck?: boolean; skipMerge?: boolean } {
   if (value === undefined) return {};
   if (typeof value !== "object" || value === null) {
     throw new Error("acceptDelivery options must be an object.");
   }
-  const options = value as { skipCheck?: unknown };
+  const options = value as { skipCheck?: unknown; skipMerge?: unknown };
   if (options.skipCheck !== undefined && typeof options.skipCheck !== "boolean") {
     throw new Error("acceptDelivery skipCheck must be a boolean.");
   }
-  return { ...(options.skipCheck === true ? { skipCheck: true } : {}) };
+  if (options.skipMerge !== undefined && typeof options.skipMerge !== "boolean") {
+    throw new Error("acceptDelivery skipMerge must be a boolean.");
+  }
+  return {
+    ...(options.skipCheck === true ? { skipCheck: true } : {}),
+    ...(options.skipMerge === true ? { skipMerge: true } : {}),
+  };
 }
 
 function assertAppSettingsInput(value: unknown): AppSettings {

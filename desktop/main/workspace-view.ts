@@ -151,7 +151,7 @@ export async function inspectProjectFileTree(options: {
     const view: "changes" | "all" = options.view === "all" ? "all" : "changes";
     const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => ""));
     const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
-    const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
+    const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""));
 
     let dirty = false;
     for (const [filePath] of statusMap) {
@@ -250,7 +250,7 @@ export async function inspectProjectFileTree(options: {
   const listed = (await git(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""))
     .split("\0")
     .filter(Boolean);
-  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
+  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""));
   const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD"]).catch(() => ""));
   const files = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
 
@@ -295,7 +295,7 @@ export async function inspectWorktreeDiffSummary(options: {
   const cwd = await normalizePath(options.cwd);
   const againstBase = Boolean(options.baseHead?.trim());
   const baseline = options.baseHead?.trim() || "HEAD";
-  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z"]).catch(() => ""));
+  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""));
   const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
   let changed = 0;
   let untracked = 0;
@@ -362,7 +362,7 @@ export async function inspectWorktreeDiffSummary(options: {
 }
 
 export function parseWorkspaceRelativePath(value: string): string {
-  const posix = value.replaceAll("\\", "/").trim();
+  const posix = value.replaceAll("\\", "/").trim().replace(/\/+$/, "");
   if (!posix) throw new Error("path must be a non-empty string.");
   if (posix.length > 1_024) throw new Error("path is too long.");
   if (posix.includes("\0")) throw new Error("path is invalid.");
@@ -760,6 +760,7 @@ export function buildTree(files: Map<string, { status: FileTreeStatus; additions
   };
 
   for (const [posixPath, meta] of files) {
+    const isExplicitDirectory = posixPath.endsWith("/");
     const parts = posixPath.split("/").filter(Boolean);
     let node = root;
     let acc = "";
@@ -767,12 +768,13 @@ export function buildTree(files: Map<string, { status: FileTreeStatus; additions
       const name = parts[index]!;
       acc = acc ? `${acc}/${name}` : name;
       const isLeaf = index === parts.length - 1;
+      const isDirectory = isExplicitDirectory && isLeaf ? true : !isLeaf;
       let child = node.children.get(name);
       if (!child) {
         child = {
           name,
           path: acc,
-          kind: isLeaf ? "file" : "directory",
+          kind: isDirectory ? "directory" : "file",
           status: isLeaf ? meta.status : "clean",
           additions: isLeaf ? meta.additions : null,
           deletions: isLeaf ? meta.deletions : null,
@@ -780,7 +782,9 @@ export function buildTree(files: Map<string, { status: FileTreeStatus; additions
         };
         node.children.set(name, child);
       } else if (isLeaf) {
-        child.kind = "file";
+        if (!isDirectory && child.children.size === 0) {
+          child.kind = "file";
+        }
         child.status = meta.status;
         child.additions = meta.additions;
         child.deletions = meta.deletions;
@@ -790,7 +794,7 @@ export function buildTree(files: Map<string, { status: FileTreeStatus; additions
   }
 
   const freeze = (node: MutableNode): FileTreeNode => {
-    if (node.kind === "directory") {
+    if (node.kind === "directory" || node.children.size > 0) {
       const children = [...node.children.values()]
         .map(freeze)
         .sort((left, right) => {
@@ -817,7 +821,7 @@ export function buildTree(files: Map<string, { status: FileTreeStatus; additions
         name: node.name,
         path: node.path,
         kind: "directory",
-        status,
+        status: node.status !== "clean" && children.length === 0 ? node.status : status,
         additions: sawNumber ? additions : null,
         deletions: sawNumber ? deletions : null,
         children,

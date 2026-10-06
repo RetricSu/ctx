@@ -79,7 +79,7 @@ export function FileTree(props: FileTreeProps): ReactElement | null {
       if (resetExpanded) setExpanded(defaultExpanded(next.entries, next.view ?? activeView));
       setError(null);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      setError(cleanErrorMessage(caught));
     } finally {
       setLoading(false);
     }
@@ -110,6 +110,7 @@ export function FileTree(props: FileTreeProps): ReactElement | null {
   };
 
   const openPreview = async (node: FileTreeNode) => {
+    if (node.kind === "directory") return;
     setExpanded((current) => ensureAncestorsExpanded(current, node.path));
     const api = window.ctxDesktop;
     if (!api) return;
@@ -131,7 +132,7 @@ export function FileTree(props: FileTreeProps): ReactElement | null {
         name: node.name,
         preview: null,
         loading: false,
-        error: caught instanceof Error ? caught.message : String(caught),
+        error: cleanErrorMessage(caught),
       });
     }
   };
@@ -431,4 +432,9 @@ export function ensureAncestorsExpanded(expanded: Set<string>, filePath: string)
     }
   }
   return changed ? next : expanded;
+}
+
+function cleanErrorMessage(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^Error invoking remote method '[^']*': (?:Error: )?/, "");
 }

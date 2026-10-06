@@ -12,6 +12,8 @@ import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-servi
 
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+const HEARTBEAT_INTERVAL_MS = 10_000;
+const HEARTBEAT_TIMEOUT_MS = 30_000;
 const PHONE_PERSONA = `You are giving the CEO a spoken project update over a phone call. Always reply in English. Sound like a real person: lead with the conclusion or exception without announcing that you are doing so, and never use Markdown, lists, code, or formatting. Use one or two complete, natural sentences under 45 words. If a decision is needed, end with one short question. The transcript may mix Chinese and English; if a term is unclear, ask one brief clarifying question instead of guessing.`;
 const FIRST_SPEECH_CHUNK_MIN_LENGTH = 10;
 const FIRST_SPEECH_CHUNK_MAX_LENGTH = 32;
@@ -70,6 +72,11 @@ export class PhoneBridgeService {
   private server: Server | null = null;
   private socketServer: WebSocketServer | null = null;
   private activeSocket: WebSocket | null = null;
+  private activeSocketLastSeen = 0;
+  private activeCallId = 0;
+  private currentStreamCallId: number | null = null;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
+  private speechQueue: Promise<void> = Promise.resolve();
   private error: string | null = null;
   private readonly tunnel: PhoneTunnelService;
   private readonly listeners = new Set<(status: PhoneBridgeStatus) => void>();
@@ -116,7 +123,13 @@ export class PhoneBridgeService {
     if (input.resetPin) {
       next.pin = createPin();
       this.secret = randomBytes(32);
-      this.activeSocket?.close(4001, "Phone PIN reset");
+      if (this.activeSocket) {
+        const stale = this.activeSocket;
+        const staleCallId = this.activeCallId;
+        this.activeSocket = null;
+        this.cleanupCallSpeech(staleCallId);
+        try { stale.close(4001, "Phone PIN reset"); } catch {}
+      }
     }
     const needsRestart = next.port !== this.config.port && Boolean(this.server);
     this.config = next;
@@ -144,17 +157,53 @@ export class PhoneBridgeService {
     return this.emit();
   }
 
+  private runSpeechTask<T>(task: () => Promise<T>): Promise<T> {
+    const result = this.speechQueue.then(task, task);
+    this.speechQueue = result.then(() => {}, () => {});
+    return result;
+  }
+
+  private cleanupCallSpeech(callId: number): void {
+    void this.runSpeechTask(async () => {
+      if (this.currentStreamCallId === callId) {
+        this.currentStreamCallId = null;
+        await this.options.speechService.cancelStream().catch(() => undefined);
+      }
+    });
+  }
+
+  private terminateStaleActiveSocket(): void {
+    if (!this.activeSocket) return;
+    const stale = this.activeSocket;
+    const staleCallId = this.activeCallId;
+    this.activeSocket = null;
+    this.cleanupCallSpeech(staleCallId);
+    try { stale.terminate(); } catch {}
+  }
+
   async stop(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     try { this.options.powerBlocker?.release(); } catch {}
     await this.tunnel.stop();
-    this.activeSocket?.close(1001, "Phone Bridge stopped");
-    this.activeSocket = null;
+    if (this.activeSocket) {
+      const stale = this.activeSocket;
+      const staleCallId = this.activeCallId;
+      this.activeSocket = null;
+      this.cleanupCallSpeech(staleCallId);
+      try { stale.close(1001, "Phone Bridge stopped"); } catch {}
+    }
     this.socketServer?.close();
     this.socketServer = null;
     const server = this.server;
     this.server = null;
     if (server) await new Promise<void>((resolve) => server.close(() => resolve()));
-    await this.options.speechService.cancelStream().catch(() => undefined);
+    await this.runSpeechTask(async () => {
+      this.currentStreamCallId = null;
+      await this.options.speechService.cancelStream().catch(() => undefined);
+    });
   }
 
   private async start(): Promise<void> {
@@ -166,8 +215,14 @@ export class PhoneBridgeService {
       if (url.pathname !== "/ws/call" || !this.verifyToken(url.searchParams.get("token") ?? "")) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
       }
-      if (this.activeSocket?.readyState === WebSocket.OPEN) {
-        socket.write("HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+      if (this.activeSocket) {
+        const isDead = this.activeSocket.readyState !== WebSocket.OPEN ||
+          (Date.now() - this.activeSocketLastSeen > HEARTBEAT_TIMEOUT_MS);
+        if (isDead) {
+          this.terminateStaleActiveSocket();
+        } else {
+          socket.write("HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+        }
       }
       socketServer.handleUpgrade(request, socket, head, (webSocket) => socketServer.emit("connection", webSocket, request));
     });
@@ -178,7 +233,21 @@ export class PhoneBridgeService {
     });
     this.server = server;
     this.socketServer = socketServer;
+    this.heartbeatTimer = setInterval(() => this.checkHeartbeats(), HEARTBEAT_INTERVAL_MS);
     try { this.options.powerBlocker?.acquire(); } catch {}
+  }
+
+  private checkHeartbeats(): void {
+    if (!this.activeSocket) return;
+    const now = Date.now();
+    if (this.activeSocket.readyState !== WebSocket.OPEN || now - this.activeSocketLastSeen > HEARTBEAT_TIMEOUT_MS) {
+      this.terminateStaleActiveSocket();
+      this.emit();
+      return;
+    }
+    try {
+      this.activeSocket.ping();
+    } catch {}
   }
 
   private async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -218,8 +287,19 @@ export class PhoneBridgeService {
   }
 
   private acceptCall(socket: WebSocket): void {
+    if (this.activeSocket && this.activeSocket !== socket) {
+      this.terminateStaleActiveSocket();
+    }
+    const callId = ++this.activeCallId;
     this.activeSocket = socket;
+    this.activeSocketLastSeen = Date.now();
     this.emit();
+    socket.on("pong", () => {
+      if (this.activeSocket === socket) this.activeSocketLastSeen = Date.now();
+    });
+    socket.on("error", (error) => {
+      reportError(errorMessage(error));
+    });
     let repoId = "";
     let streamOpen = false;
     let turn = 0;
@@ -316,6 +396,7 @@ export class PhoneBridgeService {
       if (event.kind === "error") reportError(event.message);
     });
     socket.on("message", async (data, isBinary) => {
+      if (this.activeSocket === socket) this.activeSocketLastSeen = Date.now();
       try {
         if (isBinary) {
           if (streamOpen) this.options.speechService.pushStreamChunk(new Uint8Array(data as Buffer));
@@ -324,6 +405,7 @@ export class PhoneBridgeService {
         const message = JSON.parse(data.toString()) as { type?: string; repoId?: string };
         if (message.type === "call:start") {
           const projects = await this.options.projectService.listProjects();
+          if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
           const requestedRepoId = message.repoId?.trim();
           if (requestedRepoId && !projects.some((project) => project.repoId === requestedRepoId)) {
             throw new Error("Selected project is no longer available. Choose another project and call again.");
@@ -332,47 +414,95 @@ export class PhoneBridgeService {
           // same target the Desktop pins for work outside a project.
           repoId = requestedRepoId ?? projects.find((project) => project.kind === "inbox")?.repoId ?? projects[0]?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
-          const prepared = await Promise.allSettled([
-            this.options.phoneSynthesis.prepare?.() ?? Promise.resolve(),
-            this.options.speechService.startStream(),
-          ]);
-          const failure = prepared.find((result) => result.status === "rejected");
-          if (failure?.status === "rejected") {
-            await this.options.speechService.cancelStream().catch(() => undefined);
-            throw failure.reason;
-          }
-          streamOpen = true; status("connected"); status("listening"); return;
+          await (this.options.phoneSynthesis.prepare?.() ?? Promise.resolve());
+          if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
+          await this.runSpeechTask(async () => {
+            if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
+            await this.options.speechService.startStream();
+            if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) {
+              await this.options.speechService.cancelStream().catch(() => undefined);
+              return;
+            }
+            streamOpen = true;
+            this.currentStreamCallId = callId;
+          });
+          if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
+          status("connected"); status("listening"); return;
         }
         if (message.type === "audio:turn_start") {
           turn++; failedTurn = -1; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText();
           sendJsonMessage({ type: "call:interrupted" });
-          if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
-          status("recording");
+          if (!streamOpen) {
+            await this.runSpeechTask(async () => {
+              if (this.activeCallId === callId && socket.readyState === WebSocket.OPEN && !streamOpen) {
+                await this.options.speechService.startStream();
+                streamOpen = true;
+                this.currentStreamCallId = callId;
+              }
+            });
+          }
+          if (streamOpen && this.activeCallId === callId && socket.readyState === WebSocket.OPEN) {
+            status("recording");
+          }
           return;
         }
         if ((message.type === "audio:turn_end" || message.type === "audio:vad_end") && streamOpen) {
           streamOpen = false; status("recognizing");
           let currentTurn = turn;
+          let transcriptionText: string | null = null;
           try {
-            const transcription = await this.options.speechService.endStream({ refine: true });
-            sendJsonMessage({ type: "transcript:user", text: transcription.text, isFinal: true });
+            await this.runSpeechTask(async () => {
+              if (this.activeCallId !== callId) return;
+              const transcription = await this.options.speechService.endStream({ refine: true });
+              this.currentStreamCallId = null;
+              if (this.activeCallId === callId && socket.readyState === WebSocket.OPEN) {
+                transcriptionText = transcription.text;
+              }
+            });
+            if (transcriptionText === null || this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) {
+              return;
+            }
+            sendJsonMessage({ type: "transcript:user", text: transcriptionText, isFinal: true });
             resetTurnText(); currentTurn = ++turn;
             const managerMessage = phonePersonaSent
-              ? `The CEO said: ${transcription.text}`
-              : `${PHONE_PERSONA}\n\nThe CEO said: ${transcription.text}`;
+              ? `The CEO said: ${transcriptionText}`
+              : `${PHONE_PERSONA}\n\nThe CEO said: ${transcriptionText}`;
             phonePersonaSent = true;
             status("thinking");
             await this.options.runService.sendManagerDesk({ repoId, message: managerMessage });
           } finally {
-            if (currentTurn === turn && socket.readyState === WebSocket.OPEN && !streamOpen) {
-              await this.options.speechService.startStream(); streamOpen = true;
+            if (currentTurn === turn && this.activeCallId === callId && socket.readyState === WebSocket.OPEN && !streamOpen) {
+              try {
+                await this.runSpeechTask(async () => {
+                  if (currentTurn === turn && this.activeCallId === callId && socket.readyState === WebSocket.OPEN && !streamOpen) {
+                    await this.options.speechService.startStream();
+                    streamOpen = true;
+                    this.currentStreamCallId = callId;
+                  }
+                });
+              } catch (error) {
+                if (currentTurn === turn && this.activeCallId === callId) {
+                  reportError(errorMessage(error), currentTurn);
+                }
+              }
             }
           }
           return;
         }
         if (message.type === "call:interrupt") {
-          turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); sendJsonMessage({ type: "call:interrupted" }); status("listening");
-          if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
+          turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); sendJsonMessage({ type: "call:interrupted" });
+          if (!streamOpen) {
+            await this.runSpeechTask(async () => {
+              if (this.activeCallId === callId && socket.readyState === WebSocket.OPEN && !streamOpen) {
+                await this.options.speechService.startStream();
+                streamOpen = true;
+                this.currentStreamCallId = callId;
+              }
+            });
+          }
+          if (streamOpen && this.activeCallId === callId && socket.readyState === WebSocket.OPEN) {
+            status("listening");
+          }
           return;
         }
         if (message.type === "call:new_chat") {
@@ -381,21 +511,36 @@ export class PhoneBridgeService {
           // next message opens a fresh Manager conversation; later turns in
           // the call reuse it as usual.
           turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText();
-          sendJsonMessage({ type: "call:interrupted" }); status("listening");
-          if (!streamOpen) { await this.options.speechService.startStream(); streamOpen = true; }
+          sendJsonMessage({ type: "call:interrupted" });
+          if (!streamOpen) {
+            await this.runSpeechTask(async () => {
+              if (this.activeCallId === callId && socket.readyState === WebSocket.OPEN && !streamOpen) {
+                await this.options.speechService.startStream();
+                streamOpen = true;
+                this.currentStreamCallId = callId;
+              }
+            });
+          }
           await this.options.runService.releaseManagerDesk(repoId);
+          if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
           phonePersonaSent = false;
           sendJsonMessage({ type: "call:new_chat", ok: true });
+          if (streamOpen && this.activeCallId === callId && socket.readyState === WebSocket.OPEN) {
+            status("listening");
+          }
           return;
         }
         if (message.type === "call:end") socket.close(1000, "Call ended");
-        if (message.type === "call:ping") sendJsonMessage({ type: "call:pong" });
+        if (message.type === "call:ping") {
+          sendJsonMessage({ type: "call:pong" });
+          return;
+        }
       } catch (error) { reportError(errorMessage(error)); }
     });
     socket.on("close", () => {
       unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); if (this.activeSocket === socket) this.activeSocket = null;
       this.emit();
-      void this.options.speechService.cancelStream().catch(() => undefined);
+      this.cleanupCallSpeech(callId);
     });
   }
 
