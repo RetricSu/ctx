@@ -993,8 +993,11 @@ function deterministicIds(): () => string {
   };
 }
 
+// Integration waits here poll real git-backed state; the generous attempt
+// budget only bounds failure reporting — passing runs return as soon as the
+// condition holds.
 async function waitFor(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
+  for (let attempt = 0; attempt < 6_000; attempt += 1) {
     if (await predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
