@@ -495,17 +495,32 @@ test("Phone Bridge preserves exclusivity for healthy active call and rejects sec
   }
 });
 
-test("Phone Bridge detects dead ghost socket on heartbeat timeout, terminates it, and allows new connection", async () => {
+test("Phone Bridge detects dead ghost socket on heartbeat timeout, terminates it, and allows new connection to listen and stream audio", async () => {
   const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
   const iconPath = path.join(stateRoot, "icon.png");
   await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
   const port = await unusedPort();
+
+  let streamActive = false;
+  let audioChunksPushed = 0;
   const speech = {
-    streamOpen: false,
-    async startStream() { this.streamOpen = true; },
-    pushStreamChunk() {},
-    async endStream() { this.streamOpen = false; return { text: "hello", provider: "fake", model: "fake" }; },
-    async cancelStream() { this.streamOpen = false; },
+    get streamOpen() { return streamActive; },
+    async startStream() {
+      if (streamActive) throw new Error("A speech stream is already active.");
+      streamActive = true;
+    },
+    pushStreamChunk(_chunk: Uint8Array) {
+      if (!streamActive) throw new Error("No active speech stream for chunk.");
+      audioChunksPushed++;
+    },
+    async endStream() {
+      if (!streamActive) throw new Error("No active speech stream to finish.");
+      streamActive = false;
+      return { text: "reconnected speech input", provider: "fake", model: "fake" };
+    },
+    async cancelStream() {
+      streamActive = false;
+    },
   };
   const service = new PhoneBridgeService({
     stateRoot,
@@ -541,6 +556,7 @@ test("Phone Bridge detects dead ghost socket on heartbeat timeout, terminates it
     });
 
     assert.equal(service.status().activeCall, true);
+    assert.equal(speech.streamOpen, true, "Socket 1 has open speech stream");
 
     // Simulate ghost socket: heartbeat last seen > 30s ago
     (service as unknown as { activeSocketLastSeen: number }).activeSocketLastSeen = Date.now() - 35_000;
@@ -558,7 +574,109 @@ test("Phone Bridge detects dead ghost socket on heartbeat timeout, terminates it
 
     assert.equal(service.status().activeCall, true, "New call must be active");
     assert.equal(socket2.readyState, WebSocket.OPEN, "Second socket must be connected");
+    assert.equal(speech.streamOpen, true, "Socket 2 has acquired speech stream");
 
+    // Verify Socket 2 turn can be started, audio pushed, and finalized without error
+    const turnResult = new Promise<string>((resolve, reject) => {
+      socket2.on("message", (data) => {
+        if (typeof data === "string" || Buffer.isBuffer(data)) {
+          try {
+            const msg = JSON.parse(data.toString()) as { type?: string; text?: string };
+            if (msg.type === "transcript:user" && msg.text) resolve(msg.text);
+          } catch {}
+        }
+      });
+      socket2.once("error", reject);
+    });
+
+    socket2.send(JSON.stringify({ type: "audio:turn_start" }));
+    socket2.send(new Uint8Array([1, 0, 2, 0]));
+    socket2.send(JSON.stringify({ type: "audio:turn_end" }));
+
+    const recognizedText = await turnResult;
+    assert.equal(recognizedText, "reconnected speech input");
+    assert.ok(audioChunksPushed > 0, "Socket 2 successfully pushed audio chunk to speech stream");
+
+    socket2.close();
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Phone Bridge checkHeartbeats terminates stale ghost socket and releases active call", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+
+  let streaming = false;
+  const speech = {
+    get streamOpen() { return streaming; },
+    async startStream() {
+      if (streaming) throw new Error("A speech stream is already active.");
+      streaming = true;
+    },
+    pushStreamChunk() {},
+    async endStream() { streaming = false; return { text: "done", provider: "fake", model: "fake" }; },
+    async cancelStream() { streaming = false; },
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [{ repoId: "repo_1", kind: "repo", name: "Ctx", branch: "main", repoRoot: "/private/ctx" }] } as never,
+    runService: {
+      subscribe() { return () => {}; },
+      async sendManagerDesk() { return { id: "run_1" }; },
+      async releaseManagerDesk() { return { id: "run_1" }; },
+    } as never,
+    speechService: speech,
+    phoneSynthesis: { async prepare() {}, async synthesizeStream() {} },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+
+    const socket1 = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    await new Promise<void>((resolve, reject) => {
+      socket1.once("open", () => socket1.send(JSON.stringify({ type: "call:start", repoId: "repo_1" })));
+      socket1.on("message", (data) => {
+        const msg = JSON.parse(data.toString()) as { type: string; state?: string };
+        if (msg.type === "call:status" && msg.state === "listening") resolve();
+      });
+      socket1.once("error", reject);
+    });
+
+    assert.equal(service.status().activeCall, true);
+    assert.equal(speech.streamOpen, true);
+
+    // Make socket 1 stale (> 30s)
+    (service as unknown as { activeSocketLastSeen: number }).activeSocketLastSeen = Date.now() - 35_000;
+
+    // Trigger checkHeartbeats directly
+    (service as unknown as { checkHeartbeats(): void }).checkHeartbeats();
+
+    // Verify socket 1 is terminated and activeCall released
+    assert.equal(service.status().activeCall, false);
+
+    // Subsequent call can connect cleanly and reach listening
+    const socket2 = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}`);
+    await new Promise<void>((resolve, reject) => {
+      socket2.once("open", () => socket2.send(JSON.stringify({ type: "call:start", repoId: "repo_1" })));
+      socket2.on("message", (data) => {
+        const msg = JSON.parse(data.toString()) as { type: string; state?: string };
+        if (msg.type === "call:status" && msg.state === "listening") resolve();
+      });
+      socket2.once("error", reject);
+    });
+
+    assert.equal(service.status().activeCall, true);
+    assert.equal(speech.streamOpen, true);
     socket2.close();
   } finally {
     await service.stop();
