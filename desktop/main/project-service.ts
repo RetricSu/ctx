@@ -1952,7 +1952,7 @@ export class ProjectService {
 
     let commandToRun = "";
     if (shouldRunCheck && shouldRunMerge) {
-      commandToRun = buildAcceptanceCommand(checkCommand, mergeStrategy);
+      commandToRun = fullCommand;
     } else if (shouldRunCheck) {
       commandToRun = checkCommand;
     } else if (shouldRunMerge) {

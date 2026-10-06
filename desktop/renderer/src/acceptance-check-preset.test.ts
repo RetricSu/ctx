@@ -35,6 +35,18 @@ test("acceptance presets round-trip without exposing the generated command as th
     { checkCommand: "", mergeStrategy: "squash" },
   );
   assert.deepEqual(
+    splitAcceptanceCommand('pnpm test &&\n./scripts/accept-and-merge-master.sh'),
+    { checkCommand: "pnpm test", mergeStrategy: "merge" },
+  );
+  assert.deepEqual(
+    splitAcceptanceCommand('./scripts/accept-and-merge-master.sh'),
+    { checkCommand: "", mergeStrategy: "merge" },
+  );
+  assert.deepEqual(
+    splitAcceptanceCommand('pnpm test && ./scripts/merge-and-accept.sh --squash'),
+    { checkCommand: "pnpm test", mergeStrategy: "squash" },
+  );
+  assert.deepEqual(
     splitAcceptanceCommand("./scripts/custom-accept.sh"),
     { checkCommand: "./scripts/custom-accept.sh", mergeStrategy: "none" },
   );

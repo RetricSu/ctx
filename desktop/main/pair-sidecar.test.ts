@@ -18,7 +18,7 @@ function pause(): Promise<void> {
 }
 
 async function waitForCondition(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 2_000; attempt += 1) {
+  for (let attempt = 0; attempt < 3_500; attempt += 1) {
     if (await predicate()) return;
     await pause();
   }

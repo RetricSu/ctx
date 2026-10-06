@@ -5,20 +5,30 @@ export const MERGE_COMMANDS: Record<Exclude<AcceptanceMergeStrategy, "none">, st
   squash: '"${CTX_MERGE_AND_ACCEPT}" --squash',
 };
 
-function escapeRegExp(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
+const KNOWN_MERGE_PATTERNS: Array<{
+  strategy: Exclude<AcceptanceMergeStrategy, "none">;
+  regex: RegExp;
+}> = [
+  {
+    strategy: "squash",
+    regex: /(?:(?:\.\/)?scripts\/merge-and-accept\.sh\s+--squash|"\$\{CTX_MERGE_AND_ACCEPT\}"\s+--squash)/,
+  },
+  {
+    strategy: "merge",
+    regex: /(?:(?:\.\/)?scripts\/accept-and-merge-master\.sh|(?:\.\/)?scripts\/merge-and-accept\.sh(?:\s+--merge)?|"\$\{CTX_MERGE_AND_ACCEPT\}"(?:\s+--merge)?)/,
+  },
+];
 
 export function splitAcceptanceCommand(command: string): {
   checkCommand: string;
   mergeStrategy: AcceptanceMergeStrategy;
 } {
   const normalized = command.replace(/\r\n/g, "\n").trim();
-  for (const strategy of ["merge", "squash"] as const) {
-    const mergeCommand = MERGE_COMMANDS[strategy];
-    if (normalized === mergeCommand) return { checkCommand: "", mergeStrategy: strategy };
-    const regex = new RegExp(`&&\\s*${escapeRegExp(mergeCommand)}$`);
-    const match = normalized.match(regex);
+  for (const { strategy, regex } of KNOWN_MERGE_PATTERNS) {
+    const fullRegex = new RegExp(`^${regex.source}$`);
+    if (fullRegex.test(normalized)) return { checkCommand: "", mergeStrategy: strategy };
+    const suffixRegex = new RegExp(`&&\\s*${regex.source}$`);
+    const match = normalized.match(suffixRegex);
     if (match && match.index !== undefined) {
       return {
         checkCommand: normalized.slice(0, match.index).trimEnd(),
