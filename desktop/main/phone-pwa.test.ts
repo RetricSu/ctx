@@ -56,3 +56,555 @@ test("phone PWA surfaces tool and connection failures with recovery copy", () =>
   assert.match(PHONE_PWA_HTML, /activeToolTitle\+"，完成后会继续回答/);
   assert.match(PHONE_PWA_HTML, /连接已断开，正在重新连接/);
 });
+
+function createMockElement(id = "", tagName = "div") {
+  const classListSet = new Set<string>();
+  const children: any[] = [];
+  const attributes = new Map<string, string>();
+  const listeners = new Map<string, Array<(ev: any) => void>>();
+  let ownText = "";
+
+  const elem: any = {
+    id,
+    tagName: tagName.toUpperCase(),
+    dataset: {} as Record<string, string>,
+    get textContent(): string {
+      if (ownText !== "") return ownText;
+      if (children.length > 0) return children.map((c) => c.textContent).join(" ");
+      return "";
+    },
+    set textContent(v: string) {
+      ownText = String(v ?? "");
+    },
+    value: "",
+    disabled: false,
+    selectedOptions: [{ textContent: "Inbox", value: "inbox" }],
+    children,
+    get firstElementChild() { return children[0] ?? null; },
+    scrollTop: 0,
+    scrollHeight: 100,
+    classList: {
+      add: (cls: string) => classListSet.add(cls),
+      remove: (cls: string) => classListSet.delete(cls),
+      toggle: (cls: string, force?: boolean) => {
+        if (force === true) classListSet.add(cls);
+        else if (force === false) classListSet.delete(cls);
+        else if (classListSet.has(cls)) classListSet.delete(cls);
+        else classListSet.add(cls);
+        return classListSet.has(cls);
+      },
+      contains: (cls: string) => classListSet.has(cls),
+    },
+    style: {
+      setProperty: (_k: string, _v: any) => {},
+    },
+    replaceChildren: (...newChildren: any[]) => {
+      children.length = 0;
+      children.push(...newChildren);
+      ownText = "";
+    },
+    append: (...newChildren: any[]) => {
+      children.push(...newChildren);
+    },
+    querySelector: (sel: string) => {
+      const tag = sel.toLowerCase();
+      const found = children.find((c) => c.tagName.toLowerCase() === tag);
+      if (found) return found;
+      return createMockElement("", sel);
+    },
+    querySelectorAll: (sel: string) => {
+      const tag = sel.toLowerCase();
+      return children.filter((c) => c.tagName.toLowerCase() === tag);
+    },
+    setAttribute: (k: string, v: any) => attributes.set(k, String(v)),
+    removeAttribute: (k: string) => attributes.delete(k),
+    getAttribute: (k: string) => attributes.get(k) ?? null,
+    addEventListener: (evt: string, fn: any) => {
+      if (!listeners.has(evt)) listeners.set(evt, []);
+      listeners.get(evt)!.push(fn);
+    },
+    removeEventListener: (evt: string, fn: any) => {
+      const list = listeners.get(evt);
+      if (list) {
+        const idx = list.indexOf(fn);
+        if (idx >= 0) list.splice(idx, 1);
+      }
+    },
+    dispatch: (evt: string, arg?: any) => {
+      listeners.get(evt)?.forEach((fn) => fn(arg));
+    },
+    onclick: null as any,
+    onsubmit: null as any,
+    onchange: null as any,
+  };
+  return elem;
+}
+
+class FakeTimerHarness {
+  private id = 0;
+  private timers = new Map<number, { fn: () => void; time: number; interval?: number }>();
+  currentTime = 0;
+
+  setTimeout = (fn: () => void, ms = 0): number => {
+    const timerId = ++this.id;
+    this.timers.set(timerId, { fn, time: this.currentTime + ms });
+    return timerId;
+  };
+
+  clearTimeout = (timerId: number): void => {
+    this.timers.delete(timerId);
+  };
+
+  setInterval = (fn: () => void, ms = 0): number => {
+    const timerId = ++this.id;
+    this.timers.set(timerId, { fn, time: this.currentTime + ms, interval: ms });
+    return timerId;
+  };
+
+  clearInterval = (timerId: number): void => {
+    this.timers.delete(timerId);
+  };
+
+  async flush(): Promise<void> {
+    for (let i = 0; i < 20; i++) {
+      await new Promise((r) => setImmediate(r));
+    }
+  }
+
+  async tick(ms: number): Promise<void> {
+    await this.flush();
+    const target = this.currentTime + ms;
+    while (this.currentTime < target) {
+      let earliestId: number | null = null;
+      let earliestTime = Infinity;
+      for (const [id, timer] of this.timers) {
+        if (timer.time <= target && timer.time < earliestTime) {
+          earliestTime = timer.time;
+          earliestId = id;
+        }
+      }
+      if (earliestId === null) {
+        this.currentTime = target;
+        break;
+      }
+      this.currentTime = earliestTime;
+      const timer = this.timers.get(earliestId)!;
+      if (timer.interval !== undefined) {
+        timer.time = this.currentTime + timer.interval;
+      } else {
+        this.timers.delete(earliestId);
+      }
+      timer.fn();
+      await this.flush();
+    }
+    await this.flush();
+  }
+
+  get activeTimersCount() {
+    return this.timers.size;
+  }
+}
+
+class MockWebSocket {
+  static instances: MockWebSocket[] = [];
+  url: string;
+  readyState = 0;
+  binaryType = "blob";
+  onopen: ((ev?: unknown) => void) | null = null;
+  onclose: ((ev?: { code?: number; reason?: string }) => void) | null = null;
+  onmessage: ((ev?: { data: unknown }) => void) | null = null;
+  onerror: ((ev?: unknown) => void) | null = null;
+  sentMessages: unknown[] = [];
+
+  constructor(url: string) {
+    this.url = url;
+    MockWebSocket.instances.push(this);
+  }
+
+  send(data: unknown) {
+    this.sentMessages.push(data);
+  }
+
+  close(code = 1000, reason = "") {
+    this.readyState = 3;
+    this.onclose?.({ code, reason });
+  }
+
+  open() {
+    this.readyState = 1;
+    this.onopen?.();
+  }
+
+  receiveMessage(data: unknown) {
+    this.onmessage?.({ data });
+  }
+}
+
+function setupPwaHarness(options?: {
+  initialToken?: string;
+  initialRepoId?: string;
+  sessionOk?: boolean;
+  sessionStatus?: number;
+}) {
+  MockWebSocket.instances = [];
+  const elements = new Map<string, any>();
+  const getOrCreateElem = (id: string, tag = "div") => {
+    if (!elements.has(id)) elements.set(id, createMockElement(id, tag));
+    return elements.get(id);
+  };
+
+  const main = getOrCreateElem("main", "main");
+  getOrCreateElem("auth", "section");
+  getOrCreateElem("callStage", "section");
+  getOrCreateElem("readyControls", "div");
+  const liveControls = getOrCreateElem("liveControls", "div");
+  liveControls.classList.add("hidden");
+  const project = getOrCreateElem("project", "select");
+  project.value = options?.initialRepoId ?? "inbox";
+  project.selectedOptions = [{ textContent: "Inbox", value: "inbox" }];
+
+  const pathSteps = [createMockElement("", "div"), createMockElement("", "div"), createMockElement("", "div"), createMockElement("", "div")];
+  const windowListeners = new Map<string, Array<() => void>>();
+  const docListeners = new Map<string, Array<() => void>>();
+
+  const mockWindow = {
+    addEventListener: (evt: string, fn: () => void) => {
+      if (!windowListeners.has(evt)) windowListeners.set(evt, []);
+      windowListeners.get(evt)!.push(fn);
+    },
+    dispatch: (evt: string) => {
+      windowListeners.get(evt)?.forEach((fn) => fn());
+    },
+  };
+
+  let visibilityState = "visible";
+  const mockDocument = {
+    getElementById: (id: string) => getOrCreateElem(id),
+    querySelector: (sel: string) => {
+      if (sel === "main") return main;
+      return getOrCreateElem(sel.replace(/[^a-zA-Z0-9]/g, ""));
+    },
+    querySelectorAll: (sel: string) => {
+      if (sel === ".path-step") return pathSteps;
+      return [];
+    },
+    createElement: (tag: string) => createMockElement("", tag),
+    get visibilityState() { return visibilityState; },
+    set visibilityState(v: string) { visibilityState = v; },
+    addEventListener: (evt: string, fn: () => void) => {
+      if (!docListeners.has(evt)) docListeners.set(evt, []);
+      docListeners.get(evt)!.push(fn);
+    },
+    dispatch: (evt: string) => {
+      docListeners.get(evt)?.forEach((fn) => fn());
+    },
+  };
+
+  const storage = new Map<string, string>();
+  if (options?.initialToken !== undefined) storage.set("ctx-phone-token", options.initialToken);
+  else storage.set("ctx-phone-token", "valid-test-token");
+  if (options?.initialRepoId) storage.set("ctx-phone-repo", options.initialRepoId);
+
+  const mockLocalStorage = {
+    getItem: (k: string) => storage.get(k) ?? null,
+    setItem: (k: string, v: string) => storage.set(k, String(v)),
+    removeItem: (k: string) => storage.delete(k),
+  };
+
+  let sessionOk = options?.sessionOk ?? true;
+  let sessionStatus = options?.sessionStatus ?? 200;
+
+  const mockFetch = async (url: string) => {
+    if (url.startsWith("/api/session")) {
+      return {
+        ok: sessionOk,
+        status: sessionStatus,
+        json: async () => ({ ok: sessionOk }),
+      };
+    }
+    if (url.startsWith("/api/projects")) {
+      return {
+        ok: true,
+        status: 200,
+        json: async () => ({ projects: [{ repoId: "inbox", name: "Inbox", branch: "main" }] }),
+      };
+    }
+    return { ok: false, status: 404, json: async () => ({}) };
+  };
+
+  let audioContextState = "running";
+  class MockAudioContext {
+    get state() { return audioContextState; }
+    set state(v: string) { audioContextState = v; }
+    currentTime = 0;
+    destination = {};
+    createMediaStreamSource() { return { connect() {}, disconnect() {} }; }
+    createScriptProcessor() { return { connect() {}, disconnect() {}, onaudioprocess: null }; }
+    createBuffer() { return { copyToChannel() {}, duration: 0.1 }; }
+    createBufferSource() { return { connect() {}, start() {}, stop() {}, onended: null }; }
+    async resume() { audioContextState = "running"; }
+  }
+
+  const timers = new FakeTimerHarness();
+
+  const mockNavigator = {
+    vibrate() {},
+    mediaDevices: {
+      getUserMedia: async () => ({
+        getTracks: () => [{ stop() {} }],
+        getAudioTracks: () => [{ enabled: true, stop() {} }],
+      }),
+    },
+    wakeLock: {
+      request: async () => ({ release: async () => {} }),
+    },
+    serviceWorker: { register: async () => {} },
+  };
+
+  const mockLocation = {
+    protocol: "http:",
+    host: "127.0.0.1:4100",
+    search: "",
+  };
+
+  const startTime = 1700000000000;
+  class MockDate extends Date {
+    constructor(...args: any[]) {
+      if (args.length === 0) super(startTime + timers.currentTime);
+      else super(...(args as [any]));
+    }
+    static override now(): number {
+      return startTime + timers.currentTime;
+    }
+  }
+
+  const script = PHONE_PWA_HTML.match(/<script>([\s\S]*)<\/script>/u)?.[1]!;
+  const runner = new Function(
+    "document", "window", "navigator", "localStorage", "location",
+    "WebSocket", "AudioContext", "fetch", "requestAnimationFrame",
+    "setTimeout", "clearTimeout", "setInterval", "clearInterval", "Date",
+    script
+  );
+  runner(
+    mockDocument, mockWindow, mockNavigator, mockLocalStorage, mockLocation,
+    MockWebSocket, MockAudioContext, mockFetch, (cb: () => void) => cb(),
+    timers.setTimeout, timers.clearTimeout, timers.setInterval, timers.clearInterval, MockDate
+  );
+
+  return {
+    elements,
+    getElem: (id: string) => getOrCreateElem(id),
+    mockWindow,
+    mockDocument,
+    timers,
+    mockLocalStorage,
+    setSessionAuth: (ok: boolean, status: number) => {
+      sessionOk = ok;
+      sessionStatus = status;
+    },
+    setAudioContextState: (st: string) => { audioContextState = st; },
+    getAudioContextState: () => audioContextState,
+  };
+}
+
+test("phone PWA behavioral: dial timeout on unresponsive connection triggers bounded backoff retry", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  const callBtn = harness.getElem("call");
+  assert.equal(callBtn.disabled, false);
+
+  // Click call to dial
+  callBtn.onclick();
+  await harness.timers.flush();
+  assert.equal(MockWebSocket.instances.length, 1, "Should initiate WebSocket");
+  const ws1 = MockWebSocket.instances[0]!;
+  assert.equal(ws1.readyState, 0, "Socket is in connecting state");
+
+  const status = harness.getElem("status");
+  assert.equal(status.textContent, "正在连接");
+
+  // Advance time past dial timeout (10s) without open
+  await harness.timers.tick(10_000);
+
+  // ws1 should be closed by dial timeout, and reconnect scheduled
+  assert.equal(ws1.readyState, 3, "Unresponsive socket must be closed on dial timeout");
+  assert.match(harness.getElem("stateError").textContent, /连接已断开，正在重新连接/);
+
+  // Advance time by backoff delay (1500ms)
+  await harness.timers.tick(1500);
+
+  // A second WebSocket connection should have been initiated
+  assert.equal(MockWebSocket.instances.length, 2, "Reconnection attempt should spawn new socket");
+  const ws2 = MockWebSocket.instances[1]!;
+  assert.equal(ws2.readyState, 0);
+
+  // Now simulate successful open for ws2
+  ws2.open();
+  await harness.timers.flush();
+  assert.equal(ws2.readyState, 1);
+  assert.ok(ws2.sentMessages.some((msg) => typeof msg === "string" && msg.includes("call:start")));
+});
+
+test("phone PWA behavioral: generation protection isolates old socket callbacks from new connection", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  // Initiate call and connect successfully
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  ws1.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+  assert.equal(harness.getElem("main").classList.contains("in-call"), true);
+
+  // ws1 drops
+  ws1.close(1006, "Abnormal closure");
+  await harness.timers.flush();
+  assert.equal(harness.getElem("status").textContent, "通话遇到问题");
+
+  // Advance timer for reconnect
+  await harness.timers.tick(1500);
+  assert.equal(MockWebSocket.instances.length, 2);
+  const ws2 = MockWebSocket.instances[1]!;
+  ws2.open();
+  await harness.timers.flush();
+  ws2.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+  assert.equal(harness.getElem("status").textContent, "正在听你说");
+
+  // Simulate late messages and close from stale ws1
+  const captionsElem = harness.getElem("captions");
+  const captionCountBefore = captionsElem.children.length;
+  ws1.receiveMessage(JSON.stringify({ type: "transcript:agent", textChunk: "Stale ghost reply" }));
+  ws1.onclose?.({ code: 1006 });
+  await harness.timers.flush();
+
+  // Captions must not have received stale text
+  assert.equal(captionsElem.children.length, captionCountBefore, "Stale socket messages must not pollute captions");
+  assert.equal(MockWebSocket.instances.length, 2, "Stale socket close must not spawn additional duplicate connections");
+  assert.equal(harness.getElem("status").textContent, "正在听你说", "Stale socket close must not alter active connection state");
+});
+
+test("phone PWA behavioral: explicit hangup clears timers and never resurrects", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  // Call and connect
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+  ws1.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+
+  // Socket drops, triggering reconnect backoff timer
+  ws1.close(1006, "Network lost");
+  await harness.timers.flush();
+  assert.equal(MockWebSocket.instances.length, 1);
+
+  // While reconnect timer is ticking, user explicitly hangs up
+  harness.getElem("hang").onclick();
+  await harness.timers.flush();
+  assert.equal(harness.getElem("main").classList.contains("in-call"), false);
+  assert.equal(harness.getElem("status").textContent, "准备呼叫");
+
+  // Advance time substantially (e.g. 60 seconds)
+  await harness.timers.tick(60_000);
+
+  // No new socket should have been opened
+  assert.equal(MockWebSocket.instances.length, 1, "Call must never resurrect after explicit hangup");
+  assert.equal(harness.getElem("main").classList.contains("in-call"), false);
+});
+
+test("phone PWA behavioral: invalid auth on reconnect halts retry and returns to PIN view", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox", initialToken: "expired-token" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+
+  // Next session check will return 401 (e.g. PIN was reset on server)
+  harness.setSessionAuth(false, 401);
+  // Socket closes
+  ws1.close(4001, "PIN reset");
+
+  // Advance time to fire reconnect handler
+  await harness.timers.tick(1500);
+
+  // Should have cleared token and returned to PIN screen
+  assert.equal(harness.mockLocalStorage.getItem("ctx-phone-token"), null, "Token must be cleared");
+  assert.equal(harness.getElem("auth").classList.contains("hidden"), false, "Auth view must be displayed");
+  assert.match(harness.getElem("authError").textContent, /PIN 已失效/);
+  assert.equal(MockWebSocket.instances.length, 1, "Must not keep blindly retrying on 401");
+});
+
+test("phone PWA behavioral: reconnect preserves accumulated transcript and timer", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+  ws1.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+
+  // Advance 5 seconds into call
+  await harness.timers.tick(5_000);
+  assert.equal(harness.getElem("callTimer").textContent, "00:05");
+
+  // Agent speaks
+  ws1.receiveMessage(JSON.stringify({ type: "transcript:agent", textChunk: "Hello CEO." }));
+  const captions = harness.getElem("captions");
+  assert.ok(captions.children.some((c: any) => c.textContent?.includes("Hello CEO.")));
+
+  // Socket drops
+  ws1.close(1006, "Dropped");
+  await harness.timers.tick(1500);
+
+  // ws2 connects
+  const ws2 = MockWebSocket.instances[1]!;
+  ws2.open();
+  await harness.timers.flush();
+  ws2.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+
+  // Verify transcript is retained
+  assert.ok(captions.children.some((c: any) => c.textContent?.includes("Hello CEO.")), "Captions must be preserved across reconnect");
+
+  // Advance timer by 3 more seconds
+  await harness.timers.tick(3_000);
+  // Accumulated time: 5s + 1.5s reconnect + 3s = 9s
+  assert.equal(harness.getElem("callTimer").textContent, "00:09", "Timer must accumulate, not reset to 00:00");
+});
+
+test("phone PWA behavioral: foreground visibility change resumes AudioContext and verifies connection", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox" });
+  await harness.timers.flush();
+
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+  ws1.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+
+  // Simulate mobile OS suspending AudioContext in background
+  harness.setAudioContextState("suspended");
+  assert.equal(harness.getAudioContextState(), "suspended");
+
+  // Page returns to foreground
+  harness.mockDocument.visibilityState = "visible";
+  harness.mockDocument.dispatch("visibilitychange");
+  await harness.timers.flush();
+
+  // AudioContext should be resumed
+  assert.equal(harness.getAudioContextState(), "running", "AudioContext should resume on foreground");
+
+  // Link should have been pinged to check health
+  assert.ok(ws1.sentMessages.some((msg) => typeof msg === "string" && msg.includes("call:ping")), "Socket should be pinged on foreground");
+});

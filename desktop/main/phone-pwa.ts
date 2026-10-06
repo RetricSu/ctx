@@ -1053,7 +1053,8 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
   const el = id => document.getElementById(id);
   const main=document.querySelector("main"), auth=el("auth"), callStage=el("callStage"), readyControls=el("readyControls"), liveControls=el("liveControls"), status=el("status"), statusDetail=el("statusDetail"), stateError=el("stateError"), retry=el("retry"), connectionState=el("connectionState"), headerProject=el("headerProject"), callTimer=el("callTimer"), pathSteps=[...document.querySelectorAll(".path-step")], captions=el("captions"), orb=el("orb"), blank=el("blank"), moreBtn=el("moreBtn"), callMenu=el("callMenu"), closeMenuBtn=el("closeMenuBtn"), menuReconnectBtn=el("menuReconnectBtn"), oled=el("oled"), project=el("project"), call=el("call"), talk=el("talk"), talkLabel=el("talkLabel"), replay=el("replay"), newChat=el("newChat"), muteBtn=el("muteBtn"), muteLabel=el("muteLabel");
   let token=localStorage.getItem("ctx-phone-token")||"", socket=null, stream=null, audioContext=null, processor=null, source=null, recording=false, isMuted=false, recordedMs=0, timer=null, connectedAt=0, wakeLock=null, scheduledAt=0, playing=[], playbackSampleRate=24000, callState="idle", replaying=false, currentReplyAudio=[], lastReplyAudio=[], activeAgentCaption=null, activeToolTitle="", lastError="";
-  const MIN_TURN_MS=350,MAX_TURN_MS=120000;
+  let sessionEpoch=0, isExplicitHangup=true, reconnectTimer=null, reconnectAttempts=0, reconnecting=false, dialTimeoutTimer=null, statusTimeoutTimer=null, lastServerMessageAt=0;
+  const MIN_TURN_MS=350,MAX_TURN_MS=120000,DIAL_TIMEOUT_MS=10000,STATUS_TIMEOUT_MS=10000,CLIENT_HEARTBEAT_TIMEOUT_MS=30000,MAX_RECONNECT_ATTEMPTS=6;
   const queryRepoId=new URLSearchParams(location.search).get("repoId"); if(queryRepoId)localStorage.setItem("ctx-phone-repo",queryRepoId); let repoId=queryRepoId||localStorage.getItem("ctx-phone-repo")||"";
   const haptic=pattern=>{try{if(navigator.vibrate)navigator.vibrate(pattern)}catch{}};
   const setView=authed=>{ auth.classList.toggle("hidden",authed); callStage.classList.toggle("hidden",!authed); readyControls.classList.toggle("hidden",!authed); };
@@ -1152,6 +1153,14 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     updateProjectLabel();
     resetCaptions(repoId?"呼叫后，双方的完整字幕会显示在这里":"桌面端还没有可呼叫的项目");
   };
+  const clearTimeouts=()=>{
+    if(dialTimeoutTimer){clearTimeout(dialTimeoutTimer);dialTimeoutTimer=null;}
+    if(statusTimeoutTimer){clearTimeout(statusTimeoutTimer);statusTimeoutTimer=null;}
+  };
+  const clearReconnectTimer=()=>{
+    reconnecting=false;
+    if(reconnectTimer){clearTimeout(reconnectTimer);reconnectTimer=null;}
+  };
   const stopAudio=()=>{
     playing.forEach(node=>{try{node.stop()}catch{}});
     playing=[]; scheduledAt=audioContext?.currentTime||0; replaying=false; syncCallUi();
@@ -1194,51 +1203,105 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
   };
   const hangup=()=>{
     haptic(30);
-    if(socket?.readyState===1)socket.send(JSON.stringify({type:"call:end"}));
-    socket?.close(); socket=null;
+    isExplicitHangup=true;
+    sessionEpoch++;
+    clearReconnectTimer();
+    clearTimeouts();
+    reconnectAttempts=0;
+    if(socket?.readyState===1){try{socket.send(JSON.stringify({type:"call:end"}));}catch{}}
+    try{socket?.close();}catch{}
+    socket=null;
     setRecording(false); stopCapture(); stopAudio();
-    clearInterval(timer); timer=null;
-    if(wakeLock)Promise.resolve(wakeLock.release?.()).catch(()=>{}); wakeLock=null;
+    if(timer){clearInterval(timer);timer=null;}
+    if(wakeLock){Promise.resolve(wakeLock.release?.()).catch(()=>{});wakeLock=null;}
     liveControls.classList.add("hidden"); readyControls.classList.remove("hidden");
     blank.classList.add("hidden"); moreBtn.classList.add("hidden"); callMenu.classList.add("hidden");
     main.classList.remove("in-call");
     project.disabled=!repoId; call.disabled=!repoId;
-    callTimer.textContent="00:00"; lastReplyAudio=[]; currentReplyAudio=[]; activeToolTitle="";
+    callTimer.textContent="00:00"; connectedAt=0; lastReplyAudio=[]; currentReplyAudio=[]; activeToolTitle="";
     updateProjectLabel();
     setStatus("idle");
     resetCaptions("呼叫后，双方的完整字幕会显示在这里");
   };
+  const checkAuthBeforeReconnect=async()=>{
+    try {
+      const response=await fetch("/api/session",{headers:{authorization:"Bearer "+token}});
+      if(response.status===401||!response.ok){
+        localStorage.removeItem("ctx-phone-token");
+        token="";
+        hangup();
+        setView(false);
+        const authErr=el("authError");
+        if(authErr)authErr.textContent="PIN 已失效，请重新输入。";
+        return false;
+      }
+    } catch {}
+    return true;
+  };
+  const scheduleReconnect=async epoch=>{
+    if(isExplicitHangup||epoch!==sessionEpoch||reconnecting||reconnectTimer)return;
+    reconnecting=true;
+    try {
+      if(reconnectAttempts>=MAX_RECONNECT_ATTEMPTS){
+        showCallError("网络连接已断开，已停止自动重试。请点击重新连接。");
+        return;
+      }
+      const authed=await checkAuthBeforeReconnect();
+      if(!authed||isExplicitHangup||epoch!==sessionEpoch)return;
+      reconnectAttempts++;
+      const delay=Math.min(10000,Math.floor(1500*Math.pow(1.5,reconnectAttempts-1)));
+      showCallError("连接已断开，正在重新连接（第 "+reconnectAttempts+"/"+MAX_RECONNECT_ATTEMPTS+" 次）…");
+      clearReconnectTimer();
+      reconnectTimer=setTimeout(()=>{
+        clearReconnectTimer();
+        if(isExplicitHangup||epoch!==sessionEpoch)return;
+        connect(true).catch(showCallError);
+      },delay);
+    } finally {
+      reconnecting=false;
+    }
+  };
   const retryCall=()=>{
-    const shouldReconnect=Boolean(repoId);
-    hangup();
-    if(shouldReconnect)window.setTimeout(()=>connect().catch(showCallError),0);
+    if(!repoId)return;
+    clearReconnectTimer();
+    clearTimeouts();
+    reconnectAttempts=0;
+    isExplicitHangup=false;
+    connect(true).catch(showCallError);
   };
   const startCapture=async()=>{
-    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
-    audioContext ||= new AudioContext(); await audioContext.resume();
-    source=audioContext.createMediaStreamSource(stream); processor=audioContext.createScriptProcessor(2048,1,1);
-    source.connect(processor); processor.connect(audioContext.destination);
-    processor.onaudioprocess=event=>{
-      if(!socket||socket.readyState!==1)return;
-      const input=event.inputBuffer.getChannelData(0), ratio=event.inputBuffer.sampleRate/16000, length=Math.floor(input.length/ratio), pcm=new Int16Array(length), frameMs=input.length/event.inputBuffer.sampleRate*1000;
-      let sum=0;
-      for(let i=0;i<length;i++){
-        const from=Math.floor(i*ratio), to=Math.max(from+1,Math.floor((i+1)*ratio));
-        let mixed=0;
-        for(let j=from;j<to&&j<input.length;j++)mixed+=input[j];
-        const sample=Math.max(-1,Math.min(1,mixed/(to-from)));
-        pcm[i]=sample<0?sample*32768:sample*32767;
-      }
-      for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
-      const level=Math.sqrt(sum/input.length);
-      orb.style.setProperty("--level",recording?Math.min(1,level*18):0);
-      if(!recording||isMuted)return;
-      recordedMs+=frameMs; socket.send(pcm.buffer);
-      if(recordedMs>=MAX_TURN_MS)finishTurn();
-    };
+    if(!stream){
+      stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true},video:false});
+    }
+    audioContext ||= new AudioContext();
+    if(audioContext.state==="suspended")await audioContext.resume();
+    if(!processor&&!source){
+      source=audioContext.createMediaStreamSource(stream); processor=audioContext.createScriptProcessor(2048,1,1);
+      source.connect(processor); processor.connect(audioContext.destination);
+      processor.onaudioprocess=event=>{
+        if(!socket||socket.readyState!==1)return;
+        const input=event.inputBuffer.getChannelData(0), ratio=event.inputBuffer.sampleRate/16000, length=Math.floor(input.length/ratio), pcm=new Int16Array(length), frameMs=input.length/event.inputBuffer.sampleRate*1000;
+        let sum=0;
+        for(let i=0;i<length;i++){
+          const from=Math.floor(i*ratio), to=Math.max(from+1,Math.floor((i+1)*ratio));
+          let mixed=0;
+          for(let j=from;j<to&&j<input.length;j++)mixed+=input[j];
+          const sample=Math.max(-1,Math.min(1,mixed/(to-from)));
+          pcm[i]=sample<0?sample*32768:sample*32767;
+        }
+        for(let i=0;i<input.length;i++)sum+=input[i]*input[i];
+        const level=Math.sqrt(sum/input.length);
+        orb.style.setProperty("--level",recording?Math.min(1,level*18):0);
+        if(!recording||isMuted)return;
+        recordedMs+=frameMs; socket.send(pcm.buffer);
+        if(recordedMs>=MAX_TURN_MS)finishTurn();
+      };
+    }
   };
   const stopCapture=()=>{
-    processor?.disconnect(); source?.disconnect(); stream?.getTracks().forEach(track=>track.stop());
+    try{processor?.disconnect();}catch{}
+    try{source?.disconnect();}catch{}
+    if(stream){stream.getTracks().forEach(track=>{try{track.stop();}catch{}});}
     processor=source=stream=null; recordedMs=0; setRecording(false);
   };
   const queuePcmChunk=(item,capture=true)=>{
@@ -1278,43 +1341,98 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     if(stream)stream.getAudioTracks().forEach(track=>{track.enabled=!isMuted;});
     haptic(15);
   };
-  const connect=async()=>{
+  const connect=async(isReconnect=false)=>{
     if(!repoId)throw new Error("请先选择项目");
+    isExplicitHangup=false;
+    clearReconnectTimer();
+    clearTimeouts();
+    if(timer){clearInterval(timer);timer=null;}
+    const currentEpoch=++sessionEpoch;
+
     project.disabled=true; call.disabled=true; lastError=""; activeToolTitle="";
-    audioContext ||= new AudioContext(); await audioContext.resume();
+    audioContext ||= new AudioContext();
+    if(audioContext.state==="suspended")await audioContext.resume();
+
+    if(socket){
+      const old=socket; socket=null;
+      try{old.close();}catch{}
+    }
+
     const proto=location.protocol==="https:"?"wss":"ws";
-    socket=new WebSocket(proto+"://"+location.host+"/ws/call?token="+encodeURIComponent(token));
-    socket.binaryType="arraybuffer"; setStatus("ringing");
-    socket.onopen=async()=>{
+    const ws=new WebSocket(proto+"://"+location.host+"/ws/call?token="+encodeURIComponent(token));
+    socket=ws;
+    ws.binaryType="arraybuffer"; setStatus("ringing");
+
+    dialTimeoutTimer=setTimeout(()=>{
+      if(currentEpoch!==sessionEpoch)return;
+      if(ws.readyState!==1){
+        showCallError("连接已断开，正在重新连接…");
+        try{ws.close();}catch{}
+        scheduleReconnect(currentEpoch);
+      }
+    },DIAL_TIMEOUT_MS);
+
+    ws.onopen=async()=>{
+      if(currentEpoch!==sessionEpoch)return;
+      clearTimeouts();
       try {
         await startCapture();
-        socket.send(JSON.stringify({type:"call:start",repoId}));
-        connectedAt=Date.now();
+        if(currentEpoch!==sessionEpoch)return;
+        ws.send(JSON.stringify({type:"call:start",repoId}));
+        lastServerMessageAt=Date.now();
+
+        statusTimeoutTimer=setTimeout(()=>{
+          if(currentEpoch!==sessionEpoch)return;
+          if(callState==="ringing"){
+            showCallError("连接已断开，正在重新连接…");
+            try{ws.close();}catch{}
+            scheduleReconnect(currentEpoch);
+          }
+        },STATUS_TIMEOUT_MS);
+
+        if(!isReconnect||!connectedAt)connectedAt=Date.now();
+        reconnectAttempts=0;
+
         readyControls.classList.add("hidden"); liveControls.classList.remove("hidden");
         blank.classList.remove("hidden"); moreBtn.classList.remove("hidden");
         main.classList.add("in-call");
         updateProjectLabel();
-        resetCaptions("正在建立安全通话…");
-        callTimer.textContent="00:00";
-        timer=setInterval(()=>{
-          const seconds=Math.floor((Date.now()-connectedAt)/1000);
-          callTimer.textContent=formatCallTimer(seconds);
-          status.dataset.time=String(seconds);
-          if(seconds%10===0&&socket?.readyState===1)socket.send(JSON.stringify({type:"call:ping"}));
-        },1000);
+        if(!isReconnect){
+          resetCaptions("正在建立安全通话…");
+          callTimer.textContent="00:00";
+        }
+        if(!timer){
+          timer=setInterval(()=>{
+            if(currentEpoch!==sessionEpoch)return;
+            const seconds=Math.floor((Date.now()-connectedAt)/1000);
+            callTimer.textContent=formatCallTimer(seconds);
+            status.dataset.time=String(seconds);
+            if(seconds%10===0&&socket?.readyState===1)socket.send(JSON.stringify({type:"call:ping"}));
+            if(lastServerMessageAt>0&&Date.now()-lastServerMessageAt>CLIENT_HEARTBEAT_TIMEOUT_MS&&socket?.readyState===1){
+              try{socket.close();}catch{}
+            }
+          },1000);
+        }
         try{wakeLock=await navigator.wakeLock?.request("screen")}catch{};
         haptic(25);
         syncCallUi();
       } catch(error) {
-        showCallError(error); socket?.close(); project.disabled=!repoId; call.disabled=!repoId;
+        if(currentEpoch!==sessionEpoch)return;
+        showCallError(error);
+        try{ws.close();}catch{}
+        project.disabled=!repoId; call.disabled=!repoId;
       }
     };
-    socket.onmessage=event=>{
+    ws.onmessage=event=>{
+      if(currentEpoch!==sessionEpoch)return;
+      lastServerMessageAt=Date.now();
       try {
         if(event.data instanceof ArrayBuffer){playPcmChunk(event.data);return;}
         if(typeof event.data!=="string")return;
         const msg=JSON.parse(event.data);
+        if(msg.type==="call:pong")return;
         if(msg.type==="call:status"){
+          if(statusTimeoutTimer){clearTimeout(statusTimeoutTimer);statusTimeoutTimer=null;}
           activeToolTitle=msg.state==="tool"?String(msg.tool||msg.detail||"工具"):"";
           setStatus(msg.state,msg.message);
         }
@@ -1331,15 +1449,42 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
         }
       } catch(error) { showCallError(error); }
     };
-    socket.onclose=()=>{
-      if(liveControls.classList.contains("hidden"))return;
-      setRecording(false); stopCapture();
-      showCallError("连接已断开，正在重新连接…");
-      window.setTimeout(()=>{
-        if(!liveControls.classList.contains("hidden"))connect().catch(showCallError);
-      },1500);
+    ws.onerror=()=>{
+      if(currentEpoch!==sessionEpoch)return;
+    };
+    ws.onclose=()=>{
+      if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
+      clearTimeouts();
+      if(recording){
+        setRecording(false);
+        addCaption("notice","网络连接中断，当前录音已取消");
+      }
+      if(playing.length>0||callState==="speaking"){
+        stopAudio();
+        addCaption("notice","网络连接中断，Manager 回答已暂停，正在重新连接…");
+      }
+      scheduleReconnect(currentEpoch);
     };
   };
+
+  const handleResume=async()=>{
+    if(isExplicitHangup||main.dataset.state==="idle")return;
+    try{
+      if(audioContext&&audioContext.state==="suspended")await audioContext.resume();
+    }catch{}
+    try{
+      if(!wakeLock&&navigator.wakeLock)wakeLock=await navigator.wakeLock.request("screen");
+    }catch{}
+    if(!socket||socket.readyState!==1||(lastServerMessageAt>0&&Date.now()-lastServerMessageAt>CLIENT_HEARTBEAT_TIMEOUT_MS)){
+      retryCall();
+    }else if(socket.readyState===1){
+      socket.send(JSON.stringify({type:"call:ping"}));
+    }
+  };
+  window.addEventListener("online",handleResume);
+  document.addEventListener("visibilitychange",()=>{
+    if(document.visibilityState==="visible")handleResume();
+  });
 
   el("authForm").onsubmit=async event=>{
     event.preventDefault(); el("authError").textContent="";
@@ -1356,7 +1501,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     lastError=""; updateProjectLabel(); setStatus("idle");
     resetCaptions("呼叫后，双方的完整字幕会显示在这里");
   };
-  call.onclick=()=>connect().catch(error=>{project.disabled=!repoId; call.disabled=!repoId; showCallError(error);});
+  call.onclick=()=>connect(false).catch(error=>{project.disabled=!repoId; call.disabled=!repoId; showCallError(error);});
   talk.onclick=toggleRecording;
   replay.onclick=replayLastReply;
   muteBtn.onclick=toggleMute;

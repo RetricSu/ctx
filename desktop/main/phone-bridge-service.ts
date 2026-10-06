@@ -12,6 +12,8 @@ import { PhoneTunnelService, type PhoneTunnelStatus } from "./phone-tunnel-servi
 
 const DEFAULT_PORT = 4100;
 const TOKEN_TTL_MS = 30 * 24 * 60 * 60 * 1_000;
+const HEARTBEAT_INTERVAL_MS = 10_000;
+const HEARTBEAT_TIMEOUT_MS = 30_000;
 const PHONE_PERSONA = `You are giving the CEO a spoken project update over a phone call. Always reply in English. Sound like a real person: lead with the conclusion or exception without announcing that you are doing so, and never use Markdown, lists, code, or formatting. Use one or two complete, natural sentences under 45 words. If a decision is needed, end with one short question. The transcript may mix Chinese and English; if a term is unclear, ask one brief clarifying question instead of guessing.`;
 const FIRST_SPEECH_CHUNK_MIN_LENGTH = 10;
 const FIRST_SPEECH_CHUNK_MAX_LENGTH = 32;
@@ -70,6 +72,9 @@ export class PhoneBridgeService {
   private server: Server | null = null;
   private socketServer: WebSocketServer | null = null;
   private activeSocket: WebSocket | null = null;
+  private activeSocketLastSeen = 0;
+  private activeCallId = 0;
+  private heartbeatTimer: NodeJS.Timeout | null = null;
   private error: string | null = null;
   private readonly tunnel: PhoneTunnelService;
   private readonly listeners = new Set<(status: PhoneBridgeStatus) => void>();
@@ -145,6 +150,10 @@ export class PhoneBridgeService {
   }
 
   async stop(): Promise<void> {
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
     try { this.options.powerBlocker?.release(); } catch {}
     await this.tunnel.stop();
     this.activeSocket?.close(1001, "Phone Bridge stopped");
@@ -166,8 +175,16 @@ export class PhoneBridgeService {
       if (url.pathname !== "/ws/call" || !this.verifyToken(url.searchParams.get("token") ?? "")) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
       }
-      if (this.activeSocket?.readyState === WebSocket.OPEN) {
-        socket.write("HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+      if (this.activeSocket) {
+        const isDead = this.activeSocket.readyState !== WebSocket.OPEN ||
+          (Date.now() - this.activeSocketLastSeen > HEARTBEAT_TIMEOUT_MS);
+        if (isDead) {
+          const stale = this.activeSocket;
+          this.activeSocket = null;
+          try { stale.terminate(); } catch {}
+        } else {
+          socket.write("HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
+        }
       }
       socketServer.handleUpgrade(request, socket, head, (webSocket) => socketServer.emit("connection", webSocket, request));
     });
@@ -178,7 +195,23 @@ export class PhoneBridgeService {
     });
     this.server = server;
     this.socketServer = socketServer;
+    this.heartbeatTimer = setInterval(() => this.checkHeartbeats(), HEARTBEAT_INTERVAL_MS);
     try { this.options.powerBlocker?.acquire(); } catch {}
+  }
+
+  private checkHeartbeats(): void {
+    if (!this.activeSocket) return;
+    const now = Date.now();
+    if (this.activeSocket.readyState !== WebSocket.OPEN || now - this.activeSocketLastSeen > HEARTBEAT_TIMEOUT_MS) {
+      const stale = this.activeSocket;
+      this.activeSocket = null;
+      try { stale.terminate(); } catch {}
+      this.emit();
+      return;
+    }
+    try {
+      this.activeSocket.ping();
+    } catch {}
   }
 
   private async handleHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -218,8 +251,16 @@ export class PhoneBridgeService {
   }
 
   private acceptCall(socket: WebSocket): void {
+    const callId = ++this.activeCallId;
     this.activeSocket = socket;
+    this.activeSocketLastSeen = Date.now();
     this.emit();
+    socket.on("pong", () => {
+      if (this.activeSocket === socket) this.activeSocketLastSeen = Date.now();
+    });
+    socket.on("error", (error) => {
+      reportError(errorMessage(error));
+    });
     let repoId = "";
     let streamOpen = false;
     let turn = 0;
@@ -316,6 +357,7 @@ export class PhoneBridgeService {
       if (event.kind === "error") reportError(event.message);
     });
     socket.on("message", async (data, isBinary) => {
+      if (this.activeSocket === socket) this.activeSocketLastSeen = Date.now();
       try {
         if (isBinary) {
           if (streamOpen) this.options.speechService.pushStreamChunk(new Uint8Array(data as Buffer));
@@ -389,13 +431,18 @@ export class PhoneBridgeService {
           return;
         }
         if (message.type === "call:end") socket.close(1000, "Call ended");
-        if (message.type === "call:ping") sendJsonMessage({ type: "call:pong" });
+        if (message.type === "call:ping") {
+          sendJsonMessage({ type: "call:pong" });
+          return;
+        }
       } catch (error) { reportError(errorMessage(error)); }
     });
     socket.on("close", () => {
       unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); if (this.activeSocket === socket) this.activeSocket = null;
       this.emit();
-      void this.options.speechService.cancelStream().catch(() => undefined);
+      if (this.activeCallId === callId) {
+        void this.options.speechService.cancelStream().catch(() => undefined);
+      }
     });
   }
 
