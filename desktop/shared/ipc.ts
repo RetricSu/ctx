@@ -568,7 +568,7 @@ export interface DesktopApi {
   runDeliveryReview(taskId: string): Promise<DeliveryReview>;
   getLatestDeliveryReview(taskId: string): Promise<DeliveryReview | null>;
   verifyImpactedClaim(input: VerifyImpactedClaimInput): Promise<DeliveryReview>;
-  acceptDelivery(taskId: string, options?: { skipCheck?: boolean }): Promise<DeliveryReceipt>;
+  acceptDelivery(taskId: string, options?: { skipCheck?: boolean; skipMerge?: boolean }): Promise<DeliveryReceipt>;
   stopDeliveryCheck(taskId: string): Promise<void>;
   onDeliveryCheckEvent(listener: (event: DeliveryCheckEvent) => void): () => void;
   getProjectContext(repoId: string): Promise<ProjectContextSnapshot>;
@@ -1824,6 +1824,8 @@ export interface DeliveryReceipt {
   checkExitCode: number;
   /** True when the acceptance check was skipped and delivery accepted anyway. */
   checkSkipped?: boolean;
+  /** True when the merge step was skipped and delivery accepted without merging. */
+  mergeSkipped?: boolean;
   changedFiles: ChangedFileSummary[];
   impacts: DeliveryImpactCard[];
   ctxDiagnostics: CtxDiagnosticCard[];

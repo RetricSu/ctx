@@ -217,7 +217,7 @@ const api: DesktopApi = Object.freeze({
   runDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.runDeliveryReview, taskId),
   getLatestDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getLatestDeliveryReview, taskId),
   verifyImpactedClaim: (input: VerifyImpactedClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyImpactedClaim, input),
-  acceptDelivery: (taskId: string, options?: { skipCheck?: boolean }) => ipcRenderer.invoke(DESKTOP_IPC.acceptDelivery, taskId, options),
+  acceptDelivery: (taskId: string, options?: { skipCheck?: boolean; skipMerge?: boolean }) => ipcRenderer.invoke(DESKTOP_IPC.acceptDelivery, taskId, options),
   stopDeliveryCheck: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopDeliveryCheck, taskId),
   onDeliveryCheckEvent: (listener: (event: DeliveryCheckEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: DeliveryCheckEvent) => listener(payload);

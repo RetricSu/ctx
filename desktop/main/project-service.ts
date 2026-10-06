@@ -80,6 +80,11 @@ import { formatCheckLogRead } from "../shared/check-log.js";
 import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
 import { AD_HOC_SQUAD_ID_PREFIX, AD_HOC_SQUAD_NAME, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
 import {
+  splitAcceptanceCommand,
+  buildAcceptanceCommand,
+  MERGE_COMMANDS,
+} from "../shared/acceptance-check.js";
+import {
   bulkRemovableWorktrees,
   inspectProjectFilePreview,
   inspectProjectFileTree,
@@ -1728,13 +1733,13 @@ export class ProjectService {
 
   async runConfiguredProjectCheck(
     taskId: string,
-    options: { signal?: AbortSignal; onEvent?: (event: DeliveryCheckEvent) => void } = {},
+    options: { signal?: AbortSignal; onEvent?: (event: DeliveryCheckEvent) => void; command?: string } = {},
   ): Promise<CheckResult> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     // A task-level check command wins; otherwise fall back to the project's acceptance check.
-    const command = task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "";
+    const command = options.command ?? (task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "");
     const timeoutMs = state.repos[task.repoId]?.acceptCheckTimeoutMs ?? this.checkTimeoutMs;
     const baseEnvironment = this.checkEnvironment ?? await runtimeProcessEnvironment();
     const currentBranch = await git(task.worktreePath, ["rev-parse", "--abbrev-ref", "HEAD"])
@@ -1914,6 +1919,7 @@ export class ProjectService {
       onCheckEvent?: (event: DeliveryCheckEvent) => void;
       signal?: AbortSignal;
       skipCheck?: boolean;
+      skipMerge?: boolean;
     } = {},
   ): Promise<DeliveryReceipt> {
     const state = await this.loadState();
@@ -1936,12 +1942,32 @@ export class ProjectService {
       throw new Error(`Delivery cannot be accepted: ${reviewBlockers.join(" ")}`);
     }
 
-    const check = options.skipCheck
-      ? skippedCheckResult(task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "")
-      : await this.runConfiguredProjectCheck(taskId, {
+    const fullCommand = task.checkCommand.trim() || state.repos[task.repoId]?.acceptCheck?.trim() || "";
+    const { checkCommand, mergeStrategy } = splitAcceptanceCommand(fullCommand);
+    const hasMerge = mergeStrategy !== "none";
+    const mergeCommand = hasMerge ? MERGE_COMMANDS[mergeStrategy] : "";
+
+    const shouldRunCheck = !options.skipCheck && Boolean(checkCommand);
+    const shouldRunMerge = !options.skipMerge && hasMerge;
+
+    let commandToRun = "";
+    if (shouldRunCheck && shouldRunMerge) {
+      commandToRun = fullCommand;
+    } else if (shouldRunCheck) {
+      commandToRun = checkCommand;
+    } else if (shouldRunMerge) {
+      commandToRun = mergeCommand;
+    } else {
+      commandToRun = "";
+    }
+
+    const check = commandToRun
+      ? await this.runConfiguredProjectCheck(taskId, {
+          command: commandToRun,
           ...(options.onCheckEvent ? { onEvent: options.onCheckEvent } : {}),
           ...(options.signal ? { signal: options.signal } : {}),
-        });
+        })
+      : skippedCheckResult(fullCommand);
     const checkBlockers = checkCommandBlockers(check);
     const now = this.isoNow();
     const updated: DeliveryReview = {
@@ -1966,7 +1992,8 @@ export class ProjectService {
       worktreePath: review.worktreePath,
       checkCommand: check.command,
       checkExitCode: check.exitCode,
-      ...(check.skipped ? { checkSkipped: true } : {}),
+      ...(check.skipped || (options.skipCheck && Boolean(checkCommand)) ? { checkSkipped: true } : {}),
+      ...(options.skipMerge && hasMerge ? { mergeSkipped: true } : {}),
       changedFiles: review.changedFiles,
       impacts: review.impacts,
       ctxDiagnostics: review.ctxDiagnostics,

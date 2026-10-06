@@ -732,7 +732,7 @@ test("switching back to an accepting task keeps its in-progress state visible", 
   assert.match(workflowRailSource, /deliveryAccepting: boolean/);
   assert.match(workflowRailSource, /review=\{props\.deliveryReview\}/);
   assert.match(workflowRailSource, /if \(running\) \{[\s\S]*?No check configured · finalizing delivery/);
-  assert.match(workflowRailSource, /props\.acceptingDelivery \? "Accepting delivery…" : "Accept delivery"/);
+  assert.match(workflowRailSource, /hasMerge \? "Accept & merge" : "Accept delivery"/);
   assert.match(workflowRailSource, /Running for/);
   assert.match(workflowRailSource, /formatElapsedDuration/);
   assert.match(workflowRailSource, /Delivery gate/);
@@ -747,13 +747,17 @@ test("switching back to an accepting task keeps its in-progress state visible", 
 
 test("delivery panel offers a small skip-check-to-accept escape hatch", () => {
   assert.match(appSource, /onSkipCheck=\{\(\) => void finishTask\(\{ skipCheck: true \}\)\}/);
-  assert.match(appSource, /const finishTask = useCallback\(async \(options\?: \{ skipCheck\?: boolean \}\)/);
+  assert.match(appSource, /onAcceptWithoutMerge=\{\(\) => void finishTask\(\{ skipMerge: true, skipCheck: true \}\)\}/);
+  assert.match(appSource, /const finishTask = useCallback\(async \(options\?: \{ skipCheck\?: boolean; skipMerge\?: boolean \}\)/);
   assert.match(appSource, /await api\.acceptDelivery\(taskId, options\)/);
   assert.match(appSource, /setDeliverySkippingCheck\(options\?\.skipCheck === true\)/);
   assert.match(appSource, /deliverySkippingCheck=\{deliverySkippingCheck\}/);
   assert.match(workflowRailSource, /onSkipCheck\(\): void/);
+  assert.match(workflowRailSource, /onAcceptWithoutMerge\?: \(\(\) => void\) \| undefined;/);
   assert.match(workflowRailSource, /deliverySkippingCheck: boolean/);
   assert.match(workflowRailSource, /Skip check &amp; accept/);
+  assert.match(workflowRailSource, /Skip check &amp; merge/);
+  assert.match(workflowRailSource, /Accept without merging/);
   assert.match(workflowRailSource, /Accept without the check/);
   assert.match(workflowRailSource, /props\.review\.check\.command\.trim\(\) && props\.review\.canAccept \?/);
   assert.match(workflowRailSource, /check\.skipped \? "Check skipped"/);
@@ -762,6 +766,8 @@ test("delivery panel offers a small skip-check-to-accept escape hatch", () => {
   assert.match(workflowRailSource, /props\.skipping/);
   assert.match(appStyles, /\.delivery-skip-link/);
   assert.match(appStyles, /\.delivery-check-skipping/);
+  assert.match(appStyles, /\.delivery-escape-menu/);
+  assert.match(appStyles, /\.delivery-escape-panel/);
 });
 
 test("acceptance failure on another task names the task and offers open or send-to-agent actions", () => {

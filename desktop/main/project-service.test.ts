@@ -2075,6 +2075,85 @@ test("skipCheck still cannot bypass ctx errors or a dirty fingerprint", async ()
   await assert.rejects(() => service.acceptDelivery(badCtxReady.id, { skipCheck: true }), /ctx error/);
 });
 
+test("skipCheck: true bypasses failing check command and executes configured merge script (escape hatch A)", async () => {
+  const repo = makeRepo();
+  const scriptDir = mkdtempSync(path.join(os.tmpdir(), "ctx-test-merge-"));
+  const mergeScriptPath = path.join(scriptDir, "merge-test.sh");
+  writeFileSync(mergeScriptPath, '#!/bin/sh\nprintf "merge script ran\\n" > "$CTX_WORKTREE/merge-proof.txt"\nexit 0\n', { mode: 0o755 });
+  fs.chmodSync(mergeScriptPath, 0o755);
+
+  const service = makeService(undefined, { mergeAndAcceptScriptPath: mergeScriptPath });
+  const preflight = await service.selectRepository(repo);
+  const command = 'exit 1 &&\n"${CTX_MERGE_AND_ACCEPT}" --merge';
+  await service.updateProjectAcceptCheck(preflight.repoId, command);
+
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Skip check merge", checkCommand: "" });
+  const ready = await service.confirmCtxInit(task.id);
+  await service.runDeliveryReview(ready.id);
+
+  // Normal accept fails because check command (exit 1) fails.
+  await assert.rejects(() => service.acceptDelivery(ready.id), /exited 1/);
+
+  // Escape hatch A: skipCheck = true skips exit 1, but executes the merge script!
+  const receipt = await service.acceptDelivery(ready.id, { skipCheck: true });
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal(receipt.checkSkipped, true);
+  assert.equal(receipt.mergeSkipped, undefined);
+  assert.equal(receipt.checkCommand, '"${CTX_MERGE_AND_ACCEPT}" --merge');
+  assert.equal(fs.existsSync(path.join(ready.worktreePath, "merge-proof.txt")), true);
+});
+
+test("skipMerge: true skips the merge script while accepting delivery and marks mergeSkipped (escape hatch B)", async () => {
+  const repo = makeRepo();
+  const scriptDir = mkdtempSync(path.join(os.tmpdir(), "ctx-test-merge-"));
+  const mergeScriptPath = path.join(scriptDir, "merge-failing.sh");
+  // Merge script would fail if executed
+  writeFileSync(mergeScriptPath, '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+  fs.chmodSync(mergeScriptPath, 0o755);
+
+  const service = makeService(undefined, { mergeAndAcceptScriptPath: mergeScriptPath });
+  const preflight = await service.selectRepository(repo);
+  const command = 'printf "check passed\\n" &&\n"${CTX_MERGE_AND_ACCEPT}" --merge';
+  await service.updateProjectAcceptCheck(preflight.repoId, command);
+
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Skip merge task", checkCommand: "" });
+  const ready = await service.confirmCtxInit(task.id);
+  await service.runDeliveryReview(ready.id);
+
+  // Normal accept would run merge script and fail with exit 99.
+  await assert.rejects(() => service.acceptDelivery(ready.id), /exited 99/);
+
+  // Escape hatch B: skipMerge = true runs the check command but omits the merge script.
+  const receipt = await service.acceptDelivery(ready.id, { skipMerge: true });
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal(receipt.mergeSkipped, true);
+  assert.equal(receipt.checkCommand, 'printf "check passed\\n"');
+  assert.equal(receipt.checkExitCode, 0);
+});
+
+test("skipCheck: true and skipMerge: true bypasses both commands cleanly", async () => {
+  const repo = makeRepo();
+  const scriptDir = mkdtempSync(path.join(os.tmpdir(), "ctx-test-merge-"));
+  const mergeScriptPath = path.join(scriptDir, "merge-failing.sh");
+  writeFileSync(mergeScriptPath, '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+  fs.chmodSync(mergeScriptPath, 0o755);
+
+  const service = makeService(undefined, { mergeAndAcceptScriptPath: mergeScriptPath });
+  const preflight = await service.selectRepository(repo);
+  const command = 'exit 1 &&\n"${CTX_MERGE_AND_ACCEPT}" --merge';
+  await service.updateProjectAcceptCheck(preflight.repoId, command);
+
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Skip both task", checkCommand: "" });
+  const ready = await service.confirmCtxInit(task.id);
+  await service.runDeliveryReview(ready.id);
+
+  const receipt = await service.acceptDelivery(ready.id, { skipCheck: true, skipMerge: true });
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal(receipt.checkSkipped, true);
+  assert.equal(receipt.mergeSkipped, true);
+  assert.equal(receipt.checkExitCode, 0);
+});
+
 test("delivery review blocks acceptance when ctx graph has diagnostics errors", async () => {
   const repo = makeRepo();
   const service = makeService();

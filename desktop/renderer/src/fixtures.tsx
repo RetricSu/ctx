@@ -838,6 +838,8 @@ const failedCheck: CheckResult = {
 };
 
 const pendingCheck: CheckResult = { ...passedCheck, ran: false };
+const pendingCheckWithMerge: CheckResult = { ...passedCheck, command: 'pnpm test &&\n"${CTX_MERGE_AND_ACCEPT}" --merge', ran: false };
+const mergeOnlyCheck: CheckResult = { ...passedCheck, command: '"${CTX_MERGE_AND_ACCEPT}" --merge', ran: false };
 const skippedCheck: CheckResult = { ...passedCheck, skipped: true, durationMs: 0 };
 
 const changedFiles = [
@@ -985,6 +987,9 @@ function DeliveryPanel(props: {
   openSideChat?: boolean;
   openRuntimeMenu?: boolean;
   customizeRuntime?: boolean;
+  openEscapeMenu?: boolean | undefined;
+  escapeConfirming?: ("skip_check_merge" | "accept_without_merge" | "skip_check_accept") | undefined;
+  onAcceptWithoutMerge?: (() => void) | undefined;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [apiReady, setApiReady] = useState(!props.mockModels);
@@ -1043,6 +1048,8 @@ function DeliveryPanel(props: {
         busy={props.accepting === true}
         deliveryAccepting={props.accepting === true}
         deliverySkippingCheck={props.skipping === true}
+        {...(props.openEscapeMenu !== undefined ? { openEscapeMenu: props.openEscapeMenu } : {})}
+        {...(props.escapeConfirming !== undefined ? { escapeConfirming: props.escapeConfirming } : {})}
         handoffProgress={null}
         canResolveDelivery={true}
         runtimeInventory={props.runtimeInventory !== undefined ? props.runtimeInventory : null}
@@ -1066,6 +1073,7 @@ function DeliveryPanel(props: {
       onRequestClaimUpdate={props.onRequestClaimUpdate ?? noop}
       onFinish={noop}
       onSkipCheck={noop}
+      onAcceptWithoutMerge={props.onAcceptWithoutMerge ?? noop}
       onSendDeliveryFeedback={noop}
       onStopDeliveryCheck={noop}
     />
@@ -4019,7 +4027,12 @@ const catalog: FixtureSection[] = [
         ),
       },
       { id: "actions-disabled", title: "Actions disabled", note: "all tabs stay visible while task actions are unavailable", render: () => <DeliveryPanel status="running" initialTab="actions" runs={[]} /> },
-      { id: "skip-check", title: "Skip check & accept", note: "rare escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "skip-check", title: "Skip check & accept", note: "check only escape hatch", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "skip-menu-merge", title: "Skip check & merge options", note: "both check and merge configured", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheckWithMerge, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "skip-menu-open", title: "Skip escape menu open", note: "menu open with both options", render: () => <DeliveryPanel status="delivery_review" openEscapeMenu review={makeReview(pendingCheckWithMerge, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "confirm-skip-merge", title: "Confirm skip check & merge", note: "confirmation step for escape hatch A", render: () => <DeliveryPanel status="delivery_review" escapeConfirming="skip_check_merge" review={makeReview(pendingCheckWithMerge, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "confirm-accept-no-merge", title: "Confirm accept without merging", note: "confirmation step for escape hatch B", render: () => <DeliveryPanel status="delivery_review" escapeConfirming="accept_without_merge" review={makeReview(pendingCheckWithMerge, { changedFiles: changedFiles.slice(0, 2) })} /> },
+      { id: "merge-only-escape", title: "Accept without merging", note: "merge only, no check to skip", render: () => <DeliveryPanel status="delivery_review" review={makeReview(mergeOnlyCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "skip-progress", title: "Skip accepting", note: "no stop", render: () => <DeliveryPanel status="delivery_review" accepting skipping review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },
       { id: "accepted-skipped", title: "Accepted · skipped", note: "record not a 0s pass", render: () => <DeliveryPanel status="accepted" review={makeReview(skippedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
       {

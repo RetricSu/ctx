@@ -1610,6 +1610,31 @@ test("acceptDelivery keeps the worktree by default (retain)", async () => {
   await runService.shutdown();
 });
 
+test("acceptDelivery with skipMerge: true preserves the worktree even when deleteWorktreeOnAccept is true", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Keep worktree on skipMerge", checkCommand: "" });
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await projectService.updateAppSettings({ deleteWorktreeOnAccept: true });
+
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  await runService.runTask(task.id);
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+
+  const receipt = await runService.acceptDelivery(task.id, { skipMerge: true });
+  assert.equal(receipt.finalDecision, "accepted");
+  assert.equal((await projectService.getTask(task.id)).status, "accepted");
+  // Worktree is preserved because merge was skipped, keeping branch separate
+  assert.equal(fs.existsSync(task.worktreePath), true);
+
+  await runService.shutdown();
+});
+
 
 test("TaskRunService shutdown lets a parked delivery session resume on follow-up", async () => {
   const repo = makeRepo();
