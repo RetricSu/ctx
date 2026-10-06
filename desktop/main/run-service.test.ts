@@ -4828,6 +4828,114 @@ test("squad member usage-limit does not fail leader, emits error on member run o
   assert.match(secondPrompt, /what next\?/);
 });
 
+test("squad leader inspects a failed member's transcript with read_member_transcript", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-member-transcript-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const agents = new AgentService(projectService.getStateStore());
+  const squad = await agents.createSquad({
+    name: "Delivery",
+    description: "",
+    icon: "sparkles",
+    color: "#27856f",
+    leaderAgentId: "agent_generalist",
+    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+  });
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Member transcript task",
+    checkCommand: "",
+    owner: { type: "squad", id: squad.id },
+  });
+  const leader = new FakeOpenCodeRun();
+  const member = new FakeOpenCodeRun();
+  const services = [leader, member];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const emittedEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => emittedEvents.push(event));
+
+  await runService.runTask(task.id);
+  const tools = leader.starts[0]?.toolSession;
+  assert.ok(tools);
+
+  // Before any assignment, the tool explains instead of failing opaque.
+  await assert.rejects(
+    () => tools.invoke("read_member_transcript", { agentId: "agent_reviewer" }),
+    /no assignment transcript.*assign_agent_work first/,
+  );
+  // The leader cannot read themself, and unknown Agents are rejected.
+  await assert.rejects(
+    () => tools.invoke("read_member_transcript", { agentId: "agent_generalist" }),
+    /not the leader/,
+  );
+  await assert.rejects(
+    () => tools.invoke("read_member_transcript", { agentId: "agent_unknown" }),
+    /not in this squad snapshot/,
+  );
+
+  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: "Review changes" });
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
+
+  // The member talks and acts; the leader steers once.
+  member.emit({ kind: "text", sessionId: "session-run", text: "Reading the diff ledger first." });
+  member.emit({ kind: "tool", sessionId: "session-run", tool: "bash", status: "completed", title: "git diff --stat" });
+  await pause();
+  await tools.invoke("steer_assignment", { agentId: "agent_reviewer", message: "Focus on the ledger." });
+  await pause();
+  member.emit({ kind: "text", sessionId: "session-run", text: "Almost done with the ledger." });
+  member.emit({ kind: "error", sessionId: "session-run", message: "stream disconnected" });
+  await waitForCondition(async () => {
+    const runs = await runService.listTaskAgentRuns(task.id);
+    return runs.some((run) => run.lane === "member" && run.status === "failed");
+  });
+
+  // The failure note names the member and points the leader at the new tool.
+  const failureFollowup = emittedEvents.find(
+    (event) => event.kind === "followup" && event.source === "squad-assignment" && event.status === "sent",
+  );
+  assert.ok(failureFollowup && failureFollowup.kind === "followup");
+  assert.match(failureFollowup.message, /Squad assignment failed: stream disconnected/);
+  assert.match(failureFollowup.message, /Reviewer \(agent_reviewer\)/);
+  assert.match(failureFollowup.message, /read_member_transcript/);
+
+  // The leader reads the transcript: header, messages, tool ops, guidance, and the error.
+  const assignment = (await runService.listTaskAssignments(task.id))[0]!;
+  const transcript = await tools.invoke("read_member_transcript", { agentId: "agent_reviewer" });
+  assert.match(transcript, new RegExp(`Member Reviewer \\(agent_reviewer\\) — assignment ${assignment.id} \\(failed\\)`));
+  assert.match(transcript, /Goal: Review changes/);
+  assert.match(transcript, /Reviewer: Reading the diff ledger first\./);
+  assert.match(transcript, /tool bash \(completed\): git diff --stat/);
+  assert.match(transcript, /guidance to Reviewer \(sent\): Focus on the ledger\./);
+  assert.match(transcript, /Reviewer: Almost done with the ledger\./);
+  assert.match(transcript, /error: stream disconnected/);
+  assert.match(transcript, /not as accepted Context/);
+  // The member's prompt never leaks into the transcript.
+  assert.doesNotMatch(transcript, /Complete this squad assignment/);
+
+  // limit: 1 returns only the latest entry; before pages strictly older entries.
+  const latestOnly = await tools.invoke("read_member_transcript", { agentId: "agent_reviewer", limit: 1 });
+  assert.match(latestOnly, /error: stream disconnected/);
+  assert.doesNotMatch(latestOnly, /Reading the diff ledger first/);
+  const latestTs = latestOnly.match(/\[(\d{4}-[^\]]+)\]/)?.[1];
+  assert.ok(latestTs);
+  const olderPage = await tools.invoke("read_member_transcript", { agentId: "agent_reviewer", before: latestTs });
+  assert.doesNotMatch(olderPage, /error: stream disconnected/);
+  assert.match(olderPage, /Reading the diff ledger first\./);
+  assert.match(olderPage, /guidance to Reviewer/);
+
+  // A bogus assignmentId and a live-member steer guard both fail clearly.
+  await assert.rejects(
+    () => tools.invoke("read_member_transcript", { agentId: "agent_reviewer", assignmentId: "assign_bogus" }),
+    /no assignment assign_bogus/,
+  );
+
+  // The member lane never sees the tool.
+  const memberTools = member.starts[0]?.toolSession;
+  assert.equal(memberTools?.ownsTool("read_member_transcript") ?? false, false);
+});
+
 test("squad member failure persists note if leader is released, prepending on resumed followup", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-persist-"));

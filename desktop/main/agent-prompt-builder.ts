@@ -226,6 +226,7 @@ function formatSquadLeaderContract(squad: SquadSnapshot, kind: "fixed" | "adhoc"
     "User messages arrive while members run. Answer them in conversation; no writes while a writer holds the lock.",
     "Use steer_assignment to interrupt a stuck member with immediate guidance.",
     "Use resume_assignment to continue a member's ended conversation on the same session. assign_agent_work starts a fresh session and drops that context.",
+    "Use read_member_transcript to see what a member actually said and did, especially after an assignment failed or returned something unexpected.",
     "Members return inspectable artifacts. They are not accepted Context and cannot accept delivery.",
     ...(kind === "adhoc" ? [
       "This team was assembled on the fly for this task. You may invite additional roster Agents by assigning them; use list_agents to discover who exists.",

@@ -133,6 +133,9 @@ import {
   steerAssignmentTool,
   STEER_ASSIGNMENT_NAME,
   assignAgentWorkTool,
+  parseReadMemberTranscriptInput,
+  readMemberTranscriptTool,
+  READ_MEMBER_TRANSCRIPT_NAME,
   parseResumeSquadMemberInput,
   resumeAssignmentTool,
   RESUME_ASSIGNMENT_MESSAGE_MAX,
@@ -366,6 +369,38 @@ test("selectTools hides steer_assignment from side chats and members", () => {
   assert.deepEqual(tool.policy.lanes, ["main"]);
 });
 
+test("selectTools hides read_member_transcript from side chats and members", () => {
+  const tool = readMemberTranscriptTool(async () => "ok");
+  assert.equal(selectTools([tool], context).map((item) => item.name).join(), READ_MEMBER_TRANSCRIPT_NAME);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "side" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "member" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "direct" }), []);
+  assert.deepEqual(selectTools([tool], { ...context, lane: "pair" }), []);
+  assert.equal(tool.policy.approval, "auto");
+  assert.equal(tool.policy.risk, "low");
+  assert.deepEqual(tool.policy.lanes, ["main"]);
+});
+
+test("parseReadMemberTranscriptInput defaults and validates paging", () => {
+  assert.deepEqual(parseReadMemberTranscriptInput({ agentId: " agent_reviewer " }), {
+    agentId: "agent_reviewer",
+    assignmentId: null,
+    before: null,
+    limit: 20,
+  });
+  assert.deepEqual(
+    parseReadMemberTranscriptInput({ agentId: "agent_reviewer", assignmentId: " assign_1 ", before: "2026-09-18T10:00:00.000Z", limit: 5 }),
+    { agentId: "agent_reviewer", assignmentId: "assign_1", before: "2026-09-18T10:00:00.000Z", limit: 5 },
+  );
+  assert.throws(() => parseReadMemberTranscriptInput({}), /agentId required/);
+  assert.throws(() => parseReadMemberTranscriptInput({ agentId: "  " }), /agentId required/);
+  assert.throws(() => parseReadMemberTranscriptInput({ agentId: "agent_reviewer", assignmentId: "  " }), /assignmentId/);
+  assert.throws(() => parseReadMemberTranscriptInput({ agentId: "agent_reviewer", assignmentId: 7 }), /assignmentId/);
+  assert.throws(() => parseReadMemberTranscriptInput({ agentId: "agent_reviewer", before: "not-a-date" }), /ISO timestamp/);
+  assert.throws(() => parseReadMemberTranscriptInput({ agentId: "agent_reviewer", limit: 0 }), />= 1/);
+  assert.throws(() => parseReadMemberTranscriptInput({ agentId: "agent_reviewer", limit: 41 }), /<= 40/);
+});
+
 test("selectTools hides resume_assignment from side chats and members", () => {
   const tool = resumeAssignmentTool(async () => "ok");
   assert.equal(selectTools([tool], context).map((item) => item.name).join(), RESUME_ASSIGNMENT_NAME);
@@ -533,6 +568,7 @@ test("dispatch tools use the assign/steer/resume_assignment names, not the retir
   assert.equal(assignAgentWorkTool(async () => "ok").name, "assign_agent_work");
   assert.equal(steerAssignmentTool(async () => "ok").name, "steer_assignment");
   assert.equal(resumeAssignmentTool(async () => "ok").name, "resume_assignment");
+  assert.equal(readMemberTranscriptTool(async () => "ok").name, "read_member_transcript");
   const retired = ["assign_squad_member", "steer_squad_member", "resume_squad_member"];
   for (const tool of [assignAgentWorkTool(async () => "ok"), steerAssignmentTool(async () => "ok"), resumeAssignmentTool(async () => "ok")]) {
     assert.equal(retired.includes(tool.name), false);

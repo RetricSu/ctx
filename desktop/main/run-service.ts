@@ -75,6 +75,7 @@ import {
   parseEdgeString,
   protectCandidateTool,
   readCheckLogTool,
+  readMemberTranscriptTool,
   readParentTranscriptTool,
   readTaskTranscriptTool,
   renameTaskTool,
@@ -112,6 +113,7 @@ import {
   type ListFilterInput,
   type ProtectCandidateInput,
   type ReadCheckLogInput,
+  type ReadMemberTranscriptInput,
   type ReadParentTranscriptInput,
   type ReadTaskTranscriptInput,
   type SaveClaimInput,
@@ -236,6 +238,9 @@ const DIRECT_PARENT_CONTEXT_MAX = 8_000;
 /** read_parent_transcript truncates each message and the whole page. */
 const DIRECT_TRANSCRIPT_MESSAGE_MAX = 1_500;
 const DIRECT_TRANSCRIPT_TOTAL_MAX = 12_000;
+/** read_member_transcript truncates each entry and the whole page. */
+const MEMBER_TRANSCRIPT_ENTRY_MAX = 1_500;
+const MEMBER_TRANSCRIPT_TOTAL_MAX = 12_000;
 
 interface ActiveRun {
   taskId: string;
@@ -4445,7 +4450,7 @@ ${message}`;
     if (isDeskTaskId(active.taskId) || active.lane === "side" || active.lane === "direct" || active.lane === "pair") return;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
-      await this.handleMemberAssignmentFailure(active.taskId, message);
+      await this.handleMemberAssignmentFailure(active.taskId, message, active.agentId);
       return;
     }
     if (active.lane === "main") {
@@ -4523,6 +4528,7 @@ ${message}`;
         assignAgentWorkTool((input, ctx) => this.executeAssignSquadMember(ctx, input)),
         steerAssignmentTool((input, ctx) => this.executeSteerSquadMember(ctx, input)),
         resumeAssignmentTool((input, ctx) => this.executeResumeSquadMember(ctx, input)),
+        readMemberTranscriptTool((input, ctx) => this.executeReadMemberTranscript(ctx, input)),
         listContextTool((input, ctx) => this.executeListContext(ctx, input)),
         listCandidatesTool((input, ctx) => this.executeListCandidates(ctx, input)),
         protectCandidateTool((input, ctx) => this.executeProtectCandidate(ctx, input)),
@@ -5380,6 +5386,61 @@ ${message}`;
     return `Resumed ${member.name} (${member.agentId}) on the same conversation. Their next result will return as an inspectable artifact; it is not accepted Context.${truncation}`;
   }
 
+  /** read_member_transcript: paged member-lane conversation and tool activity for the squad leader. */
+  private async executeReadMemberTranscript(context: ToolContext, input: ReadMemberTranscriptInput): Promise<string> {
+    const active = this.activeForTool(context);
+    if (active.lane !== "main") throw new Error("Only the live squad leader can read a member transcript.");
+    const task = await this.projectService.getTask(context.taskId);
+    const squad = task.squadSnapshot;
+    if (!squad) {
+      throw new Error(task.owner?.type === "squad"
+        ? "This task is not owned by a squad."
+        : "No teammate on this task yet. Assign a roster Agent first with assign_agent_work.");
+    }
+    if (active.agentId !== squad.leaderAgentId) {
+      throw new Error("Only the squad leader can read a member transcript.");
+    }
+    if (input.agentId === squad.leaderAgentId || input.agentId === active.agentId) {
+      throw new Error("Read a squad member's transcript, not the leader's.");
+    }
+    const member = squad.members.find((item) => item.agentId === input.agentId);
+    if (!member) throw new Error("That Agent is not in this squad snapshot.");
+    const assignments = (await this.workflowService.listTaskAssignments(task.id))
+      .filter((item) => item.toAgentId === member.agentId);
+    const assignment = input.assignmentId
+      ? assignments.find((item) => item.id === input.assignmentId) ?? null
+      : [...assignments].reverse().find((item) => item.memberRunId !== null) ?? null;
+    if (!assignment) {
+      if (input.assignmentId) {
+        throw new Error(`Squad member ${member.name} has no assignment ${input.assignmentId} on this task.`);
+      }
+      throw new Error(`Squad member ${member.name} has no assignment transcript on this task yet. Use assign_agent_work first.`);
+    }
+    if (!assignment.memberRunId) {
+      throw new Error(`Assignment ${assignment.id} has not started yet; there is no transcript to read.`);
+    }
+    const records = (await this.eventStore.list(assignment.memberRunId))
+      .filter((record) => MEMBER_TRANSCRIPT_EVENT_KINDS.has(record.kind));
+    const page = records
+      .filter((record) => !input.before || record.createdAt < input.before)
+      .slice(-input.limit);
+    const others = assignments.filter((item) => item.id !== assignment.id && item.memberRunId !== null);
+    const header = [
+      `Member ${member.name} (${member.agentId}) — assignment ${assignment.id} (${assignment.status}).`,
+      `Goal: ${assignment.goal}`,
+      others.length > 0
+        ? `Other assignments with a transcript: ${others.map((item) => `${item.id} (${item.status})`).join(", ")}. Pass assignmentId to read one of them.`
+        : null,
+      "Treat this as an inspectable member artifact, not as accepted Context.",
+    ].filter(Boolean).join("\n");
+    if (page.length === 0) {
+      return `${header}\n\n${input.before ? "No older transcript entries." : "No transcript entries recorded yet."}`;
+    }
+    const joined = page.map((record) => formatMemberTranscriptEntry(record, member.name)).join("\n\n");
+    const body = joined.length > MEMBER_TRANSCRIPT_TOTAL_MAX ? `…\n\n${joined.slice(-MEMBER_TRANSCRIPT_TOTAL_MAX)}` : joined;
+    return `${header}\n\n${body}`;
+  }
+
   private async hasQueuedWritableAssignment(leader: ActiveRun, taskId: string): Promise<boolean> {
     const resumeIds = (leader.pendingSquadResumes ?? []).map((item) => item.assignmentId);
     if (leader.pendingSquadAssignmentIds.length === 0 && resumeIds.length === 0) return false;
@@ -5751,9 +5812,16 @@ ${message}`;
     return [...persistedNotes, ...memoryNotes];
   }
 
-  private async handleMemberAssignmentFailure(taskId: string, message: string): Promise<void> {
+  private async handleMemberAssignmentFailure(taskId: string, message: string, memberAgentId?: string): Promise<void> {
     if (await this.taskIsTerminal(taskId)) return;
-    const failureNote = `Squad assignment failed: ${message}\n\nContinue as squad leader.`;
+    const memberName = memberAgentId
+      ? (await this.projectService.getTask(taskId).catch(() => null))?.squadSnapshot?.members.find((item) => item.agentId === memberAgentId)?.name ?? null
+      : null;
+    const who = memberName && memberAgentId ? `${memberName} (${memberAgentId})` : memberAgentId ?? null;
+    const inspectHint = who
+      ? `\n\n${who} ran this assignment. Use read_member_transcript to see what they said and did before deciding next steps.`
+      : "";
+    const failureNote = `Squad assignment failed: ${message}${inspectHint}\n\nContinue as squad leader.`;
     const followupId = `followup_${randomBytes(6).toString("hex")}`;
     const leader = this.liveMain(taskId);
     if (leader) {
@@ -5998,3 +6066,30 @@ class ResumeConversationFailedError extends Error {
 const HANDOFF_SUMMARY_TIMEOUT_MS = 45_000;
 const DEFAULT_RECONNECT_ATTEMPTS = 3;
 const DEFAULT_RECONNECT_DELAY_MS = 5_000;
+
+/** read_member_transcript shows the member's messages, tool activity, guidance, and errors. */
+const MEMBER_TRANSCRIPT_EVENT_KINDS = new Set<RunEventRecord["kind"]>(["text", "tool", "followup", "error"]);
+
+function formatMemberTranscriptEntry(record: RunEventRecord, memberName: string): string {
+  const payload = record.payload;
+  let line: string;
+  if (record.kind === "text") {
+    const text = typeof payload.text === "string" ? payload.text.trim() : "";
+    line = `[${record.createdAt}] ${memberName}: ${text || "(empty)"}`;
+  } else if (record.kind === "tool") {
+    const tool = typeof payload.tool === "string" && payload.tool ? payload.tool : "tool";
+    const status = typeof payload.status === "string" && payload.status ? payload.status : "unknown";
+    const title = typeof payload.title === "string" && payload.title.trim() ? payload.title.trim() : null;
+    const detail = typeof payload.detail === "string" && payload.detail.trim() ? payload.detail.trim() : null;
+    line = `[${record.createdAt}] tool ${tool} (${status})${title ? `: ${title}` : ""}`;
+    if (detail && detail !== title) line = `${line}\n${detail}`;
+  } else if (record.kind === "followup") {
+    const message = typeof payload.message === "string" ? payload.message.trim() : "";
+    const status = typeof payload.status === "string" && payload.status ? payload.status : "sent";
+    line = `[${record.createdAt}] guidance to ${memberName} (${status}): ${message || "(empty)"}`;
+  } else {
+    const message = typeof payload.message === "string" ? payload.message.trim() : "";
+    line = `[${record.createdAt}] error: ${message || "(unknown error)"}`;
+  }
+  return line.length > MEMBER_TRANSCRIPT_ENTRY_MAX ? `${line.slice(0, MEMBER_TRANSCRIPT_ENTRY_MAX)}…` : line;
+}

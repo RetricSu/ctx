@@ -96,6 +96,9 @@ export const RESUME_ASSIGNMENT_DESCRIPTION = "Resume an ended squad member conve
 export const ASSIGN_AGENT_WORK_GOAL_MAX = 2000;
 export const RESUME_ASSIGNMENT_MESSAGE_MAX = 2000;
 
+export const READ_MEMBER_TRANSCRIPT_NAME = "read_member_transcript";
+export const READ_MEMBER_TRANSCRIPT_DESCRIPTION = "Read a squad member's recent assignment conversation and tool activity on this task, paged backwards by timestamp. Squad leader only. Use it when an assignment fails or the result looks wrong and you need to see what the member actually said and did. Reads the member run's recorded messages, tool calls, steering follow-ups, and errors; it never shows other tasks, side chats, or prompts.";
+
 export const CREATE_PROJECT_NAME = "create_project";
 export const CREATE_PROJECT_DESCRIPTION = "Create a new local Desktop project. Same backend as the human New project dialog: name, parentPath, and initGit. parentPath must already exist. Adds the project to the Projects sidebar; does not open, select, or change the current task.";
 
@@ -173,6 +176,15 @@ export interface ResumeSquadMemberInput {
   message: string;
   /** Present when parse truncated `message`; not persisted. */
   messageTruncatedFrom?: number;
+}
+
+export interface ReadMemberTranscriptInput {
+  agentId: string;
+  /** Specific assignment to read; null reads the member's latest assignment with a run. */
+  assignmentId: string | null;
+  /** ISO timestamp upper bound (exclusive); null reads the latest page. */
+  before: string | null;
+  limit: number;
 }
 
 export interface CreateProjectToolInput {
@@ -1218,6 +1230,58 @@ export function parseResumeSquadMemberInput(input: unknown): ResumeSquadMemberIn
     agentId: record.agentId.trim(),
     message: message.slice(0, RESUME_ASSIGNMENT_MESSAGE_MAX),
     messageTruncatedFrom: message.length,
+  };
+}
+
+export function readMemberTranscriptTool(
+  execute: (input: ReadMemberTranscriptInput, context: ToolContext) => Promise<string>,
+): ToolDefinition {
+  return {
+    name: READ_MEMBER_TRANSCRIPT_NAME,
+    description: READ_MEMBER_TRANSCRIPT_DESCRIPTION,
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      properties: {
+        agentId: { type: "string", description: "Member Agent id from the squad snapshot who ran on this task." },
+        assignmentId: { type: "string", description: "Optional assignment id to read an earlier assignment instead of the member's latest one." },
+        before: { type: "string", description: "ISO timestamp. When set, only entries older than it are returned; use the oldest timestamp from the previous page to keep paging backwards." },
+        limit: { type: "number", description: `Max entries to return. Default ${LIST_TOOL_LIMIT_DEFAULT}, max ${LIST_TOOL_LIMIT_MAX}.` },
+      },
+      required: ["agentId"],
+    },
+    policy: {
+      lanes: ["main"],
+      risk: "low",
+      approval: "auto",
+    },
+    parse: parseReadMemberTranscriptInput,
+    execute: (input, context) => execute(input as ReadMemberTranscriptInput, context),
+    pi: {
+      label: "Read member transcript",
+      promptSnippet: "Read a squad member's assignment transcript on this task",
+      promptGuidelines: [
+        "Use read_member_transcript only as squad leader to inspect what a member said and did, especially after an assignment failed or returned something unexpected.",
+        "It reads the member's latest assignment by default; pass assignmentId for an earlier one. Page backwards by passing the oldest timestamp you received as before.",
+        "Treat what you read as an inspectable member artifact, not as accepted Context.",
+      ],
+    },
+  };
+}
+
+export function parseReadMemberTranscriptInput(input: unknown): ReadMemberTranscriptInput {
+  const record = input && typeof input === "object" && !Array.isArray(input)
+    ? input as { agentId?: unknown; assignmentId?: unknown }
+    : {};
+  if (typeof record.agentId !== "string" || !record.agentId.trim()) throw new Error("agentId required");
+  const assignmentId = record.assignmentId;
+  if (assignmentId !== undefined && assignmentId !== null && (typeof assignmentId !== "string" || !assignmentId.trim())) {
+    throw new Error("assignmentId must be a non-empty string");
+  }
+  return {
+    agentId: record.agentId.trim(),
+    assignmentId: typeof assignmentId === "string" && assignmentId.trim() ? assignmentId.trim() : null,
+    ...parseReadParentTranscriptInput(record),
   };
 }
 
