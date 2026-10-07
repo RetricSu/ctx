@@ -1984,7 +1984,10 @@ test("ToolHost replays the same toolCallId and optional once policy", async () =
   }
 });
 
-test("ToolHost aborts in-flight invokes when session.abort() matches", async () => {
+test("ToolHost aborts in-flight invokes when session.abort() matches", async (t) => {
+  let releaseExecution!: () => void;
+  const executionBlocked = new Promise<void>((resolve) => { releaseExecution = resolve; });
+  t.after(() => releaseExecution());
   let finishExecution!: () => void;
   const executionStarted = new Promise<void>((resolve) => {
     finishExecution = resolve;
@@ -1998,7 +2001,7 @@ test("ToolHost aborts in-flight invokes when session.abort() matches", async () 
         parse: () => ({}),
         execute: async () => {
           finishExecution();
-          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          await executionBlocked;
           return "done";
         },
       }),
@@ -2015,7 +2018,10 @@ test("ToolHost aborts in-flight invokes when session.abort() matches", async () 
   }
 });
 
-test("ToolHost.abort requires toolCallId and does not abort other in-flight invokes", async () => {
+test("ToolHost.abort requires toolCallId and does not abort other in-flight invokes", async (t) => {
+  let releaseExecution!: () => void;
+  const executionBlocked = new Promise<void>((resolve) => { releaseExecution = resolve; });
+  t.after(() => releaseExecution());
   let finishSlow1!: () => void;
   const slow1Started = new Promise<void>((resolve) => {
     finishSlow1 = resolve;
@@ -2041,7 +2047,7 @@ test("ToolHost.abort requires toolCallId and does not abort other in-flight invo
           if (parsed.id === "1") finishSlow1();
           if (parsed.id === "2") finishSlow2();
           if (parsed.id === "noid") finishSlowNoId();
-          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          await executionBlocked;
           return `done-${parsed.id}`;
         },
       }),
@@ -2071,7 +2077,7 @@ test("ToolHost.abort requires toolCallId and does not abort other in-flight invo
     await assert.rejects(p1, /Tool call aborted/);
 
     // Give a tick to verify p2 and pNoId did not abort
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    await new Promise<void>((resolve) => setImmediate(resolve));
     assert.equal(p2Settled, false);
     assert.equal(pNoIdSettled, false);
   } finally {
@@ -2083,7 +2089,10 @@ test("ToolHost.abort requires toolCallId and does not abort other in-flight invo
   }
 });
 
-test("ToolHost.close() aborts in-flight invokes", async () => {
+test("ToolHost.close() aborts in-flight invokes", async (t) => {
+  let releaseExecution!: () => void;
+  const executionBlocked = new Promise<void>((resolve) => { releaseExecution = resolve; });
+  t.after(() => releaseExecution());
   let finishExecution!: () => void;
   const executionStarted = new Promise<void>((resolve) => {
     finishExecution = resolve;
@@ -2097,7 +2106,7 @@ test("ToolHost.close() aborts in-flight invokes", async () => {
         parse: () => ({}),
         execute: async () => {
           finishExecution();
-          await new Promise((resolve) => setTimeout(resolve, 5_000));
+          await executionBlocked;
           return "done";
         },
       }),
