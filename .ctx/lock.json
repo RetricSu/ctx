@@ -79,6 +79,15 @@
         "product.repo-tracked-context": "sha256:81055ac79b0afa81fb68fa7243a7f918c09bc221ca9f9a70eb644621f3571917"
       }
     },
+    "repo.behavior-focused-tests": {
+      "policy": "advisory",
+      "claim_hash": "sha256:9898df945234dd67b5fb7d39d31e72b74949e652328f636bafae443ee7cc6f72",
+      "semantic_hash": "sha256:49de058d2965aa2670ee7ba8fdc326a3a6e059e45812467d09b7c5473b63da41",
+      "anchors": {
+        "file:AGENTS.md": "sha256:8bfc2d9b3eb4ed5ebb7b1a5eb959d5b3fa9a2867b6ad592ae1f100d1493466ec"
+      },
+      "dependencies": {}
+    },
     "repo.identity": {
       "policy": "blocking",
       "claim_hash": "sha256:a8b44a6ed9379dc9004f6c939d72e502a6ef12ed5ea89d949f8fe08da29d175a",
