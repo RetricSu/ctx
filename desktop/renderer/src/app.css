@@ -348,7 +348,7 @@ button.project-row {
   gap: 2px;
   border-radius: var(--radius-row);
   padding: 0 4px 0 var(--space-3);
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: var(--text-lg);
 }
 
@@ -956,6 +956,7 @@ button.project-row {
 
 .empty-project {
   color: var(--text-muted);
+  font-weight: var(--weight-regular);
 }
 
 .sidebar-footer {
