@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { sideChatFooterHint, sideChatUiState } from "./SideChatDrawer.js";
+import { sideChatUiState } from "./SideChatDrawer.js";
 
 test("side chat keeps the composer open while the Agent is responding", () => {
   const running = sideChatUiState("running", true);
@@ -42,10 +42,4 @@ test("ended side chats can resume or send, stale chats cannot", () => {
   const completed = sideChatUiState("completed", false);
   assert.equal(completed.canCompose, false);
   assert.equal(completed.canSendToMain, true);
-});
-
-test("side chat footer copy is one contextual line", () => {
-  assert.match(sideChatFooterHint("idle", false), /main Agent sees only the summary/i);
-  assert.match(sideChatFooterHint("stopped", true), /Session ended/i);
-  assert.match(sideChatFooterHint("stale", false), /older snapshot/i);
 });

@@ -160,11 +160,16 @@ pnpm install && ./scripts/accept-check-fast.sh
 ```
 
 The fast gate runs the repository checks, the desktop typecheck, and the
-default `pnpm run test:desktop` suite. It excludes
-`project-service.test.ts` and `run-service.test.ts`, which create real Git
-repositories and worktrees and are the main slow path. The complete desktop
-suite is available as `pnpm run test:desktop:full`; run the full release gate
-before publishing. The existing `pnpm run check:desktop` command also keeps
+default `pnpm run test:desktop` suite. It excludes `*.integration.test.ts`
+and the existing `project-service.test.ts` / `run-service.test.ts` suites.
+Real Git/worktree workflows (Manager, supervisor, Pair, diff ledger, and
+workspace inspection) belong to the integration tier; pure workspace parsing
+and path validation stay in the fast tier. Name new Git/worktree integration
+suites `*.integration.test.ts` so they run in the full gate without slowing
+per-task acceptance. Fast tests must use fixture credentials and runtime binaries
+rather than discovering those installed on the developer's machine.
+The complete desktop suite is available as `pnpm run test:desktop:full`; run
+the full release gate before publishing. The existing `pnpm run check:desktop` command also keeps
 the full suite and adds the Desktop build:
 
 ```bash

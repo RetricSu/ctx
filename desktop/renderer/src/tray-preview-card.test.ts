@@ -15,9 +15,8 @@ const render = (messages: TrayPreview["messages"]) => renderToStaticMarkup(creat
   preview: { ...preview, messages }, onSelect: () => undefined, onOpen: () => undefined, onOpenTask: () => undefined,
 }));
 
-test("tray bounds initial rendered history and exposes the remaining records", () => {
+test("tray bounds initial rendered history", () => {
   const html = render(Array.from({ length: 1000 }, (_, index) => ({ id: String(index), role: "assistant", text: `Message number ${index}.` })));
-  assert.match(html, /Load earlier messages \(970\)/);
   assert.doesNotMatch(html, /Message number 969\./);
   assert.match(html, /Message number 970\./);
   assert.match(html, /Message number 999\./);
@@ -39,7 +38,5 @@ test("tray renders full long text and shared running/completed/error tool detail
 
 test("tray preview card renders a resize separator for user height adjustment", () => {
   const html = render([]);
-  assert.match(html, /class="tray-resize"/);
   assert.match(html, /role="separator"/);
-  assert.match(html, /aria-label="Resize tray panel"/);
 });

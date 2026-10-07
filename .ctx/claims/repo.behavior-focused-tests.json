@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "id": "repo.behavior-focused-tests",
+  "type": "constraint",
+  "lifecycle": "active",
+  "policy": "advisory",
+  "claim": "自动化测试不为纯 UI 文案、CSS 数值、布局类名、图标选择或仅复写这些展示实现的源码新增/保留断言；外观通过 fixtures 和截图验收，仍保留行为、状态转换、权限边界、输入校验、协议契约、可访问性语义、内容完整性/转义和动态格式化的有效覆盖。",
+  "why": "避免展示调整产生没有行为保障的测试维护成本；测试数量与代码量应由回归价值决定。",
+  "anchors": [
+    {
+      "kind": "file",
+      "path": "AGENTS.md",
+      "watch": "file"
+    }
+  ],
+  "tags": [
+    "testing",
+    "agent-guidelines",
+    "desktop"
+  ]
+}

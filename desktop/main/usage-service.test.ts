@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import test, { after, mock } from "node:test";
 import {
   classifyCodexProfiles,
   cursorCookieHeaderFromJwt,
@@ -21,6 +21,34 @@ import {
   UsageService,
 } from "./usage-service.js";
 import type { UsageSnapshot } from "../shared/ipc.js";
+
+// Each service gets an empty home unless the test supplies its own fixture.
+// Never discover the developer's Codex binary, CODEX_HOME, or API credentials.
+const usageTestRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-usage-tests-"));
+after(() => {
+  mock.restoreAll();
+  rmSync(usageTestRoot, { recursive: true, force: true });
+});
+
+function createUsageService(options: NonNullable<ConstructorParameters<typeof UsageService>[0]> = {}): UsageService {
+  const homeDir = options.homeDir ?? mkdtempSync(path.join(usageTestRoot, "home-"));
+  const service = new UsageService({
+    homeDir,
+    codexHome: path.join(homeDir, ".codex"),
+    codexBinaryPath: path.join(homeDir, "missing-codex"),
+    deepSeekApiKey: "",
+    kimiApiKey: "",
+    grokApiKey: "",
+    openCodeApiKey: "",
+    geminiApiKey: "",
+    fetchImpl: async () => { throw new Error("unexpected usage request"); },
+    ...options,
+  });
+  // These service tests target other providers; Claude normalization is tested
+  // separately. An empty home alone still falls back to the macOS Keychain.
+  mock.method(service as unknown as { readClaudeToken(): Promise<string | null> }, "readClaudeToken", async () => null);
+  return service;
+}
 
 test("classifies Codex profiles: missing model_provider shares the ChatGPT account", async () => {
   const root = await mkdtemp(path.join(os.tmpdir(), "ctx-codex-profiles-share-"));
@@ -131,14 +159,10 @@ test("reads Codex ChatGPT windows through one app-server and never per profile",
   await writeFile(binaryPath, fakeCodexAppServerBinary(spawnLog));
   await chmod(binaryPath, 0o755);
   let fetchCalls = 0;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir: root,
     codexHome,
     codexBinaryPath: binaryPath,
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async () => {
       fetchCalls += 1;
       throw new Error("unexpected usage request");
@@ -180,14 +204,10 @@ test("skips ChatGPT windows and app-server when the default config uses an API p
   await writeFile(binaryPath, fakeCodexAppServerBinary(spawnLog));
   await chmod(binaryPath, 0o755);
   let fetchCalls = 0;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir: root,
     codexHome,
     codexBinaryPath: binaryPath,
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async () => {
       fetchCalls += 1;
       throw new Error("unexpected usage request");
@@ -210,14 +230,9 @@ test("keeps profile classification when the ChatGPT app-server is unavailable", 
   const codexHome = path.join(root, ".codex");
   await mkdir(codexHome, { recursive: true });
   await writeFile(path.join(codexHome, "relay.config.toml"), 'model_provider = "tokenapi"\n');
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir: root,
     codexHome,
-    codexBinaryPath: path.join(root, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async () => {
       throw new Error("unexpected usage request");
     },
@@ -247,14 +262,10 @@ test("does not claim an API provider when the default config.toml is unreadable"
   await writeFile(binaryPath, fakeCodexAppServerBinary(spawnLog));
   await chmod(binaryPath, 0o755);
   let fetchCalls = 0;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir: root,
     codexHome,
     codexBinaryPath: binaryPath,
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async () => {
       fetchCalls += 1;
       throw new Error("unexpected usage request");
@@ -296,14 +307,10 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 
 test("does not read experimental credentials or call private sources by default", async () => {
   let fetchCalls = 0;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir: "/ctx-test-no-home",
     codexHome: "/ctx-test-no-codex",
     codexBinaryPath: "/ctx-test-no-codex-bin",
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async () => {
       fetchCalls += 1;
       throw new Error("unexpected usage request");
@@ -546,14 +553,8 @@ test("reads Kimi subscription usage from OpenCode kimi-for-coding credentials", 
     "kimi-for-coding": { type: "api", key: "kimi-test-key" },
   }));
   let requested: string | null = null;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexHome: path.join(homeDir, ".codex"),
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async (url) => {
       requested = String(url);
       return new Response(JSON.stringify({
@@ -609,14 +610,8 @@ test("reads OpenCode Go usage from opencode-go credentials", async () => {
     "opencode-go": { type: "api", key: "sk-opencode-go-test" },
   }));
   let requested: string | null = null;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexHome: path.join(homeDir, ".codex"),
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async (url) => {
       requested = String(url);
       return new Response(JSON.stringify({
@@ -642,14 +637,8 @@ test("reads OpenCode Go usage from opencode-go credentials", async () => {
 test("reads Grok usage from a pasted token", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-usage-"));
   let requested: string | null = null;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexHome: path.join(homeDir, ".codex"),
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async (url) => {
       requested = String(url);
       return new Response(JSON.stringify({
@@ -683,14 +672,8 @@ test("renews an expired Grok CLI token and atomically writes rotated credentials
   });
   await writeFile(authPath, rawAuth, "utf8");
   const requests: Array<{ url: string; init: RequestInit }> = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexHome: path.join(homeDir, ".codex"),
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     now: () => new Date("2026-09-01T00:00:00.000Z"),
     fetchImpl: async (url, init) => {
       requests.push({ url: String(url), init: init ?? {} });
@@ -736,14 +719,8 @@ test("renews and retries once when Grok billing rejects a cached token", async (
   });
   await writeFile(path.join(grokDir, "auth.json"), rawAuth, "utf8");
   const requests: Array<{ url: string; init: RequestInit }> = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexHome: path.join(homeDir, ".codex"),
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async (url, init) => {
       requests.push({ url: String(url), init: init ?? {} });
       if (String(url) === "https://auth.x.ai/oauth2/token") {
@@ -774,14 +751,8 @@ test("renews and retries once when Grok billing rejects a cached token", async (
 
 test("does not treat Grok wrapped-zero monthly credits as a schema change", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-grok-zero-usage-"));
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexHome: path.join(homeDir, ".codex"),
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
-    deepSeekApiKey: "",
-    kimiApiKey: "",
-    grokApiKey: "",
-    openCodeApiKey: "",
     fetchImpl: async () => new Response(JSON.stringify({
       config: {
         monthlyLimit: { val: 0 },
@@ -928,7 +899,7 @@ test("treats an unrecognized Gemini payload as a schema change", () => {
 test("reads Gemini usage from a pasted token", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-pasted-"));
   let requestedToken: string | null = null;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (url, init) => {
       const headers = new Headers(init?.headers);
@@ -990,9 +961,8 @@ test("reads the active Antigravity Tools account quota without calling Google", 
       ],
     },
   }));
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
-    codexBinaryPath: path.join(homeDir, "missing-codex"),
     fetchImpl: async () => {
       throw new Error("Antigravity Tools quota should not make a network request");
     },
@@ -1013,7 +983,7 @@ test("reads the active Antigravity Tools account quota without calling Google", 
 test("prefers Gemini quota summary over legacy per-model quota", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-summary-"));
   const requests: string[] = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (url) => {
       requests.push(String(url));
@@ -1061,7 +1031,7 @@ test("reads Gemini usage from ~/.gemini/oauth_creds.json", async () => {
   }));
 
   let requestedToken: string | null = null;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (url, init) => {
       const headers = new Headers(init?.headers);
@@ -1103,7 +1073,7 @@ test("reports auth-expired for an expired Gemini OAuth token and never refreshes
   await writeFile(credPath, rawCreds, "utf8");
 
   const requests: Array<{ url: string; init: RequestInit }> = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     now: () => new Date("2026-09-09T00:00:00.000Z"),
     fetchImpl: async (url, init) => {
@@ -1124,7 +1094,7 @@ test("reports auth-expired for an expired Gemini OAuth token and never refreshes
 
 test("falls back to fetchAvailableModels when retrieveUserQuota fails", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-fallback-"));
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (url) => {
       if (String(url).includes("loadCodeAssist")) {
@@ -1160,7 +1130,7 @@ test("falls back to fetchAvailableModels when retrieveUserQuota fails", async ()
 
 test("returns no-credentials for Gemini when credentials are missing", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-empty-"));
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     geminiApiKey: "",
     geminiToken: "",
@@ -1182,7 +1152,7 @@ test("does not silently fall back to ~/.gemini/oauth_creds.json when configured 
   }));
 
   const requestedTokens: string[] = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (_url, init) => {
       const headers = new Headers(init?.headers);
@@ -1202,7 +1172,7 @@ test("does not silently fall back to ~/.gemini/oauth_creds.json when configured 
 
 test("reports network-error on connection failures instead of schema-changed", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-gemini-network-error-"));
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async () => {
       throw new Error("fetch failed: connect ECONNREFUSED");
@@ -1296,7 +1266,7 @@ test("treats an unrecognized Cursor payload as a schema change", () => {
 test("returns no-credentials for Cursor when credentials are missing", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-cursor-empty-"));
   let fetchCalls = 0;
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async () => {
       fetchCalls += 1;
@@ -1315,7 +1285,7 @@ test("returns no-credentials for Cursor when credentials are missing", async () 
 test("reads Cursor usage from pasted cookie or JWT with Cookie header", async () => {
   const homeDir = await mkdtemp(path.join(os.tmpdir(), "ctx-cursor-pasted-"));
   const requestedHeaders: Headers[] = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (url, init) => {
       assert.equal(url, "https://cursor.com/api/usage-summary");
@@ -1369,7 +1339,7 @@ test("does not fall back to local Cursor state.vscdb when configured secret is p
   ]);
 
   const requestedCookies: string[] = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (_url, init) => {
       const headers = new Headers(init?.headers);
@@ -1404,7 +1374,7 @@ test("reads Cursor usage from local state.vscdb when no secret is configured", a
   ]);
 
   const requestedCookies: string[] = [];
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     fetchImpl: async (_url, init) => {
       const headers = new Headers(init?.headers);
@@ -1455,7 +1425,7 @@ test("cursorCookieHeaderFromSecret formats various secret shapes", () => {
 
 test("snapshot() does not trigger fetchImpl", () => {
   let fetched = false;
-  const service = new UsageService({
+  const service = createUsageService({
     fetchImpl: async () => {
       fetched = true;
       throw new Error("fetchImpl should not be called");
@@ -1472,7 +1442,7 @@ test("first refresh writes memory and disk; second refresh with a network-error 
   let grokFails = false;
   let deepSeekBalance = 10;
 
-  const service = new UsageService({
+  const service = createUsageService({
     homeDir,
     snapshotPath,
     deepSeekApiKey: "test-deepseek-key",
@@ -1535,7 +1505,7 @@ test("first refresh writes memory and disk; second refresh with a network-error 
 
 test("concurrent refresh() calls coalesce to a single network cycle", async () => {
   let grokFetchCount = 0;
-  const service = new UsageService({
+  const service = createUsageService({
     configuredSecrets: {
       grok: "test-grok-token",
     },
@@ -1607,7 +1577,7 @@ test("refreshProvider serializes behind an in-flight refresh() and preserves sin
     grokResolve = resolve;
   });
 
-  const service = new UsageService({
+  const service = createUsageService({
     deepSeekApiKey: "initial-key",
     configuredSecrets: {
       grok: "grok-token",

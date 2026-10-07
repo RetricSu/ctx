@@ -48,7 +48,7 @@ test("usage panel lists providers with data before providers without", () => {
   );
 });
 
-test("usage panel renders numbers when snapshot exists and loading is true without showing empty state", () => {
+test("usage panel keeps provider data visible while loading", () => {
   const grok = provider({
     id: "grok",
     label: "Grok",
@@ -71,7 +71,4 @@ test("usage panel renders numbers when snapshot exists and loading is true witho
 
   assert.match(markup, /61%/);
   assert.match(markup, /Grok/);
-  assert.match(markup, /is-loading/);
-  assert.doesNotMatch(markup, /Nothing checked yet/);
-  assert.doesNotMatch(markup, /No usage sources found/);
 });

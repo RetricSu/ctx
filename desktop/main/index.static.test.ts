@@ -47,12 +47,6 @@ test("startup does not prepare or inspect STT/TTS workers", () => {
   assert.doesNotMatch(mainSource, /speechService\.(inspect|prepare|transcribe|synthesize|startStream)\(/);
 });
 
-test("the ctx brand mark is used for native window and macOS Dock icons", () => {
-  assert.match(mainSource, /ctx-logo\.png/);
-  assert.match(mainSource, /icon: appIconPath/);
-  assert.match(mainSource, /app\.dock\?\.setIcon\(appIconPath\)/);
-});
-
 test("startup provisions the default inbox project before the window opens", () => {
   assert.match(mainSource, /await projectService\.ensureInboxProject\(\)/);
 });
@@ -65,17 +59,11 @@ test("closing the main window hides it instead of exiting unless a real quit is 
   assert.doesNotMatch(mainSource, /mainWindow\.destroy\(\)/);
 });
 
-test("a menu-bar tray is created at ready from the tray icon, with Show Ctx and Quit Ctx", () => {
+test("a menu-bar tray is created at ready", () => {
   assert.match(mainSource, /new Tray\(/);
-  assert.match(mainSource, /tray\.png/);
-  assert.match(mainSource, /nativeImage\.createFromPath\(trayIconPath\)/);
-  assert.match(mainSource, /\.resize\(\{ width: 18, height: 18 \}\)/);
-  assert.match(mainSource, /label: "Show Ctx"/);
-  assert.match(mainSource, /label: "Quit Ctx"/);
 });
 
 test("the tray icon supports an alert red dot badge for unread reminders", () => {
-  assert.match(mainSource, /tray-alert\.png/);
   assert.match(mainSource, /trayBadgeTracker/);
   assert.match(mainSource, /tray\.setImage\(/);
   assert.match(mainSource, /updateTrayBadge\(\)/);
@@ -96,9 +84,6 @@ test("left-clicking the tray toggles a connected preview card instead of opening
   assert.match(mainSource, /loadRenderer\(window, "tray\.html", trayAnchor\(\)\)/);
   assert.match(mainSource, /function trayAnchor\(\): "below" \| "above"/);
   assert.match(mainSource, /positionTrayWindow\(\)/);
-  // The card attaches flush to the tray: no +6/-6 offset keeps a gap.
-  assert.doesNotMatch(mainSource, /trayBounds\.y \+ trayBounds\.height \+ 6/);
-  assert.doesNotMatch(mainSource, /trayBounds\.y - height - 6/);
   assert.match(mainSource, /tray\.on\("right-click", \(\) => tray\?\.popUpContextMenu\(trayMenu\)\)/);
   assert.doesNotMatch(mainSource, /setContextMenu/);
   assert.doesNotMatch(mainSource, /tray\.on\("click", \(\) => showMainWindow\(\)\)/);
