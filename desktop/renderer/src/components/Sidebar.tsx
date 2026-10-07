@@ -429,7 +429,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
         <div className="sidebar-footer">
           <details className={`agent-dock runtime-${props.runtime.status}`} ref={agentDockRef}>
             <summary className={defaultMark ? "has-mark" : undefined}>
-              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={20} /> : null}
+              {defaultMark ? <AgentAvatarMark agent={defaultMark} glyphSize={16} /> : null}
               <span className="runtime-copy">
                 <strong>{defaultLabel}</strong>
                 <small>{props.runtime.status === "blocked" ? "Runtime needs attention" : activeRuns || waitingRuns ? `${activeRuns} active · ${waitingRuns} waiting` : "Default for new tasks"}</small>

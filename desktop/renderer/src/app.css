@@ -961,8 +961,7 @@ button.project-row {
 
 .sidebar-footer {
   flex: 0 0 auto;
-  border-top: 1px solid var(--border-subtle);
-  padding: 10px 12px 12px;
+  padding: var(--space-1) var(--space-3) var(--space-2);
 }
 
 .runtime-row {
@@ -1013,9 +1012,10 @@ button.project-row {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--text-secondary);
+  color: var(--text-primary);
   font-size: var(--text-md);
   font-weight: var(--weight-medium);
+  line-height: 1.25;
 }
 
 .runtime-copy small {
@@ -1024,6 +1024,7 @@ button.project-row {
   font-size: var(--text-xs);
   text-overflow: ellipsis;
   white-space: nowrap;
+  line-height: 1.2;
 }
 
 .agent-dock {
@@ -1032,12 +1033,12 @@ button.project-row {
 
 .agent-dock > summary {
   display: grid;
-  min-height: var(--row-height);
+  min-height: 36px;
   grid-template-columns: minmax(0, 1fr) 16px;
   align-items: center;
   gap: var(--space-3);
   border-radius: var(--radius-row);
-  padding: var(--space-2) var(--space-3);
+  padding: 3px var(--space-3);
   cursor: pointer;
   list-style: none;
 }
@@ -1049,11 +1050,11 @@ button.project-row {
 .agent-dock > summary .agent-avatar-img,
 .agent-dock > summary .agent-avatar-tile {
   display: grid;
-  width: var(--control-md);
-  height: var(--control-md);
+  width: 28px;
+  height: 28px;
   flex: 0 0 auto;
   place-items: center;
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-xs);
   font-style: normal;
 }
 
@@ -1062,6 +1063,9 @@ button.project-row {
 }
 
 .agent-dock > summary::-webkit-details-marker { display: none; }
+.agent-dock > summary > .lucide {
+  color: var(--text-icon);
+}
 .agent-dock > summary:hover,
 .agent-dock[open] > summary { background: var(--surface-hover); }
 .agent-dock-panel {
