@@ -5307,6 +5307,45 @@ const catalog: FixtureSection[] = [
         frame: "file-preview",
         render: () => <FilePreviewFixture preview={null} loading />,
       },
+      {
+        id: "long-path",
+        title: "Long file path",
+        note: "deep path and long filename truncate safely without pushing the close button",
+        frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            name="deeply-nested-service-implementation-provider.configuration.ts"
+            path="desktop/renderer/src/components/worktree/deeply-nested-service-implementation-provider.configuration.ts"
+            preview={makeFilePreview({
+              name: "deeply-nested-service-implementation-provider.configuration.ts",
+              path: "desktop/renderer/src/components/worktree/deeply-nested-service-implementation-provider.configuration.ts",
+              status: "modified",
+              additions: 12,
+              deletions: 4,
+            })}
+          />
+        ),
+      },
+      {
+        id: "narrow",
+        title: "Narrow modal",
+        note: "narrow modal viewport keeps close button visible and truncates path",
+        width: 480,
+        frame: "file-preview",
+        render: () => (
+          <FilePreviewFixture
+            name="deeply-nested-service-implementation-provider.configuration.ts"
+            path="desktop/renderer/src/components/worktree/deeply-nested-service-implementation-provider.configuration.ts"
+            preview={makeFilePreview({
+              name: "deeply-nested-service-implementation-provider.configuration.ts",
+              path: "desktop/renderer/src/components/worktree/deeply-nested-service-implementation-provider.configuration.ts",
+              status: "modified",
+              additions: 12,
+              deletions: 4,
+            })}
+          />
+        ),
+      },
     ],
   },
   {
@@ -5563,6 +5602,14 @@ const catalog: FixtureSection[] = [
         note: "preview opens as a wide modal in dark theme",
         frame: "file-tree-preview",
         theme: "dark",
+        render: () => <FileTreePreviewFixture />,
+      },
+      {
+        id: "preview-open-narrow",
+        title: "Preview open · narrow",
+        note: "wide modal on a narrow viewport shrinks gracefully",
+        width: 720,
+        frame: "file-tree-preview",
         render: () => <FileTreePreviewFixture />,
       },
     ],

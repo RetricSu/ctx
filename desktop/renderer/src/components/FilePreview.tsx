@@ -188,10 +188,9 @@ export function FilePreview(props: {
         <header className="file-preview-header">
           <div className="file-preview-title">
             <span className="file-preview-icon" aria-hidden="true">
-              {preview?.kind === "image" ? <Image size={18} /> : <File size={18} />}
+              {preview?.kind === "image" ? <Image size={16} /> : <File size={16} />}
             </span>
             <div>
-              <small>Preview</small>
               <h2 id={titleId} title={props.path}>{props.name}</h2>
               <p className="file-preview-path" title={props.path}>{props.path}</p>
             </div>
@@ -204,8 +203,8 @@ export function FilePreview(props: {
                 {preview.deletions ? <em className="diff-del">-{preview.deletions}</em> : null}
               </span>
             ) : null}
-            <button className="icon-button" type="button" onClick={props.onClose} aria-label="Close file preview">
-              <X size={18} />
+            <button className="icon-button compact" type="button" onClick={props.onClose} aria-label="Close file preview" title="Close">
+              <X size={16} />
             </button>
           </div>
         </header>
@@ -522,7 +521,12 @@ function WordDiff(props: { from: string; to: string; side: "from" | "to"; path: 
 function StatusPill(props: { status: FileTreeStatus }): ReactElement | null {
   const label = statusLabel(props.status);
   if (!label) return null;
-  return <span className={`file-preview-status is-${props.status}`}>{label}</span>;
+  return (
+    <span className={`file-preview-status is-${props.status}`}>
+      <i className="status-dot" aria-hidden="true" />
+      <span>{label}</span>
+    </span>
+  );
 }
 
 function statusLabel(status: FileTreeStatus): string | null {
