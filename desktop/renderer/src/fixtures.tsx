@@ -2623,7 +2623,7 @@ function FileTreePreviewFixture(props: { initialView?: "changes" | "all" } = {})
   }), []);
 
   return (
-    <div className="workspace-body" style={{ height: 640, width: 1040, display: "flex", position: "relative" }}>
+    <div className="workspace-body" style={{ height: 640, width: "100%", display: "flex", position: "relative" }}>
       <div className="workspace-main" style={{ flex: 1, minWidth: 0, position: "relative", display: "flex", flexDirection: "column" }}>
         <div className="main-scroll" style={{ flex: 1, background: "var(--surface-subtle)" }} />
       </div>
