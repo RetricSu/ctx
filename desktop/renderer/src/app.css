@@ -5017,8 +5017,10 @@ button.composer-diff {
 }
 
 .task-composer .composer-toolbar .runtime-inherited-header {
-  align-items: start;
-  gap: var(--space-1);
+  flex-direction: row;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
 }
 
 .task-composer .composer-toolbar .runtime-inherited-note {
@@ -5036,14 +5038,15 @@ button.composer-diff {
 
 .task-composer .composer-toolbar .runtime-inherit-button {
   justify-self: start;
+  flex: 0 0 auto;
   min-height: var(--control-xs);
   padding: var(--space-1) var(--space-2);
-  border-color: transparent;
-  background: transparent;
+  border-color: var(--border-strong);
+  background: var(--surface-main);
   color: var(--text-secondary);
   font-size: var(--text-sm);
   font-weight: var(--weight-regular);
-  white-space: normal;
+  white-space: nowrap;
   text-align: left;
 }
 

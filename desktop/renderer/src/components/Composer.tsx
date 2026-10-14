@@ -527,20 +527,24 @@ export function Composer(props: ComposerProps): ReactElement {
               modelState={props.runtimeModelState}
               summaryLabel={runtimeLabel}
               summaryMode={props.runtimeInherited ? "default" : "custom"}
-              menuHeader={props.runtimeInherited ? (
+              menuHeader={
                 <div className="runtime-inherited-header">
-                  <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
-                  <button
-                    className="runtime-inherit-button button-quiet"
-                    type="button"
-                    onClick={() => props.onRuntimeTargetChange(props.runtimeTarget)}
+                  <span
+                    className="runtime-inherited-note"
+                    title={props.runtimeInherited ? "Using the Agent or workspace runtime default." : "Using a custom runtime for this task."}
                   >
-                    Customize for this task
+                    {props.runtimeInherited ? "Agent / workspace default" : "Custom for this task"}
+                  </span>
+                  <button
+                    className="runtime-inherit-button button-secondary"
+                    type="button"
+                    aria-label={props.runtimeInherited ? "Customize runtime for this task" : "Use Agent default"}
+                    onClick={() => props.runtimeInherited ? props.onRuntimeTargetChange(props.runtimeTarget) : props.onUseInheritedRuntime()}
+                  >
+                    {props.runtimeInherited ? "Customize" : "Use default"}
                   </button>
                 </div>
-              ) : (
-                <button className="runtime-inherit-button button-quiet" type="button" onClick={() => props.onUseInheritedRuntime()}>Use Agent default</button>
-              )}
+              }
               switchHint={props.runtimeSwitchHint ?? null}
               onChange={props.onRuntimeTargetChange}
             />
