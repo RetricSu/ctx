@@ -4653,8 +4653,8 @@ button.composer-diff {
   color: var(--text-primary);
 }
 
-.access-menu { width: min(400px, calc(100vw - 64px)); }
 .agent-picker-menu { overflow: hidden; }
+.access-menu { width: min(380px, calc(100vw - 64px)); }
 
 .agent-picker-search {
   display: flex;
@@ -4670,12 +4670,12 @@ button.composer-diff {
 .agent-picker-search input {
   width: 100%;
   min-width: 0;
-  height: var(--control-md);
+  height: var(--control-sm);
   border: 0;
   padding: 0;
   background: transparent;
   color: var(--text-primary);
-  font-size: var(--text-md);
+  font-size: var(--text-sm);
 }
 
 .agent-picker-search input[type="search"] { -webkit-appearance: none; appearance: none; }
@@ -4689,9 +4689,9 @@ button.composer-diff {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) 16px;
   align-items: start;
-  gap: var(--space-3);
+  gap: var(--space-2);
   border-radius: var(--radius-control);
-  padding: var(--space-2);
+  padding: var(--space-1) var(--space-2);
   color: var(--text-primary);
 }
 
@@ -4705,9 +4705,9 @@ button.composer-diff {
 .todo-schedule-option.is-selected { background: var(--surface-selected); }
 
 .access-menu .menu-item > svg:first-child,
-.start-now-menu .menu-item > svg:first-child { margin-top: 2px; color: var(--text-icon); }
+.start-now-menu .menu-item > svg:first-child { width: 14px; height: 14px; margin-top: 2px; color: var(--text-icon); }
 .access-menu .menu-item > svg:last-child,
-.start-now-menu .menu-item > svg:last-child { align-self: center; }
+.start-now-menu .menu-item > svg:last-child { width: 14px; height: 14px; align-self: center; }
 
 .access-menu button span,
 .start-now-menu button span,
@@ -4715,17 +4715,17 @@ button.composer-diff {
 
 .access-menu button strong,
 .start-now-menu button strong,
-.agent-picker-menu button strong { font-size: var(--text-md); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+.agent-picker-menu button strong { font-size: var(--text-sm); font-weight: var(--weight-regular); overflow-wrap: anywhere; }
 
 .access-menu button small,
 .start-now-menu button small,
-.agent-picker-menu button small { color: var(--text-secondary); font-size: var(--text-sm); font-weight: var(--weight-regular); line-height: 1.4; }
+.agent-picker-menu button small { color: var(--text-secondary); font-size: var(--text-xs); font-weight: var(--weight-regular); line-height: 1.4; }
 .agent-picker-menu button small { overflow: hidden; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
 .access-menu button:last-child strong,
 .access-menu button:last-child > svg:first-child { color: var(--access-full); }
 
 .access-menu-heading,
-.todo-start-heading { padding: var(--space-1) var(--space-2) var(--space-2); color: var(--text-secondary); font-size: var(--text-sm); }
+.todo-start-heading { padding: var(--space-1) var(--space-2); color: var(--text-secondary); font-size: var(--text-xs); }
 
 .start-now-picker { position: relative; color: var(--text-secondary); }
 .start-now-picker > summary { display: inline-flex; height: var(--control-sm); align-items: center; gap: var(--space-1); list-style: none; border: 0; border-radius: var(--radius-control); padding: 0 var(--space-2); background: transparent; color: inherit; font-size: var(--text-md); cursor: pointer; }
@@ -4738,8 +4738,8 @@ button.composer-diff {
 .todo-start-options { display: grid; gap: 2px; margin-top: var(--space-1); border-top: 1px solid var(--border-subtle); padding-top: var(--space-2); }
 .todo-start-heading { padding-bottom: var(--space-1); }
 .todo-schedule-option { border-radius: var(--radius-control); }
-.todo-schedule-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); margin: 0 var(--space-2) var(--space-2) 36px; color: var(--text-secondary); font-size: var(--text-sm); }
-.todo-schedule-field input { min-width: 0; width: 100%; height: var(--control-md); border: 1px solid var(--border-strong); border-radius: var(--radius-control); padding: 0 var(--space-2); background: var(--surface-main); color: var(--text-primary); font: inherit; color-scheme: inherit; }
+.todo-schedule-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); margin: 0 var(--space-2) var(--space-2) 32px; color: var(--text-secondary); font-size: var(--text-xs); }
+.todo-schedule-field input { min-width: 0; width: 100%; height: var(--control-sm); border: 1px solid var(--border-strong); border-radius: var(--radius-control); padding: 0 var(--space-2); background: var(--surface-main); color: var(--text-primary); font: inherit; color-scheme: inherit; }
 
 .model-picker {
   position: relative;
@@ -4929,14 +4929,14 @@ button.composer-diff {
     width: min(360px, calc(100% - 2 * var(--space-4)));
   }
 
-  .task-composer .composer-toolbar .access-menu {
-    width: min(400px, calc(100% - 2 * var(--space-4)));
-  }
-
-  .task-composer .composer-toolbar .runtime-menu {
+  .task-composer .composer-toolbar .runtime-picker .runtime-menu {
     right: var(--space-4);
     left: auto;
-    width: min(340px, calc(100% - 2 * var(--space-4)));
+    width: min(320px, calc(100% - 2 * var(--space-4)));
+  }
+
+  .task-composer .composer-toolbar .access-menu {
+    width: min(380px, calc(100% - 2 * var(--space-4)));
   }
 }
 
@@ -4998,19 +4998,22 @@ button.composer-diff {
 
 .task-composer .composer-toolbar .runtime-menu {
   z-index: var(--z-popover);
-  gap: var(--space-3);
-  padding: var(--space-4);
+  width: min(320px, calc(100vw - 64px));
+  gap: var(--space-2);
+  padding: var(--space-3);
 }
 
 .task-composer .composer-toolbar .runtime-menu label {
-  grid-template-columns: 64px minmax(0, 1fr);
+  grid-template-columns: 60px minmax(0, 1fr);
   gap: var(--space-2);
   color: var(--text-secondary);
+  font-size: var(--text-xs);
 }
 
 .task-composer .composer-toolbar .runtime-menu select {
-  height: var(--control-md);
+  height: var(--control-sm);
   border-radius: var(--radius-control);
+  font-size: var(--text-sm);
 }
 
 .task-composer .composer-toolbar .runtime-inherited-header {
@@ -5022,7 +5025,7 @@ button.composer-diff {
   padding: 0;
   background: transparent;
   color: var(--text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   line-height: 1.4;
 }
 
@@ -5038,6 +5041,7 @@ button.composer-diff {
   border-color: transparent;
   background: transparent;
   color: var(--text-secondary);
+  font-size: var(--text-sm);
   font-weight: var(--weight-regular);
   white-space: normal;
   text-align: left;
