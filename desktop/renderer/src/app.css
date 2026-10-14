@@ -5023,6 +5023,11 @@ button.composer-diff {
   gap: var(--space-2);
 }
 
+.task-composer .composer-toolbar .runtime-inherited-header > .runtime-inherited-note {
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+}
+
 .task-composer .composer-toolbar .runtime-inherited-note {
   padding: 0;
   background: transparent;
@@ -5041,17 +5046,18 @@ button.composer-diff {
   flex: 0 0 auto;
   min-height: var(--control-xs);
   padding: var(--space-1) var(--space-2);
-  border-color: var(--border-strong);
-  background: var(--surface-main);
+  border-color: transparent;
+  background: var(--surface-hover);
   color: var(--text-secondary);
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--weight-regular);
   white-space: nowrap;
   text-align: left;
 }
 
 .task-composer .composer-toolbar .runtime-inherit-button:hover {
-  background: var(--surface-hover);
+  background: var(--surface-selected);
+  color: var(--text-primary);
 }
 
 .voice-input-button {

@@ -536,7 +536,7 @@ export function Composer(props: ComposerProps): ReactElement {
                     {props.runtimeInherited ? "Agent / workspace default" : "Custom for this task"}
                   </span>
                   <button
-                    className="runtime-inherit-button button-secondary"
+                    className="runtime-inherit-button button-quiet"
                     type="button"
                     aria-label={props.runtimeInherited ? "Customize runtime for this task" : "Use Agent default"}
                     onClick={() => props.runtimeInherited ? props.onRuntimeTargetChange(props.runtimeTarget) : props.onUseInheritedRuntime()}
