@@ -1369,6 +1369,8 @@ function ComposerPanel(props: {
   squads?: AgentSquad[];
   owner?: RosterOwner | null;
   agentMenuOpen?: boolean;
+  accessMenuOpen?: boolean;
+  startMenuOpen?: boolean;
   mentionModelOpen?: boolean;
   mentionModelCustom?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
@@ -1385,6 +1387,13 @@ function ComposerPanel(props: {
   runtimeDefault?: boolean;
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
+  const [accessMode, setAccessMode] = useState(props.accessMode ?? "full");
+  const [startNow, setStartNow] = useState(props.startNow);
+  const [todoStartMode, setTodoStartMode] = useState(props.todoStartMode ?? "manual");
+  const [scheduledAt, setScheduledAt] = useState(props.scheduledAt ?? "");
+  const [owner, setOwner] = useState(props.owner ?? null);
+  const [target, setTarget] = useState(props.runtimeDefault ? { ...runtimeTarget, model: null, reasoningEffort: null } : runtimeTarget);
+  const [inherited, setInherited] = useState(props.runtimeInherited);
   useEffect(() => {
     if (props.mentionModelOpen) {
       hostRef.current?.querySelector<HTMLButtonElement>(".composer-mention-item")?.click();
@@ -1399,7 +1408,9 @@ function ComposerPanel(props: {
     if (props.runtimeMenuOpen) {
       hostRef.current?.querySelector("details.runtime-picker")?.setAttribute("open", "");
     }
-  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom]);
+    if (props.accessMenuOpen) hostRef.current?.querySelector("details.access-picker")?.setAttribute("open", "");
+    if (props.startMenuOpen) hostRef.current?.querySelector("details.start-now-picker")?.setAttribute("open", "");
+  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom, props.accessMenuOpen, props.startMenuOpen]);
   const availability: ComposerAvailability = {
     composerLocked: props.disabled === true,
     accessLocked: props.accessDisabled === true,
@@ -1424,15 +1435,15 @@ function ComposerPanel(props: {
         {...(props.onNewConversation ? { onNewConversation: props.onNewConversation } : {})}
         busy={false}
         canStop={props.canStop ?? true}
-        accessMode={props.accessMode ?? "full"}
+        accessMode={accessMode}
         availability={availability}
         agents={props.agents ?? [generalist]}
-        agentId={props.owner?.type === "agent" ? props.owner.id : generalist.id}
+        agentId={owner?.type === "agent" ? owner.id : generalist.id}
         squads={props.squads ?? []}
-        owner={props.owner ?? null}
+        owner={owner}
         runtimeInventory={props.mentionModelOpen || props.runtimeMenuOpen ? makeRuntimeInventory(true) : null}
-        runtimeTarget={props.runtimeDefault ? { ...runtimeTarget, model: null, reasoningEffort: null } : runtimeTarget}
-        {...(props.runtimeInherited !== undefined ? { runtimeInherited: props.runtimeInherited } : {})}
+        runtimeTarget={target}
+        {...(inherited !== undefined ? { runtimeInherited: inherited } : {})}
         modelCatalog={props.mentionModelOpen || props.runtimeMenuOpen ? {
           runtimeId: "opencode", profileId: null,
           models: ["gpt-5.2", "custom-model"].map((modelId) => ({
@@ -1461,17 +1472,18 @@ function ComposerPanel(props: {
         onRemoveFileAttachment={noop}
         onSubmit={noop}
         onStop={noop}
-        {...(props.startNow !== undefined ? { startNow: props.startNow, onStartNowChange: noop } : {})}
+        {...(startNow !== undefined ? { startNow, onStartNowChange: setStartNow } : {})}
         {...(props.startNow !== undefined ? {
-          todoStartMode: props.todoStartMode,
-          scheduledAt: props.scheduledAt,
-          onTodoStartModeChange: noop,
-          onScheduledAtChange: noop,
+          todoStartMode,
+          scheduledAt,
+          onTodoStartModeChange: setTodoStartMode,
+          onScheduledAtChange: setScheduledAt,
         } : {})}
-        onAccessModeChange={noop}
+        onAccessModeChange={setAccessMode}
+        onOwnerChange={setOwner}
         onAgentChange={noop}
-        onRuntimeTargetChange={noop}
-        onUseInheritedRuntime={noop}
+        onRuntimeTargetChange={(next) => { setTarget(next); setInherited(false); }}
+        onUseInheritedRuntime={() => setInherited(true)}
         onVoiceClick={noop}
       />
     </div>
@@ -4852,6 +4864,62 @@ const catalog: FixtureSection[] = [
     component: "Composer",
     files: ["Composer.tsx"],
     fixtures: [
+      {
+        id: "new-task", title: "New task · all controls", width: 900, frame: "composer",
+        render: () => <ComposerPanel startNow accessMode="auto" canStop={false} placeholder="Do anything" />,
+      },
+      {
+        id: "new-task-dark", title: "New task · dark", width: 900, frame: "composer", theme: "dark",
+        render: () => <ComposerPanel startNow accessMode="auto" canStop={false} placeholder="Do anything" />,
+      },
+      {
+        id: "new-task-narrow", title: "New task · narrow and long owner", width: 360, frame: "composer",
+        render: () => <ComposerPanel startNow accessMode="auto" canStop={false} agents={[{ ...generalist, name: "UI 主理人 · Product design engineer with a long name" }]} />,
+      },
+      {
+        id: "new-task-medium", title: "New task · compact toolbar boundary", width: 500, frame: "composer",
+        render: () => <ComposerPanel startNow accessMode="auto" canStop={false} />,
+      },
+      {
+        id: "new-task-locked-dark", title: "New task · locked controls", width: 500, frame: "composer", theme: "dark",
+        render: () => <ComposerPanel startNow accessMode="auto" canStop={false} disabled accessDisabled agentDisabled runtimeDisabled />,
+      },
+      {
+        id: "access-menu", title: "Approval menu", width: 900, frame: "composer",
+        render: () => <div style={{ paddingTop: 280 }}><ComposerPanel startNow accessMode="auto" accessMenuOpen canStop={false} /></div>,
+      },
+      {
+        id: "access-menu-dark", title: "Approval menu · dark", width: 900, frame: "composer", theme: "dark",
+        render: () => <div style={{ paddingTop: 280 }}><ComposerPanel startNow accessMode="auto" accessMenuOpen canStop={false} /></div>,
+      },
+      {
+        id: "access-menu-narrow", title: "Approval menu · narrow", width: 360, frame: "composer",
+        render: () => <div style={{ paddingTop: 340 }}><ComposerPanel startNow accessMode="auto" accessMenuOpen canStop={false} /></div>,
+      },
+      {
+        id: "start-menu", title: "Start menu", width: 900, frame: "composer",
+        render: () => <div style={{ paddingTop: 200 }}><ComposerPanel startNow startMenuOpen canStop={false} /></div>,
+      },
+      {
+        id: "schedule-menu-narrow", title: "Scheduled start · narrow", width: 360, frame: "composer",
+        render: () => <div style={{ paddingTop: 360 }}><ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2027-01-12T18:00" startMenuOpen canStop={false} /></div>,
+      },
+      {
+        id: "schedule-menu-dark", title: "Scheduled start · dark", width: 560, frame: "composer", theme: "dark",
+        render: () => <div style={{ paddingTop: 360 }}><ComposerPanel startNow={false} todoStartMode="scheduled" scheduledAt="2027-01-12T18:00" startMenuOpen canStop={false} /></div>,
+      },
+      {
+        id: "owner-menu-narrow-dark", title: "Owner menu · narrow and long names", width: 360, frame: "composer", theme: "dark",
+        render: () => <div className="composer-owner-menu-fixture"><ComposerPanel startNow agentMenuOpen agents={[{ ...forge, name: "设计师 · Designer with a very long display name" }, generalist, reviewer]} owner={{ type: "agent", id: forge.id }} squads={[deliverySquad]} /></div>,
+      },
+      {
+        id: "runtime-menu-narrow-dark", title: "Runtime menu · narrow and loading", width: 360, frame: "composer", theme: "dark",
+        render: () => <div style={{ paddingTop: 300 }}><ComposerPanel startNow runtimeInherited runtimeMenuOpen runtimeDefault runtimeModelState="loading" /></div>,
+      },
+      {
+        id: "runtime-menu-error", title: "Runtime menu · catalog error", width: 560, frame: "composer",
+        render: () => <div style={{ paddingTop: 320 }}><ComposerPanel runtimeMenuOpen runtimeModelState="error" /></div>,
+      },
       {
         id: "idle",
         title: "Idle",

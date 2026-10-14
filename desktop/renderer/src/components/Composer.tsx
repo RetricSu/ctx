@@ -326,7 +326,7 @@ export function Composer(props: ComposerProps): ReactElement {
 
   return (
     <div
-      className="composer-wrap"
+      className="composer-wrap task-composer"
       onDragEnter={onDragEnter}
       onDragOver={onDragOver}
       onDragLeave={onDragLeave}
@@ -494,7 +494,7 @@ export function Composer(props: ComposerProps): ReactElement {
               disabled={attachmentsDisabled}
               onClick={() => fileInputRef.current?.click()}
             >
-              <Plus size={20} />
+              <Plus size={18} />
             </button>
             <ComposerControls
               availability={props.availability}
@@ -531,7 +531,7 @@ export function Composer(props: ComposerProps): ReactElement {
                 <div className="runtime-inherited-header">
                   <div className="runtime-inherited-note">Using the Agent or workspace runtime default.</div>
                   <button
-                    className="runtime-inherit-button"
+                    className="runtime-inherit-button button-quiet"
                     type="button"
                     onClick={() => props.onRuntimeTargetChange(props.runtimeTarget)}
                   >
@@ -539,7 +539,7 @@ export function Composer(props: ComposerProps): ReactElement {
                   </button>
                 </div>
               ) : (
-                <button className="runtime-inherit-button" type="button" onClick={() => props.onUseInheritedRuntime()}>Use Agent default</button>
+                <button className="runtime-inherit-button button-quiet" type="button" onClick={() => props.onUseInheritedRuntime()}>Use Agent default</button>
               )}
               switchHint={props.runtimeSwitchHint ?? null}
               onChange={props.onRuntimeTargetChange}
@@ -559,7 +559,7 @@ export function Composer(props: ComposerProps): ReactElement {
               {props.voiceStatus === "recording" ? (
                 <Square size={13} fill="currentColor" />
               ) : props.voiceStatus === "idle" ? (
-                <Mic size={20} />
+                <Mic size={18} />
               ) : (
                 <LoaderCircle className="voice-spinner" size={19} />
               )}

@@ -4554,6 +4554,28 @@ button.composer-diff {
   flex: 1 1 auto;
 }
 
+.task-composer .composer-toolbar {
+  position: relative;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-4) var(--space-3);
+}
+
+.task-composer .composer-toolbar-left,
+.task-composer .composer-toolbar-right {
+  gap: var(--space-2);
+}
+
+.task-composer .composer-toolbar summary {
+  gap: var(--space-1);
+  border-radius: var(--radius-control);
+}
+
+.task-composer .composer-toolbar summary > svg:last-child {
+  width: 12px;
+  height: 12px;
+  color: var(--text-icon);
+}
+
 .composer-icon-button {
   display: inline-grid;
   width: var(--control-sm);
@@ -4610,258 +4632,114 @@ button.composer-diff {
   color: var(--access-full);
 }
 
+/* Composer option menus share the standard shell and selection vocabulary. */
 .agent-picker { position: relative; min-width: 0; }
-.agent-picker > summary { display: inline-flex; max-width: 150px; height: var(--control-sm); align-items: center; gap: 6px; list-style: none; border-radius: var(--radius-control); padding: 0 8px; color: var(--text-secondary); font-size: var(--text-md); cursor: pointer; }
+.agent-picker > summary { display: inline-flex; max-width: 150px; height: var(--control-sm); align-items: center; gap: var(--space-1); list-style: none; border-radius: var(--radius-control); padding: 0 var(--space-2); color: var(--text-secondary); font-size: var(--text-md); cursor: pointer; }
 .agent-picker > summary::-webkit-details-marker { display: none; }
 .agent-picker > summary:hover,
 .agent-picker[open] > summary { background: var(--surface-hover); }
 .agent-picker > summary > .agent-picker-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .agent-picker.is-disabled { opacity: .72; pointer-events: none; }
-.agent-picker-menu { position: absolute; z-index: 42; bottom: calc(100% + 10px); left: -24px; width: min(360px, calc(100vw - 64px)); overflow: hidden; border: 1px solid var(--border-strong); border-radius: var(--radius-panel); padding: 10px; background: var(--surface-popover); box-shadow: var(--shadow-popover); }
-.agent-picker-search { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; border-radius: var(--radius-row); padding: 0 10px; background: var(--surface-subtle); color: var(--text-muted); }
-.agent-picker-search svg { flex: 0 0 auto; }
-.agent-picker-search input { width: 100%; min-width: 0; height: 32px; border: 0; padding: 0; background: transparent; color: var(--text-primary); font-size: var(--text-md); outline: 0; }
+
+.access-menu,
+.start-now-menu,
+.agent-picker-menu {
+  position: absolute;
+  z-index: var(--z-popover);
+  bottom: calc(100% + var(--space-2));
+  left: calc(-1 * var(--space-6));
+  width: min(360px, calc(100vw - 64px));
+  padding: var(--space-2);
+  color: var(--text-primary);
+}
+
+.access-menu { width: min(400px, calc(100vw - 64px)); }
+.agent-picker-menu { overflow: hidden; }
+
+.agent-picker-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-1);
+  border-radius: var(--radius-control);
+  padding: 0 var(--space-3);
+  background: var(--surface-subtle);
+  color: var(--text-muted);
+}
+
+.agent-picker-search input {
+  width: 100%;
+  min-width: 0;
+  height: var(--control-md);
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: var(--text-primary);
+  font-size: var(--text-md);
+}
+
 .agent-picker-search input[type="search"] { -webkit-appearance: none; appearance: none; }
 .agent-picker-search input::placeholder { color: var(--text-muted); }
 .agent-picker-empty { margin: 0; padding: var(--space-6) var(--space-4); color: var(--text-muted); font-size: var(--text-sm); text-align: center; }
-.agent-picker-menu-scroller { display: grid; align-content: start; max-height: min(340px, calc(100vh - 180px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
-.agent-picker-menu button { display: grid; grid-template-columns: 28px minmax(0,1fr) 18px; align-items: center; gap: var(--space-3); width: 100%; border: 0; border-radius: var(--radius-row); padding: 8px; background: transparent; text-align: left; cursor: pointer; }
-.agent-picker-menu button:hover,
-.agent-picker-menu button.is-selected { background: var(--surface-hover); }
-.agent-picker-menu button i { display: grid; width: 27px; height: 27px; place-items: center; border-radius: var(--radius-sm); background: var(--surface-subtle); color: var(--text-secondary); font-style: normal; }
-.agent-picker-menu button img.agent-avatar-img { width: 27px; height: 27px; border-radius: var(--radius-sm); object-fit: cover; }
-.agent-picker-menu button span { display: grid; min-width: 0; }
-.agent-picker-menu button strong { font-size: var(--text-md); font-weight: var(--weight-medium); }
-.agent-picker-menu button small { overflow: hidden; color: var(--text-muted); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.agent-picker-menu-scroller { display: grid; grid-auto-rows: max-content; align-content: start; max-height: min(340px, calc(100vh - 180px)); overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; }
 
-.access-menu {
-  position: absolute;
-  z-index: var(--z-titlebar);
-  bottom: calc(100% + 10px);
-  left: -42px;
+.access-menu .menu-item,
+.start-now-menu .menu-item,
+.agent-picker-menu .menu-item {
   display: grid;
-  width: min(430px, calc(100vw - 64px));
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  padding: 10px;
-  background: var(--surface-popover);
-  box-shadow: var(--shadow-popover);
-  color: var(--text-primary);
-}
-
-.access-menu-heading {
-  padding: 2px 10px 8px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.access-menu button {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 18px;
+  grid-template-columns: 16px minmax(0, 1fr) 16px;
   align-items: start;
-  gap: 10px;
-  width: 100%;
-  border: 0;
-  border-radius: var(--radius-md);
-  padding: 10px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.access-menu button:hover,
-.access-menu button.is-selected {
-  background: var(--surface-hover);
-}
-
-.access-menu button > svg:first-child {
-  margin-top: 2px;
-}
-
-.access-menu button > svg:last-child {
-  align-self: center;
-}
-
-.access-menu button span {
-  display: grid;
-  gap: 2px;
-}
-
-.access-menu button strong {
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-}
-
-.access-menu button small {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.35;
-}
-
-.access-menu button:last-child {
-  color: var(--access-full);
-}
-
-.access-menu button:last-child small {
-  color: var(--access-full);
-}
-
-.start-now-picker {
-  position: relative;
-  color: var(--text-secondary);
-}
-
-.start-now-picker > summary {
-  display: inline-flex;
-  height: 30px;
-  align-items: center;
-  gap: 6px;
-  list-style: none;
-  border: 0;
+  gap: var(--space-3);
   border-radius: var(--radius-control);
-  padding: 0 8px;
-  background: transparent;
-  color: inherit;
-  font-size: var(--text-md);
-  cursor: pointer;
+  padding: var(--space-2);
+  color: var(--text-primary);
 }
 
-.start-now-picker > summary::-webkit-details-marker {
-  display: none;
-}
+.agent-picker-menu .menu-item { grid-template-columns: var(--control-xs) minmax(0, 1fr) 16px; align-items: center; }
+.agent-picker-menu button i { display: grid; width: var(--control-xs); height: var(--control-xs); place-items: center; border-radius: var(--radius-sm); font-style: normal; }
+.agent-picker-menu button img.agent-avatar-img { width: var(--control-xs); height: var(--control-xs); border-radius: var(--radius-sm); object-fit: cover; }
 
+.access-menu .menu-item.is-selected,
+.start-now-menu .menu-item.is-selected,
+.agent-picker-menu .menu-item.is-selected,
+.todo-schedule-option.is-selected { background: var(--surface-selected); }
+
+.access-menu .menu-item > svg:first-child,
+.start-now-menu .menu-item > svg:first-child { margin-top: 2px; color: var(--text-icon); }
+.access-menu .menu-item > svg:last-child,
+.start-now-menu .menu-item > svg:last-child { align-self: center; }
+
+.access-menu button span,
+.start-now-menu button span,
+.agent-picker-menu button span { display: grid; min-width: 0; gap: 2px; }
+
+.access-menu button strong,
+.start-now-menu button strong,
+.agent-picker-menu button strong { font-size: var(--text-md); font-weight: var(--weight-medium); overflow-wrap: anywhere; }
+
+.access-menu button small,
+.start-now-menu button small,
+.agent-picker-menu button small { color: var(--text-secondary); font-size: var(--text-sm); font-weight: var(--weight-regular); line-height: 1.4; }
+.agent-picker-menu button small { overflow: hidden; font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.access-menu button:last-child strong,
+.access-menu button:last-child > svg:first-child { color: var(--access-full); }
+
+.access-menu-heading,
+.todo-start-heading { padding: var(--space-1) var(--space-2) var(--space-2); color: var(--text-secondary); font-size: var(--text-sm); }
+
+.start-now-picker { position: relative; color: var(--text-secondary); }
+.start-now-picker > summary { display: inline-flex; height: var(--control-sm); align-items: center; gap: var(--space-1); list-style: none; border: 0; border-radius: var(--radius-control); padding: 0 var(--space-2); background: transparent; color: inherit; font-size: var(--text-md); cursor: pointer; }
+.start-now-picker > summary::-webkit-details-marker { display: none; }
 .start-now-picker > summary:hover,
-.start-now-picker[open] > summary {
-  background: var(--surface-hover);
-  color: var(--text-primary);
-}
+.start-now-picker[open] > summary { background: var(--surface-hover); color: var(--text-primary); }
+.start-now-picker.is-disabled { opacity: 0.48; pointer-events: none; }
+.start-now-picker.is-todo { color: var(--text-muted); }
 
-.start-now-picker.is-disabled {
-  opacity: 0.48;
-  pointer-events: none;
-}
-
-.start-now-picker.is-todo {
-  color: var(--text-muted);
-}
-
-.start-now-menu {
-  position: absolute;
-  z-index: var(--z-titlebar);
-  bottom: calc(100% + 10px);
-  left: -42px;
-  display: grid;
-  width: min(360px, calc(100vw - 64px));
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  padding: 10px;
-  background: var(--surface-popover);
-  box-shadow: var(--shadow-popover);
-  color: var(--text-primary);
-}
-
-.start-now-menu button {
-  display: grid;
-  grid-template-columns: 24px minmax(0, 1fr) 18px;
-  align-items: start;
-  gap: 10px;
-  width: 100%;
-  border: 0;
-  border-radius: var(--radius-md);
-  padding: 10px;
-  background: transparent;
-  color: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.start-now-menu button:hover,
-.start-now-menu button.is-selected {
-  background: var(--surface-hover);
-}
-
-.start-now-menu button > svg:first-child {
-  margin-top: 2px;
-}
-
-.start-now-menu button > svg:last-child {
-  align-self: center;
-}
-
-.start-now-menu button span {
-  display: grid;
-  gap: 2px;
-}
-
-.start-now-menu button strong {
-  font-size: var(--text-base);
-  font-weight: var(--weight-medium);
-}
-
-.start-now-menu button small {
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.35;
-}
-
-.start-now-menu .todo-entry {
-  grid-template-columns: 24px minmax(0, 1fr) 18px;
-}
-
-.start-now-menu .todo-entry > svg:last-child {
-  align-self: center;
-}
-
-.todo-start-options {
-  display: grid;
-  gap: 2px;
-  margin-top: 2px;
-  border-top: 1px solid var(--border-subtle);
-  padding-top: 8px;
-}
-
-.todo-start-heading {
-  padding: 2px 10px 6px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.todo-schedule-option {
-  border-radius: var(--radius-md);
-}
-
-.todo-schedule-option.is-selected {
-  background: var(--surface-hover);
-}
-
-.todo-schedule-field {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  margin: 0 10px 10px 44px;
-  color: var(--text-muted);
-  font-size: var(--text-sm);
-}
-
-.todo-schedule-field input {
-  min-width: 0;
-  height: 30px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  padding: 0 var(--space-3);
-  background: var(--surface-subtle);
-  color: var(--text-primary);
-  font: inherit;
-  color-scheme: inherit;
-}
-
-.todo-schedule-field input:focus-visible {
-  border-color: var(--focus);
-  outline: 2px solid var(--focus-ring);
-  outline-offset: 1px;
-}
+.todo-start-options { display: grid; gap: 2px; margin-top: var(--space-1); border-top: 1px solid var(--border-subtle); padding-top: var(--space-2); }
+.todo-start-heading { padding-bottom: var(--space-1); }
+.todo-schedule-option { border-radius: var(--radius-control); }
+.todo-schedule-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); margin: 0 var(--space-2) var(--space-2) 36px; color: var(--text-secondary); font-size: var(--text-sm); }
+.todo-schedule-field input { min-width: 0; width: 100%; height: var(--control-md); border: 1px solid var(--border-strong); border-radius: var(--radius-control); padding: 0 var(--space-2); background: var(--surface-main); color: var(--text-primary); font: inherit; color-scheme: inherit; }
 
 .model-picker {
   position: relative;
@@ -4992,11 +4870,31 @@ button.composer-diff {
   }
 }
 
-/* Priority fallback: owner and runtime stay readable; access and schedule move out of view. */
+/* At narrow widths, keep the task controls available on a separate row. */
 @container composer (max-width: 460px) {
-  .composer-toolbar-left > .access-picker,
-  .composer-toolbar-left > .start-now-picker {
-    display: none;
+  .task-composer .composer-toolbar {
+    flex-wrap: wrap;
+    gap: var(--space-1);
+  }
+
+  .task-composer .composer-toolbar-left,
+  .task-composer .composer-toolbar-right {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+
+  .task-composer .composer-toolbar-left > .access-picker,
+  .task-composer .composer-toolbar-left > .start-now-picker {
+    flex: 0 0 auto;
+  }
+
+  .task-composer .composer-toolbar-left > .agent-picker {
+    flex: 1 1 0;
+    min-width: 0;
+  }
+
+  .task-composer .composer-toolbar-right > .runtime-picker > summary {
+    width: 100%;
   }
 
   .composer-toolbar-right {
@@ -5014,6 +4912,31 @@ button.composer-diff {
 
   .composer-toolbar-right > .runtime-picker .runtime-picker-mode-dot {
     display: none;
+  }
+}
+
+/* Anchor task popovers to the toolbar when individual triggers have no room. */
+@container composer (max-width: 560px) {
+  .task-composer .composer-toolbar-left > details,
+  .task-composer .composer-toolbar-right > details {
+    position: static;
+  }
+
+  .task-composer .composer-toolbar .menu-panel,
+  .task-composer .composer-toolbar .runtime-menu {
+    right: auto;
+    left: var(--space-4);
+    width: min(360px, calc(100% - 2 * var(--space-4)));
+  }
+
+  .task-composer .composer-toolbar .access-menu {
+    width: min(400px, calc(100% - 2 * var(--space-4)));
+  }
+
+  .task-composer .composer-toolbar .runtime-menu {
+    right: var(--space-4);
+    left: auto;
+    width: min(340px, calc(100% - 2 * var(--space-4)));
   }
 }
 
@@ -5072,6 +4995,57 @@ button.composer-diff {
 .runtime-inherited-note { border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); background: var(--surface-subtle); color: var(--text-muted); font-size: var(--text-xs); }
 .runtime-inherit-button { min-height: 31px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-main); color: var(--text-secondary); cursor: pointer; }
 .runtime-inherit-button:hover { background: var(--surface-hover); }
+
+.task-composer .composer-toolbar .runtime-menu {
+  z-index: var(--z-popover);
+  gap: var(--space-3);
+  padding: var(--space-4);
+}
+
+.task-composer .composer-toolbar .runtime-menu label {
+  grid-template-columns: 64px minmax(0, 1fr);
+  gap: var(--space-2);
+  color: var(--text-secondary);
+}
+
+.task-composer .composer-toolbar .runtime-menu select {
+  height: var(--control-md);
+  border-radius: var(--radius-control);
+}
+
+.task-composer .composer-toolbar .runtime-inherited-header {
+  align-items: start;
+  gap: var(--space-1);
+}
+
+.task-composer .composer-toolbar .runtime-inherited-note {
+  padding: 0;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.task-composer .composer-toolbar .runtime-inherited-note[role="status"] {
+  padding: var(--space-2);
+  background: var(--surface-subtle);
+}
+
+.task-composer .composer-toolbar .runtime-inherit-button {
+  justify-self: start;
+  min-height: var(--control-xs);
+  padding: var(--space-1) var(--space-2);
+  border-color: transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+  white-space: normal;
+  text-align: left;
+}
+
+.task-composer .composer-toolbar .runtime-inherit-button:hover {
+  background: var(--surface-hover);
+}
 
 .voice-input-button {
   display: inline-grid;

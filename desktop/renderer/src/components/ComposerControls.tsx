@@ -83,7 +83,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
           <span className="access-picker-label">{accessLabel(props.accessMode)}</span>
           <ChevronDown size={14} />
         </summary>
-        <div className="access-menu" role="menu" aria-label="How should agent actions be approved?">
+        <div className="access-menu menu-panel" role="menu" aria-label="How should agent actions be approved?">
           <MenuOptions
             heading="How should agent actions be approved?"
             selectedValue={props.accessMode}
@@ -109,10 +109,10 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
             <span className="start-now-picker-label">{todoStartMode === "scheduled" && !props.startNow ? "Scheduled" : props.startNow ? "Start now" : "Todo"}</span>
             <ChevronDown size={14} />
           </summary>
-          <div className="start-now-menu" role="menu" aria-label="When should this new task start?">
+          <div className="start-now-menu menu-panel" role="menu" aria-label="When should this new task start?">
             <div className="access-menu-heading">When should this new task start?</div>
             <button
-              className={props.startNow ? "is-selected" : ""}
+              className={`menu-item${props.startNow ? " is-selected" : ""}`}
               type="button"
               role="menuitemradio"
               aria-checked={props.startNow}
@@ -129,7 +129,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
             </button>
             {props.startNow ? (
               <button
-                className="todo-entry"
+                className="menu-item todo-entry"
                 type="button"
                 onClick={() => {
                   props.onStartNowChange?.(false);
@@ -145,7 +145,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
               <div className="todo-start-options" role="group" aria-label="Todo start mode">
                 <div className="todo-start-heading">Todo</div>
                 <button
-                  className={todoStartMode === "manual" ? "is-selected" : ""}
+                  className={`menu-item${todoStartMode === "manual" ? " is-selected" : ""}`}
                   type="button"
                   role="menuitemradio"
                   aria-checked={todoStartMode === "manual"}
@@ -161,6 +161,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
                 </button>
                 <div className={`todo-schedule-option${todoStartMode === "scheduled" ? " is-selected" : ""}`}>
                   <button
+                    className="menu-item"
                     type="button"
                     role="menuitemradio"
                     aria-checked={todoStartMode === "scheduled"}
@@ -209,7 +210,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
           <span className="agent-picker-label">{selectedOwnerName}</span>
           <ChevronDown size={14} />
         </summary>
-        <div className="agent-picker-menu">
+        <div className="agent-picker-menu menu-panel">
           <label className="agent-picker-search">
             <Search size={14} />
             <input
@@ -229,7 +230,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
               const selected = rosterOwnersEqual(selectedOwner, { type: "agent", id: agent.id });
               return (
                 <button
-                  className={selected ? "is-selected" : ""}
+                  className={`menu-item${selected ? " is-selected" : ""}`}
                   key={agent.id}
                   type="button"
                   role="menuitemradio"
@@ -249,7 +250,7 @@ export function ComposerControls(props: ComposerControlsProps): ReactElement {
               const leader = props.agents.find((agent) => agent.id === squad.leaderAgentId);
               return (
                 <button
-                  className={selected ? "is-selected" : ""}
+                  className={`menu-item${selected ? " is-selected" : ""}`}
                   key={squad.id}
                   type="button"
                   role="menuitemradio"
@@ -286,7 +287,7 @@ function MenuOptions(props: {
         const selected = props.selectedValue === option.value;
         return (
           <button
-            className={selected ? "is-selected" : ""}
+            className={`menu-item${selected ? " is-selected" : ""}`}
             key={option.value}
             type="button"
             role="menuitemradio"
@@ -319,7 +320,7 @@ function accessLabel(mode: TaskAccessMode): string {
 }
 
 function accessIcon(mode: TaskAccessMode): ReactElement {
-  if (mode === "ask") return <Hand size={17} />;
-  if (mode === "auto") return <Shield size={17} />;
-  return <ShieldAlert size={17} />;
+  if (mode === "ask") return <Hand size={16} />;
+  if (mode === "auto") return <Shield size={16} />;
+  return <ShieldAlert size={16} />;
 }
