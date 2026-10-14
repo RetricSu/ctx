@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { ChevronDown } from "lucide-react";
 import type {
@@ -168,7 +168,7 @@ export function RuntimeTargetFields(props: RuntimeTargetFieldsProps): ReactEleme
         <label className={!selectedRuntime || selectedRuntime.profiles.length <= 1 ? "span-two" : undefined}>
           <span>Model</span>
           <select
-            value={modelRefKey(props.runtimeTarget.model)}
+            value={modelUnavailable ? DEFAULT_MODEL_KEY : modelRefKey(props.runtimeTarget.model)}
             disabled={modelSelectDisabled}
             onChange={(event) => {
               const model = props.modelCatalog?.models.find((candidate) => modelKey(candidate) === event.target.value) ?? null;
