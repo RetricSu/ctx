@@ -347,9 +347,9 @@ export function Composer(props: ComposerProps): ReactElement {
         </div>
       ) : props.showContext !== false ? (
         <div className="composer-context" aria-label="Task context">
-          <span><Folder size={17} />{props.projectName ?? "No project"}</span>
+          <span><Folder size={17} /><span className="composer-context-name" title={props.projectName ?? "No project"}>{props.projectName ?? "No project"}</span></span>
           <span><Laptop size={17} />Local</span>
-          <span><GitBranch size={17} />{props.branch ?? "current branch"}</span>
+          <span><GitBranch size={17} /><span className="composer-context-name" title={props.branch ?? "current branch"}>{props.branch ?? "current branch"}</span></span>
           <WorktreeDiffBadge summary={diffSummary} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
         </div>
       ) : null}

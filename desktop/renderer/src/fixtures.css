@@ -252,6 +252,11 @@ body {
   color: var(--text-primary);
 }
 
+.fixture-titlebar-host {
+  grid-template-columns: minmax(0, 1fr);
+  height: auto;
+}
+
 .fixture-frame-tray {
   width: 360px;
   height: 480px;

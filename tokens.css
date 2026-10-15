@@ -20,6 +20,7 @@
   --weight-bold: 680;
 
   /* Space. Prefer these over one-off padding/gap. */
+  --space-half: 2px;
   --space-1: 4px;
   --space-2: 6px;
   --space-3: 8px;
