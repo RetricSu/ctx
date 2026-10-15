@@ -3,7 +3,7 @@ import type { TrayHistoryWindow } from "../../shared/ipc.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { MessagesSquare } from "lucide-react";
+import { Folder, LayoutGrid, MessagesSquare, PanelBottom, PanelRight } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -68,6 +68,7 @@ import { Sidebar } from "./components/Sidebar.js";
 import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
 import { TaskSearchDialog } from "./components/TaskSearchDialog.js";
+import { TaskTitleMenu } from "./components/TaskTitleMenu.js";
 import { AgentControlPanel, type AgentControlTab } from "./components/WorkflowRail.js";
 import { QuestionPrompt } from "./components/Conversation.js";
 import { SideChatDrawer, SideChatLaunchingDrawer } from "./components/SideChatDrawer.js";
@@ -1353,6 +1354,8 @@ const queuedFollowupLong: QueuedFollowupPreview = {
 };
 
 function ComposerPanel(props: {
+  projectName?: string;
+  branch?: string;
   queuedFollowups?: QueuedFollowupPreview[];
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
   imageAttachments?: ComposerImageAttachment[];
@@ -1424,8 +1427,8 @@ function ComposerPanel(props: {
     <div className="composer-dock" ref={hostRef}>
       {props.beforeComposer}
       <Composer
-        projectName="ctx"
-        branch="ctx/task-fixture"
+        projectName={props.projectName ?? "ctx"}
+        branch={props.branch ?? "ctx/task-fixture"}
         {...(props.diffSummary !== undefined
           ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
           : {})}
@@ -2727,6 +2730,30 @@ function TokenSwatch(props: { token: string; note: string }): ReactElement {
   );
 }
 
+function TitlebarFixture(props: { title?: string }): ReactElement {
+  return (
+    <div className="desktop-shell fixture-titlebar-host">
+      <main className="main-surface">
+        <header className="main-titlebar">
+          {props.title ? (
+            <TaskTitleMenu title={props.title} icon={<Folder size={16} />} locked={false} onCommit={noop} />
+          ) : (
+            <div className="main-titlebar-task is-placeholder">
+              <span className="main-titlebar-task-icon" aria-hidden="true"><Folder size={16} /></span>
+              <span className="main-titlebar-title is-placeholder">New task</span>
+            </div>
+          )}
+          <div className="main-titlebar-actions">
+            <button className="workspace-tool" type="button" aria-label="Floor"><LayoutGrid size={16} /></button>
+            <button className="workspace-tool" type="button" aria-label="Terminal"><PanelBottom size={16} /></button>
+            <button className="workspace-tool" type="button" aria-label="File tree"><PanelRight size={16} /></button>
+          </div>
+        </header>
+      </main>
+    </div>
+  );
+}
+
 function DesignLanguageTokens(): ReactElement {
   return (
     <div className="design-language">
@@ -3041,6 +3068,18 @@ const catalog: FixtureSection[] = [
         theme: "dark",
         render: () => <DesignLanguageParts focusField />,
       },
+    ],
+  },
+  {
+    id: "titlebar",
+    title: "Titlebar",
+    component: "TaskTitleMenu / workspace tools",
+    files: ["TaskTitleMenu.tsx", "App.tsx", "app.css"],
+    fixtures: [
+      { id: "new-task", title: "New task", width: 900, render: () => <TitlebarFixture /> },
+      { id: "new-task-dark", title: "New task · dark", width: 900, theme: "dark", render: () => <TitlebarFixture /> },
+      { id: "long-title-narrow", title: "Long title · narrow", width: 360, render: () => <TitlebarFixture title="统一桌面各处的间距并复用 design token · A long task title" /> },
+      { id: "long-title-narrow-dark", title: "Long title · narrow · dark", width: 360, theme: "dark", render: () => <TitlebarFixture title="统一桌面各处的间距并复用 design token · A long task title" /> },
     ],
   },
   {
@@ -4936,6 +4975,18 @@ const catalog: FixtureSection[] = [
         frame: "composer",
         theme: "dark",
         render: () => <ComposerPanel />,
+      },
+      {
+        id: "context-long", title: "Long project and branch", width: 900, frame: "composer",
+        render: () => <ComposerPanel projectName="ctx-desktop-with-a-long-project-name" branch="ctx/spacing-token-consistency-with-a-long-branch-name" diffSummary={diffSummaryDirty} />,
+      },
+      {
+        id: "context-long-narrow", title: "Long context · narrow", width: 360, frame: "composer",
+        render: () => <ComposerPanel projectName="ctx-desktop-with-a-long-project-name" branch="ctx/spacing-token-consistency-with-a-long-branch-name" diffSummary={diffSummaryDirty} />,
+      },
+      {
+        id: "context-long-narrow-dark", title: "Long context · narrow · dark", width: 360, frame: "composer", theme: "dark",
+        render: () => <ComposerPanel projectName="ctx-desktop-with-a-long-project-name" branch="ctx/spacing-token-consistency-with-a-long-branch-name" diffSummary={diffSummaryDirty} />,
       },
       {
         id: "multiline",

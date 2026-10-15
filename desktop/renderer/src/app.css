@@ -324,7 +324,7 @@ button.project-row {
 .sidebar-empty-project-actions {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .project-list,
@@ -335,8 +335,8 @@ button.project-row {
 }
 
 .project-group {
-  gap: 2px;
-  margin-bottom: 2px;
+  gap: var(--space-half);
+  margin-bottom: var(--space-half);
 }
 
 .project-row {
@@ -345,9 +345,9 @@ button.project-row {
   height: var(--control-md);
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 2px;
+  gap: var(--space-half);
   border-radius: var(--radius-row);
-  padding: 0 4px 0 var(--space-3);
+  padding: 0 var(--space-1) 0 var(--space-3);
   color: var(--text-primary);
   font-size: var(--text-lg);
 }
@@ -360,6 +360,7 @@ button.project-row {
   align-items: center;
   gap: var(--space-3);
   border: 0;
+  padding: 0;
   background: transparent;
   color: inherit;
   cursor: pointer;
@@ -400,7 +401,7 @@ button.project-row {
 .project-menu-panel {
   position: absolute;
   z-index: var(--z-popover);
-  top: calc(100% + 7px);
+  top: calc(100% + var(--space-3));
   right: calc(-1 * (var(--control-md) + var(--space-2)));
   min-width: 232px;
   max-width: calc(100vw - 32px);
@@ -843,7 +844,7 @@ button.project-row {
   min-height: 28px;
   grid-template-columns: minmax(0, 1fr) auto 8px;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   border-radius: var(--radius-sm);
   padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
   color: var(--text-secondary);
@@ -887,7 +888,7 @@ button.project-row {
 .task-link-main {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   min-width: 0;
   overflow: hidden;
 }
@@ -903,7 +904,7 @@ button.project-row {
   flex: 0 0 auto;
   border: none;
   border-radius: var(--radius-xs);
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   background: color-mix(in srgb, var(--text-muted) 10%, transparent);
   color: var(--text-muted);
   font-size: var(--text-2xs);
@@ -920,7 +921,7 @@ button.project-row {
 
 .task-show-more {
   min-height: 26px;
-  padding: 2px var(--space-3) 4px var(--space-6);
+  padding: var(--space-half) var(--space-3) var(--space-1) var(--space-6);
   color: var(--text-muted);
   font-size: var(--text-sm);
   text-align: left;
@@ -1038,7 +1039,7 @@ button.project-row {
   align-items: center;
   gap: var(--space-3);
   border-radius: var(--radius-row);
-  padding: 3px var(--space-3);
+  padding: var(--space-1) var(--space-3);
   cursor: pointer;
   list-style: none;
 }
@@ -1771,7 +1772,7 @@ button.project-row {
   flex: 0 0 var(--titlebar-height);
   align-items: center;
   justify-content: space-between;
-  padding: 0 var(--space-6) 0 var(--space-6);
+  padding: 0 var(--main-content-gutter);
   background: var(--surface-titlebar);
   border-bottom: 1px solid var(--border-subtle);
   -webkit-app-region: drag;
@@ -1799,8 +1800,8 @@ button.project-row {
   min-width: 0;
   flex: 1 1 auto;
   align-items: center;
-  gap: 8px;
-  margin: 0 16px;
+  gap: var(--space-3);
+  margin: 0 var(--space-6) 0 0;
 }
 
 .main-titlebar-task-icon {
@@ -1858,7 +1859,7 @@ button.project-row {
 .task-title-menu-panel {
   position: absolute;
   z-index: 70;
-  top: calc(100% + 6px);
+  top: calc(100% + var(--space-2));
   left: 0;
   min-width: 200px;
   border: 1px solid var(--border-strong);
@@ -1869,14 +1870,14 @@ button.project-row {
 
 .task-title-menu-list {
   display: grid;
-  gap: 2px;
+  gap: var(--space-half);
   padding: var(--space-2);
 }
 
 .task-title-menu-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   width: 100%;
   border: 0;
   border-radius: var(--radius-sm);
@@ -1963,7 +1964,7 @@ button.project-row {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 6px;
+  gap: var(--space-2);
 }
 
 .task-title-menu-actions .button-primary,
@@ -1990,7 +1991,7 @@ button.project-row {
 .main-titlebar-actions {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
   -webkit-app-region: no-drag;
 }
 
@@ -3691,7 +3692,7 @@ button.home-warning:hover {
   z-index: 12;
   flex: 0 0 auto;
   min-width: 0;
-  padding: 0 var(--main-content-gutter) 12px;
+  padding: 0 var(--main-content-gutter) var(--space-5);
   background: linear-gradient(to bottom, transparent, var(--surface-main) 18px);
 }
 
@@ -3880,7 +3881,7 @@ button.home-warning:hover {
 .composer-context {
   display: flex;
   align-items: center;
-  gap: var(--space-7);
+  gap: var(--space-6);
   margin: 0 var(--space-6);
   border: 1px solid var(--border-subtle);
   border-bottom: 0;
@@ -3894,15 +3895,24 @@ button.home-warning:hover {
   display: inline-flex;
   min-width: 0;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-3);
   font-size: var(--text-md);
   white-space: nowrap;
 }
 
 .composer-context > span:first-child {
   max-width: 44%;
+}
+
+.composer-context > span:nth-child(2) {
+  flex: 0 0 auto;
+}
+
+.composer-context-name {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .composer-diff {
@@ -3910,10 +3920,10 @@ button.home-warning:hover {
   flex: 0 0 auto;
   margin-left: auto;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   appearance: none;
   border: 0;
-  padding: 2px 0;
+  padding: var(--space-half) 0;
   background: transparent;
   color: var(--text-secondary);
   font-family: var(--font-mono);
@@ -3958,7 +3968,7 @@ button.composer-diff {
 .composer-queued {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  gap: 2px;
+  gap: var(--space-half);
   min-width: 0;
   max-width: 100%;
   margin: 0 var(--space-6);
@@ -3976,7 +3986,7 @@ button.composer-diff {
   max-width: 100%;
   min-height: 32px;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
   position: relative;
 }
 
@@ -4009,7 +4019,7 @@ button.composer-diff {
   display: flex;
   flex: 0 0 auto;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
 }
 
 .composer-queued-steer {
@@ -4018,7 +4028,7 @@ button.composer-diff {
   align-items: center;
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-3);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-md);
@@ -4091,7 +4101,7 @@ button.composer-diff {
   min-width: 180px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
-  padding: 6px;
+  padding: var(--space-2);
   background: var(--surface-popover);
   box-shadow: var(--shadow-popover);
 }
@@ -4099,11 +4109,11 @@ button.composer-diff {
 .composer-queued-menu-list button {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
   width: 100%;
   border: 0;
   border-radius: var(--radius-control);
-  padding: 8px 10px;
+  padding: var(--space-3) var(--space-4);
   background: transparent;
   color: var(--text-primary);
   font-size: var(--text-md);
@@ -4178,7 +4188,7 @@ button.composer-diff {
 
 .composer-attachments {
   display: flex;
-  gap: 8px;
+  gap: var(--space-3);
   overflow-x: auto;
   padding: var(--space-6) var(--space-7) var(--space-1);
 }
@@ -4188,7 +4198,7 @@ button.composer-diff {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   padding: var(--space-5) var(--space-7) 0;
 }
 
@@ -4217,7 +4227,7 @@ button.composer-diff {
   display: inline-flex;
   align-items: center;
   gap: var(--space-2);
-  padding: 2px 4px 2px 8px;
+  padding: var(--space-half) var(--space-1) var(--space-half) var(--space-3);
 }
 
 .composer-mention-name {
@@ -4233,8 +4243,8 @@ button.composer-diff {
 .composer-mention-chip .runtime-picker > summary {
   width: auto;
   height: 22px;
-  padding: 0 6px;
-  gap: 4px;
+  padding: 0 var(--space-2);
+  gap: var(--space-1);
   font-size: var(--text-2xs);
   color: var(--text-muted);
   border: 1px solid var(--border-subtle);
@@ -4320,7 +4330,7 @@ button.composer-diff {
 
 
 .composer-card:has(.composer-attachments) textarea {
-  padding-top: 10px;
+  padding-top: var(--space-4);
 }
 
 .composer-handoff-notice {
@@ -4332,7 +4342,7 @@ button.composer-diff {
 }
 
 .composer-card:has(.composer-handoff-notice) textarea {
-  padding-top: 10px;
+  padding-top: var(--space-4);
 }
 
 .composer-attachment {
@@ -4494,7 +4504,7 @@ button.composer-diff {
   min-height: 44px;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-5);
   padding: var(--space-1) var(--space-5) var(--space-4);
 }
 
@@ -4602,11 +4612,11 @@ button.composer-diff {
   display: inline-flex;
   height: 30px;
   align-items: center;
-  gap: 6px;
+  gap: var(--space-2);
   list-style: none;
   border: 0;
   border-radius: var(--radius-control);
-  padding: 0 8px;
+  padding: 0 var(--space-3);
   background: transparent;
   color: inherit;
   font-size: var(--text-md);
@@ -4705,13 +4715,13 @@ button.composer-diff {
 .todo-schedule-option.is-selected { background: var(--surface-selected); }
 
 .access-menu .menu-item > svg:first-child,
-.start-now-menu .menu-item > svg:first-child { width: 14px; height: 14px; margin-top: 2px; color: var(--text-icon); }
+.start-now-menu .menu-item > svg:first-child { width: 14px; height: 14px; margin-top: var(--space-half); color: var(--text-icon); }
 .access-menu .menu-item > svg:last-child,
 .start-now-menu .menu-item > svg:last-child { width: 14px; height: 14px; align-self: center; }
 
 .access-menu button span,
 .start-now-menu button span,
-.agent-picker-menu button span { display: grid; min-width: 0; gap: 2px; }
+.agent-picker-menu button span { display: grid; min-width: 0; gap: var(--space-half); }
 
 .access-menu button strong,
 .start-now-menu button strong,
@@ -4735,7 +4745,7 @@ button.composer-diff {
 .start-now-picker.is-disabled { opacity: 0.48; pointer-events: none; }
 .start-now-picker.is-todo { color: var(--text-muted); }
 
-.todo-start-options { display: grid; gap: 2px; margin-top: var(--space-1); border-top: 1px solid var(--border-subtle); padding-top: var(--space-2); }
+.todo-start-options { display: grid; gap: var(--space-half); margin-top: var(--space-1); border-top: 1px solid var(--border-subtle); padding-top: var(--space-2); }
 .todo-start-heading { padding-bottom: var(--space-1); }
 .todo-schedule-option { border-radius: var(--radius-control); }
 .todo-schedule-field { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--space-2); margin: 0 var(--space-2) var(--space-2) 32px; color: var(--text-secondary); font-size: var(--text-xs); }
@@ -4872,6 +4882,12 @@ button.composer-diff {
 
 /* At narrow widths, keep the task controls available on a separate row. */
 @container composer (max-width: 460px) {
+  .composer-context {
+    gap: var(--space-5);
+    margin-inline: var(--space-3);
+    padding-inline: var(--space-5);
+  }
+
   .task-composer .composer-toolbar {
     flex-wrap: wrap;
     gap: var(--space-1);
@@ -4976,7 +4992,7 @@ button.composer-diff {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
   align-items: center;
-  gap: 10px;
+  gap: var(--space-4);
   color: var(--text-muted);
   font-size: var(--text-sm);
 }
@@ -4986,12 +5002,12 @@ button.composer-diff {
   height: 34px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-sm);
-  padding: 0 8px;
+  padding: 0 var(--space-3);
   background: var(--surface-main);
   color: var(--text-primary);
 }
 
-.runtime-inherited-header { display: flex; flex-direction: column; gap: 8px; }
+.runtime-inherited-header { display: flex; flex-direction: column; gap: var(--space-3); }
 .runtime-inherited-note { border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); background: var(--surface-subtle); color: var(--text-muted); font-size: var(--text-xs); }
 .runtime-inherit-button { min-height: 31px; border: 1px solid var(--border-strong); border-radius: var(--radius-sm); background: var(--surface-main); color: var(--text-secondary); cursor: pointer; }
 .runtime-inherit-button:hover { background: var(--surface-hover); }
@@ -5091,7 +5107,7 @@ button.composer-diff {
 
 .composer-voice-partial {
   margin: 0;
-  padding: 6px 10px 0;
+  padding: var(--space-2) var(--space-4) 0;
   color: var(--text-muted);
   font-size: var(--text-md);
   font-style: italic;

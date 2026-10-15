@@ -42,11 +42,13 @@
 | 阴影 | `--shadow-composer` 输入卡，`--shadow-popover` 浮层，`--shadow-control/raised/sidebar` 控件与层级 | 再写一套 18px 50px |
 | 字号 | `2xs 10 / xs 11 / sm 12 / md 13 / base 14 / lg 15 / xl 16 / display 21` | 9px 以下的 chrome |
 | 字重 | `regular 400 / medium 540 / semibold 620 / bold 680` | 520、550、560、590、640、650 混用 |
-| 间距 | `--space-1`…`--space-8`（4–28） | 每块一个 7/9/11 |
+| 间距 | `--space-half`（2）；`--space-1`…`--space-8`（4–28） | 每块一个 7/9/11 |
 | 控件高 | `--control-xs 26 / sm 30 / md 32 / lg 34`，`--row-height 38` | 新的 27、29、31 |
 | 层叠 | `--z-sidebar 20 / titlebar 40 / popover 70 / modal 120` | 42、45、60、80 散落 |
 
 间距阶梯约束组件内部与相邻元素的节奏，覆盖 28px 及以下；与视口、舞台结构或图形几何绑定的更大版面留白可保留字面量，但必须表达明确的布局意图，不能替代已有间距 token。
+
+`--space-half` 只用于紧密列表、分段控件和标签内部的微间距。图标与文字通常用 `--space-3`（8px），组内留白用 8/12/16px 档；主内容区与标题栏共用 `--main-content-gutter`。侧栏通过外层 8px + 行内 8px 建立 16px 内容起点，嵌套按钮必须显式设置 padding，避免浏览器默认值叠加。边框厚度、状态点尺寸、文字基线的光学校正与层叠重合属于几何，不按普通留白扩大。
 
 已有浅色 token 的**值冻结**。缺档就加语义名字（如 `--surface-diff-hunk`），不要改 `--surface-subtle` 去迁就一个组件。每个新增颜色角色必须同时给出浅色与暗色值；允许用引用其他 token 的 `color-mix` 表达状态。
 

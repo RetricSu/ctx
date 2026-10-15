@@ -51,10 +51,10 @@
 .menu-panel {
   display: grid;
   min-width: 200px;
-  gap: 2px;
+  gap: var(--space-half);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-panel);
-  padding: 7px;
+  padding: var(--space-3);
   background: var(--surface-popover);
   backdrop-filter: blur(16px);
   -webkit-backdrop-filter: blur(16px);
@@ -66,10 +66,10 @@
   width: 100%;
   min-height: 35px;
   align-items: center;
-  gap: var(--space-4);
+  gap: var(--space-3);
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 7px 10px;
+  padding: var(--space-3) var(--space-4);
   background: transparent;
   color: var(--text-secondary);
   font-size: var(--text-md);
@@ -96,7 +96,7 @@
 
 .menu-separator {
   height: 1px;
-  margin: 5px 6px;
+  margin: var(--space-2) var(--space-2);
   background: var(--border-subtle);
   pointer-events: none;
 }
@@ -107,10 +107,10 @@
 .segmented {
   display: inline-flex;
   flex: none;
-  gap: 2px;
+  gap: var(--space-half);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-sm);
-  padding: 2px;
+  padding: var(--space-half);
   background: var(--surface-subtle);
 }
 
@@ -192,10 +192,10 @@
   width: fit-content;
   max-width: 100%;
   align-items: center;
-  gap: 5px;
+  gap: var(--space-2);
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-pill);
-  padding: 4px 10px;
+  padding: var(--space-1) var(--space-4);
   background: var(--surface-subtle);
   color: var(--text-muted);
   font-size: var(--text-xs);
@@ -234,13 +234,14 @@
 }
 
 .notification-list-item > .status-dot {
+  /* Optical alignment with the first text line, not inter-item spacing. */
   margin-top: 5px;
 }
 
 .notification-list-copy {
   display: grid;
   min-width: 0;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .notification-list-copy strong {
@@ -308,7 +309,7 @@
 .notification-toast-copy {
   display: grid;
   min-width: 0;
-  gap: 2px;
+  gap: var(--space-half);
 }
 
 .notification-toast-copy strong {
