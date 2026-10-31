@@ -1939,10 +1939,22 @@ function AgentDockFixture(props: {
   openAddProjectMenu?: boolean;
   narrowSidebar?: boolean;
   selectedTaskId?: string | null;
+  /** Dispatch synthetic drag events so the project drop indicator is visible. */
+  simulateProjectDrag?: { dragIndex: number; targetIndex: number };
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>(props.appSettings ?? DEFAULT_APP_SETTINGS);
   const [phoneBridge, setPhoneBridge] = useState<PhoneBridgeStatus | null>(props.phoneBridge ?? null);
+  const [projectOrder, setProjectOrder] = useState<string[] | null>(null);
+  const fixtureProjects = projectOrder
+    ? [...(props.projects ?? sidebarProjects)].sort((left, right) => {
+        const leftInbox = left.kind === "inbox";
+        const rightInbox = right.kind === "inbox";
+        if (leftInbox !== rightInbox) return leftInbox ? -1 : 1;
+        return (projectOrder.indexOf(left.repoId) + 1 || Number.MAX_SAFE_INTEGER)
+          - (projectOrder.indexOf(right.repoId) + 1 || Number.MAX_SAFE_INTEGER);
+      })
+    : props.projects ?? sidebarProjects;
   useEffect(() => {
     if (props.openDock !== false) {
       hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
@@ -1955,6 +1967,20 @@ function AgentDockFixture(props: {
     }
     if (props.openAddProjectMenu) {
       hostRef.current?.querySelector("details.project-add-menu")?.setAttribute("open", "");
+    }
+    if (props.simulateProjectDrag) {
+      const rows = [...(hostRef.current?.querySelectorAll(".project-row") ?? [])];
+      const dragRow = rows[props.simulateProjectDrag.dragIndex];
+      const targetRow = rows[props.simulateProjectDrag.targetIndex];
+      if (dragRow && targetRow) {
+        const dataTransfer = new DataTransfer();
+        dragRow.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+        // Wait a frame so React applies the drag state before the dragover lands.
+        requestAnimationFrame(() => {
+          const rect = targetRow.getBoundingClientRect();
+          targetRow.dispatchEvent(new DragEvent("dragover", { bubbles: true, dataTransfer, clientY: rect.top + rect.height / 4 }));
+        });
+      }
     }
   }, []);
   useEffect(() => {
@@ -1980,7 +2006,7 @@ function AgentDockFixture(props: {
       style={props.narrowSidebar ? { "--sidebar-width": "230px" } as CSSProperties : undefined}
     >
       <Sidebar
-        projects={props.projects ?? sidebarProjects}
+        projects={fixtureProjects}
         tasks={props.tasks ?? sidebarTasks}
         initialOpenProjectMenu={props.openProjectMenu ? "repo-fixture" : null}
         activeRepoId="repo-fixture"
@@ -2011,6 +2037,7 @@ function AgentDockFixture(props: {
         onSelectProject={noop}
         onRevealProject={noop}
         onRemoveProject={noop}
+        onReorderProjects={setProjectOrder}
         onUpdateAcceptCheck={noop}
         onNewPrimaryTask={noop}
         onSelectTask={noop}
@@ -3142,6 +3169,7 @@ const catalog: FixtureSection[] = [
         ),
       },
       { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
+      { id: "project-drag", title: "Project drag reorder", note: "drop indicator while dragging a project row", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} narrowSidebar projects={multiSidebarProjects} selectedTaskId={null} simulateProjectDrag={{ dragIndex: 4, targetIndex: 1 }} /> },
       { id: "project-add-menu", title: "Project add menu", note: "menu on plus icon with new and open options", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openAddProjectMenu narrowSidebar /> },
       { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
       { id: "avatar", title: "Default avatar", note: "custom avatar mark in the dock", frame: "sidebar", render: () => <AgentDockFixture agents={[maestro, generalist, forge, qa, reviewer]} defaultAgentId={maestro.id} /> },

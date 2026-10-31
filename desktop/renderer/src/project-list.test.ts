@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeSidebarProjects } from "./project-list.js";
+import { mergeSidebarProjects, moveProjectId } from "./project-list.js";
 
 test("first load keeps the incoming project order", () => {
   const next = [
@@ -64,4 +64,17 @@ test("removed projects drop out and a late inbox still pins to the top", () => {
     "inbox",
     "ctx",
   ]);
+});
+
+test("moveProjectId inserts the dragged project before or after its target", () => {
+  assert.deepEqual(moveProjectId(["a", "b", "c"], "c", "a", "before"), ["c", "a", "b"]);
+  assert.deepEqual(moveProjectId(["a", "b", "c"], "a", "c", "after"), ["b", "c", "a"]);
+  assert.deepEqual(moveProjectId(["a", "b", "c"], "b", "a", "after"), null);
+});
+
+test("moveProjectId returns null for no-op and invalid drops", () => {
+  assert.equal(moveProjectId(["a", "b"], "a", "a", "before"), null);
+  assert.equal(moveProjectId(["a", "b"], "b", "a", "after"), null);
+  assert.equal(moveProjectId(["a", "b"], "missing", "a", "before"), null);
+  assert.equal(moveProjectId(["a", "b"], "a", "missing", "before"), null);
 });

@@ -339,6 +339,30 @@ button.project-row {
   margin-bottom: var(--space-half);
 }
 
+.project-group.is-drag-source {
+  opacity: 0.4;
+}
+
+.project-group.is-drop-before .project-row::before,
+.project-group.is-drop-after .project-row::after {
+  content: "";
+  position: absolute;
+  left: var(--space-2);
+  right: var(--space-2);
+  height: 2px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+
+.project-group.is-drop-before .project-row::before {
+  top: -3px;
+}
+
+.project-group.is-drop-after .project-row::after {
+  bottom: -3px;
+}
+
 .project-row {
   position: relative;
   display: grid;

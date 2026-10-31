@@ -22,3 +22,22 @@ export function mergeSidebarProjects<T extends { repoId: string; kind?: string }
   const existingRepos = merged.filter((project) => project.kind !== "inbox");
   return [...newInbox, ...existingInbox, ...newRepos, ...existingRepos];
 }
+
+/**
+ * Insert `dragId` before or after `targetId` within `ids`.
+ * Returns null when the drop is a no-op or the ids are unknown.
+ */
+export function moveProjectId(
+  ids: readonly string[],
+  dragId: string,
+  targetId: string,
+  position: "before" | "after",
+): string[] | null {
+  if (dragId === targetId || !ids.includes(dragId)) return null;
+  const remaining = ids.filter((id) => id !== dragId);
+  let index = remaining.indexOf(targetId);
+  if (index < 0) return null;
+  if (position === "after") index += 1;
+  remaining.splice(index, 0, dragId);
+  return remaining.every((id, currentIndex) => id === ids[currentIndex]) ? null : remaining;
+}
