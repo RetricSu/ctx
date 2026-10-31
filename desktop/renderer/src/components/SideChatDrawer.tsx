@@ -17,7 +17,7 @@ import {
   ThreadMessage,
   ToolEvent,
 } from "./Conversation.js";
-import { splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "../task-timeline.js";
+import { splitsAssistantText, stripContinuityCandidates, type MessageTiming, type TaskTimelineItem } from "../task-timeline.js";
 import { sideChatRowPresentation } from "../side-chat-state.js";
 import { sideChatFooterHint, sideChatUiState } from "../side-chat-state.js";
 export { sideChatFooterHint, sideChatRowPresentation, sideChatUiState } from "../side-chat-state.js";
@@ -207,6 +207,14 @@ function useCloseOnEscape(onClose: () => void): void {
   }, [onClose]);
 }
 
+function toolEventTiming(item: Extract<TaskTimelineItem, { kind: "run" }>, status: string): MessageTiming {
+  return {
+    startedAt: item.createdAt,
+    completedAt: status === "running" ? null : item.updatedAt,
+    state: status === "running" ? "working" : status === "error" ? "stopped" : "completed",
+  };
+}
+
 function renderSideTimeline(props: SideChatDrawerProps, onQuote: (text: string) => void): ReactElement[] {
   const rendered: ReactElement[] = [];
   let textBuffer = "";
@@ -266,6 +274,7 @@ function renderSideTimeline(props: SideChatDrawerProps, onQuote: (text: string) 
           detail={event.detail ?? null}
           status={event.status}
           abortScope={event.abortScope}
+          timing={toolEventTiming(item, event.status)}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: event.taskId || props.run.taskId,

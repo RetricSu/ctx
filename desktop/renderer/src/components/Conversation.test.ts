@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { AgentRun } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import {
+  formatDuration,
   formatRelativeScheduledAt,
   formatScheduledAt,
   friendlyErrorMessage,
@@ -21,6 +22,7 @@ import {
   reconnectTargetLabel,
   shouldShowReconnectNotice,
   toolEventSubject,
+  ToolEvent,
 } from "./Conversation.js";
 
 test("scheduled task copy favors a live human-readable countdown", () => {
@@ -617,4 +619,81 @@ test("MarkdownCodeBlock renders language, value, and copy button", () => {
   assert.match(markup, /<span class="markdown-code-lang">bash<\/span>/);
   assert.match(markup, /<code>git status<\/code>/);
   assert.match(markup, /aria-label="Copy code"/);
+});
+
+test("formatDuration rounds to sensible sub-minute and minute units", () => {
+  assert.equal(formatDuration(0), "<1s");
+  assert.equal(formatDuration(499), "<1s");
+  assert.equal(formatDuration(1_000), "1s");
+  assert.equal(formatDuration(59_000), "59s");
+  assert.equal(formatDuration(60_000), "1m");
+  assert.equal(formatDuration(90_000), "1m 30s");
+});
+
+test("ToolEvent renders duration next to status when timing is provided", () => {
+  const markup = renderToStaticMarkup(
+    createElement(ToolEvent, {
+      tool: "bash",
+      title: "git status",
+      detail: "Output:\nOn branch main",
+      status: "completed",
+      timing: { startedAt: "2026-01-01T00:00:00.000Z", completedAt: "2026-01-01T00:00:03.000Z", state: "completed" },
+    }),
+  );
+
+  assert.match(markup, /Done/);
+  assert.match(markup, /3s/);
+  assert.match(markup, /class="tool-event-duration"/);
+});
+
+test("ToolEvent folds long command output to the last meaningful line with a line-count toggle", () => {
+  const lines = Array.from({ length: 20 }, (_, index) => `Compiling package-${index}`);
+  lines.push("Finished dev profile in 1.13s");
+  const output = lines.join("\n");
+  const markup = renderToStaticMarkup(
+    createElement(ToolEvent, {
+      tool: "bash",
+      title: "cargo build",
+      detail: `command\ncargo build\n\noutput\n${output}`,
+      status: "completed",
+      defaultOpen: true,
+    }),
+  );
+
+  assert.match(markup, /Finished dev profile in 1\.13s/);
+  assert.match(markup, /Show full output \(20 lines\)/);
+  assert.match(markup, /class="tool-command-output-compact"/);
+});
+
+test("ToolEvent keeps short command output fully visible", () => {
+  const markup = renderToStaticMarkup(
+    createElement(ToolEvent, {
+      tool: "bash",
+      title: "echo hi",
+      detail: "command\necho hi\n\noutput\nhi",
+      status: "completed",
+      defaultOpen: true,
+    }),
+  );
+
+  assert.match(markup, /<pre>hi<\/pre>/);
+  assert.doesNotMatch(markup, /Show full output/);
+});
+
+test("ToolEvent does not fold long output for non-command tools", () => {
+  const lines = Array.from({ length: 20 }, (_, index) => `Line ${index}`);
+  const output = lines.join("\n");
+  const markup = renderToStaticMarkup(
+    createElement(ToolEvent, {
+      tool: "read_file",
+      title: "src/main.rs",
+      detail: `path: src/main.rs\n\noutput\n${output}`,
+      status: "completed",
+      defaultOpen: true,
+    }),
+  );
+
+  assert.match(markup, /Line 0/);
+  assert.match(markup, /Line 19/);
+  assert.doesNotMatch(markup, /Show full output/);
 });

@@ -23,6 +23,7 @@ import {
   shouldShowAgentWorkingHint,
   splitsAssistantText,
   stripContinuityCandidates,
+  type MessageTiming,
   type TaskTimelineItem,
 } from "../task-timeline.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, type DeskSession } from "../desk-sessions.js";
@@ -202,6 +203,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
             detail={event.detail ?? null}
             status={event.status}
             abortScope={event.abortScope}
+            timing={toolEventTiming(item, event.status)}
             onAbort={props.onAbortToolCall ? () => {
               props.onAbortToolCall?.({
                 taskId: event.taskId,
@@ -331,4 +333,12 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
 function modelForRun(runs: readonly AgentRun[], runId: string | null): string | null {
   if (!runId) return null;
   return runs.find((run) => run.id === runId)?.runtimeTarget.model?.modelId ?? null;
+}
+
+function toolEventTiming(item: Extract<TaskTimelineItem, { kind: "run" }>, status: string): MessageTiming {
+  return {
+    startedAt: item.createdAt,
+    completedAt: status === "running" ? null : item.updatedAt,
+    state: status === "running" ? "working" : status === "error" ? "stopped" : "completed",
+  };
 }

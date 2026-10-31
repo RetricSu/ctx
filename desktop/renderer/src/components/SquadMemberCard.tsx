@@ -3,7 +3,7 @@ import { ArrowUp, ChevronDown, CircleCheck, CircleX, LoaderCircle, ShieldAlert }
 import type { AgentRun, LiveAgentSession, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { hasLiveRun, isAgentRunInProgress } from "../../../shared/ipc.js";
 import { extractDirectLastReply } from "../direct-forward.js";
-import type { PairNail, TaskTimelineItem } from "../task-timeline.js";
+import type { MessageTiming, PairNail, TaskTimelineItem } from "../task-timeline.js";
 import { stripContinuityCandidates } from "../task-timeline.js";
 import { friendlyErrorMessage, MarkdownMessage, modelAttributionTitle, oneLineGoal, PermissionPrompt, QuestionPrompt, ThreadMessage, ToolEvent } from "./Conversation.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
@@ -274,6 +274,7 @@ function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
           detail={event.detail ?? null}
           status={event.status}
           abortScope={event.abortScope}
+          timing={toolEventTiming(item, event.status)}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: event.taskId || props.run.taskId,
@@ -318,4 +319,12 @@ function renderMemberTimeline(props: SquadMemberCardProps): ReactElement[] {
   }
   if (rendered.length === 0) return [<p key="empty" className="muted-answer">{isAgentRunInProgress(props.run.status) ? "Waiting for output…" : "No output."}</p>];
   return rendered;
+}
+
+function toolEventTiming(item: Extract<TaskTimelineItem, { kind: "run" }>, status: string): MessageTiming {
+  return {
+    startedAt: item.createdAt,
+    completedAt: status === "running" ? null : item.updatedAt,
+    state: status === "running" ? "working" : status === "error" ? "stopped" : "completed",
+  };
 }
