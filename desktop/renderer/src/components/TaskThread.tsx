@@ -28,6 +28,7 @@ import {
   splitsAssistantText,
   stripContinuityCandidates,
   extractPairNails,
+  type MessageTiming,
   type TaskTimelineItem,
 } from "../task-timeline.js";
 import { SquadMemberCard } from "./SquadMemberCard.js";
@@ -576,6 +577,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
           detail={event.detail ?? null}
           status={event.status}
           abortScope={event.abortScope}
+          timing={toolEventTiming(item, event.status)}
           onAbort={props.onAbortToolCall ? () => {
             props.onAbortToolCall?.({
               taskId: props.task.id,
@@ -766,4 +768,12 @@ function runtimeSwitchBrief(handoff: HandoffArtifact | null): string | null {
   const brief = handoff?.summaryDocument?.trim() || null;
   if (!brief || !handoff?.successCriteria.includes("Continue this task after switching Agent runtimes.")) return null;
   return brief;
+}
+
+function toolEventTiming(item: Extract<TaskTimelineItem, { kind: "run" }>, status: string): MessageTiming {
+  return {
+    startedAt: item.createdAt,
+    completedAt: status === "running" ? null : item.updatedAt,
+    state: status === "running" ? "working" : status === "error" ? "stopped" : "completed",
+  };
 }

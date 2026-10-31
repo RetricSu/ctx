@@ -6918,6 +6918,15 @@ button.composer-diff {
   transition: transform var(--duration-fast) var(--ease-out);
 }
 
+.tool-event-duration {
+  color: var(--text-faint);
+}
+
+.tool-event-duration::before {
+  content: "·";
+  margin-inline: 4px;
+}
+
 .tool-event-spinner {
   animation: voice-spin 800ms linear infinite;
 }
@@ -7111,6 +7120,42 @@ button.composer-diff {
 
 .tool-event-raw pre {
   margin-top: var(--space-3);
+}
+
+.tool-command-output-compact {
+  display: grid;
+  gap: 6px;
+}
+
+.tool-command-output-tail {
+  max-height: 6em;
+  margin: 0;
+  overflow: auto;
+  border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-3);
+  background: var(--surface-main);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.tool-command-output-toggle {
+  justify-self: start;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-2xs);
+  cursor: pointer;
+}
+
+.tool-command-output-toggle:hover {
+  background: var(--surface-hover);
+  color: var(--text-secondary);
 }
 
 .source-preview {

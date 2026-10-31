@@ -910,13 +910,26 @@ function MessageDuration(props: { timing: MessageTiming; onOpenDetails?(): void 
   );
 }
 
-function formatDuration(durationMs: number): string {
+export function formatDuration(durationMs: number): string {
   const seconds = Math.max(0, Math.round(durationMs / 1_000));
   if (seconds < 1) return "<1s";
   if (seconds < 60) return `${seconds}s`;
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return remainder ? `${minutes}m ${remainder}s` : `${minutes}m`;
+}
+
+function ToolEventDuration(props: { timing: MessageTiming }): ReactElement {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (props.timing.completedAt) return;
+    const interval = window.setInterval(() => setNow(Date.now()), 1_000);
+    return () => window.clearInterval(interval);
+  }, [props.timing.completedAt]);
+  const startedAt = Date.parse(props.timing.startedAt);
+  const completedAt = props.timing.completedAt ? Date.parse(props.timing.completedAt) : now;
+  const duration = formatDuration(Math.max(0, completedAt - startedAt));
+  return <span className="tool-event-duration" aria-label={`took ${duration}`}>{duration}</span>;
 }
 
 export function ToolEvent(props: {
@@ -926,6 +939,7 @@ export function ToolEvent(props: {
   status?: string | undefined;
   abortScope?: "tool" | "turn" | undefined;
   defaultOpen?: boolean | undefined;
+  timing?: MessageTiming | null | undefined;
   onAbort?: (() => void) | undefined;
 }): ReactElement {
   const detail = props.detail?.trim() || "";
@@ -944,12 +958,12 @@ export function ToolEvent(props: {
         <span className="tool-event-icon">{presentation.icon}</span>
         <strong>{presentation.label}</strong>
         {presentation.subject ? <span className="tool-event-subject" title={presentation.tooltip || undefined}>{presentation.subject}</span> : null}
-        <small>{status.icon}{status.label}</small>
+        <small>{status.icon}<span>{status.label}</span>{props.timing ? <ToolEventDuration timing={props.timing} /> : null}</small>
         {hasDetails ? <ChevronRight className="tool-event-chevron" size={13} /> : <span />}
       </summary>
       {hasDetails ? (
         <div className="tool-event-content">
-          {sections.map((section, index) => renderToolSection(section, index))}
+          {sections.map((section, index) => renderToolSection(section, index, props.tool))}
           {detail ? (
             <details className="tool-event-raw">
               <summary>View raw input</summary>
@@ -1011,7 +1025,7 @@ function toolPresentation(tool: string, title: string | null | undefined, sectio
   return { label: titleCaseTool(tool), ...selected, icon: <Wrench size={13} /> };
 }
 
-function renderToolSection(section: ParsedToolSection, index: number): ReactElement {
+function renderToolSection(section: ParsedToolSection, index: number, tool: string): ReactElement {
   const todos = todosFromData(section.data);
   if (todos.length > 0) {
     return (
@@ -1048,12 +1062,42 @@ function renderToolSection(section: ParsedToolSection, index: number): ReactElem
     );
   }
   const metadata = ["command", "cwd", "path"].includes(section.label.toLowerCase());
+  const isCommandOutput = !metadata && isCommandLikeTool(tool) && ["output", "aggregatedoutput"].includes(section.label.toLowerCase());
   return (
     <section className={`tool-section${metadata ? " is-metadata" : ""}`} key={`${section.label}-${index}`}>
       <strong>{friendlySectionLabel(section.label)}</strong>
-      {metadata ? <code>{section.value}</code> : <pre>{section.value}</pre>}
+      {metadata ? <code>{section.value}</code> : isCommandOutput ? <CompactCommandOutput output={section.value} /> : <pre>{section.value}</pre>}
     </section>
   );
+}
+
+const COMPACT_OUTPUT_LINE_THRESHOLD = 12;
+
+function CompactCommandOutput(props: { output: string }): ReactElement {
+  const [expanded, setExpanded] = useState(false);
+  const lines = props.output.split("\n");
+  if (expanded || lines.length <= COMPACT_OUTPUT_LINE_THRESHOLD) {
+    return <pre>{props.output}</pre>;
+  }
+  const lastMeaningfulLine = [...lines].reverse().find((line) => line.trim()) ?? "";
+  const hiddenCount = lastMeaningfulLine ? lines.length - 1 : lines.length;
+  return (
+    <div className="tool-command-output-compact">
+      {lastMeaningfulLine ? <pre className="tool-command-output-tail">{lastMeaningfulLine}</pre> : null}
+      <button
+        type="button"
+        className="tool-command-output-toggle"
+        onClick={() => setExpanded(true)}
+        aria-label={`Show full output, ${hiddenCount} earlier ${hiddenCount === 1 ? "line" : "lines"}`}
+      >
+        Show full output ({hiddenCount} {hiddenCount === 1 ? "line" : "lines"})
+      </button>
+    </div>
+  );
+}
+
+function isCommandLikeTool(tool: string): boolean {
+  return /bash|shell|command|terminal|commandexecution/.test(tool.toLowerCase().replaceAll(/[^a-z]/g, ""));
 }
 
 function toolStatus(status?: string): { label: string; icon: ReactElement } {

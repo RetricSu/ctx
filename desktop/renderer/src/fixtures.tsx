@@ -1187,6 +1187,41 @@ function ToolStackCompactFixture(props: { dark?: boolean } = {}): ReactElement {
   );
 }
 
+function ToolCommandCompactFixture(): ReactElement {
+  const longOutput = [
+    "==> Checking formatting",
+    "==> Running Clippy",
+    "   Checking paper-shell v0.1.2 (/Users/ctx-user/Library/Application Support/ctx/ctx-desktop-v0/worktrees/task_b43a3d7da9/paper-shell)",
+    "   Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.13s",
+    "==> Running tests",
+    "   Compiling bitflags v2.10.0",
+    "   Compiling objc2-encode v4.1.0",
+    "   Compiling cfg-if v1.0.4",
+    "   Compiling stable_deref_trait v1.2.1",
+    "   Compiling libc v0.2.177",
+    "   Compiling once_cell v1.21.3",
+    "   Compiling smallvec v1.15.1",
+    "   Compiling zerofrom v0.1.6",
+    "   Compiling unicode-bidi v0.3.18",
+    "   Compiling log v0.4.22",
+    "   Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.13s",
+  ].join("\n");
+  return (
+    <section className="thread" aria-label="Command output compact">
+      <div className="tool-event-stack">
+        <ToolEvent
+          tool="bash"
+          title="bash scripts/acceptance-check.sh"
+          detail={`command\nbash scripts/acceptance-check.sh\n\noutput\n${longOutput}`}
+          status="completed"
+          timing={{ startedAt: "2026-01-01T00:00:00.000Z", completedAt: "2026-01-01T00:00:04.000Z", state: "completed" }}
+          defaultOpen
+        />
+      </div>
+    </section>
+  );
+}
+
 function SideChatSourceFixture(): ReactElement {
   return (
     <div className="user-message-group">
@@ -4697,6 +4732,13 @@ const catalog: FixtureSection[] = [
         note: "completed tool call logs in a tight compact stack, dark theme",
         width: 720,
         render: () => <ToolStackCompactFixture dark />,
+      },
+      {
+        id: "command-compact",
+        title: "Command output · compact",
+        note: "long command output folds to the last meaningful line with a line count and duration",
+        width: 720,
+        render: () => <ToolCommandCompactFixture />,
       },
     ],
   },
