@@ -1075,12 +1075,24 @@ const COMPACT_OUTPUT_LINE_THRESHOLD = 12;
 
 function CompactCommandOutput(props: { output: string }): ReactElement {
   const [expanded, setExpanded] = useState(false);
-  const lines = props.output.split("\n");
-  if (expanded || lines.length <= COMPACT_OUTPUT_LINE_THRESHOLD) {
+  const compact = useMemo(() => {
+    const lines = props.output.split("\n");
+    if (lines.length <= COMPACT_OUTPUT_LINE_THRESHOLD) return null;
+    let lastMeaningfulLine = "";
+    for (let index = lines.length - 1; index >= 0; index -= 1) {
+      const line = lines[index];
+      if (line?.trim()) {
+        lastMeaningfulLine = line;
+        break;
+      }
+    }
+    const hiddenCount = lastMeaningfulLine ? lines.length - 1 : lines.length;
+    return { lastMeaningfulLine, hiddenCount };
+  }, [props.output]);
+  if (expanded || !compact) {
     return <pre>{props.output}</pre>;
   }
-  const lastMeaningfulLine = [...lines].reverse().find((line) => line.trim()) ?? "";
-  const hiddenCount = lastMeaningfulLine ? lines.length - 1 : lines.length;
+  const { lastMeaningfulLine, hiddenCount } = compact;
   return (
     <div className="tool-command-output-compact">
       {lastMeaningfulLine ? <pre className="tool-command-output-tail">{lastMeaningfulLine}</pre> : null}
