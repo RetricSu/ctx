@@ -1049,6 +1049,27 @@ export function App(): ReactElement {
     }
   }, [refreshWorkspace, tasks]);
 
+  const reorderProjects = useCallback(async (repoIds: string[]) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    // Apply the new order optimistically so the sidebar does not snap back mid-drag.
+    setProjects((current) => {
+      const rank = new Map(repoIds.map((id, index) => [id, index]));
+      return [...current].sort((left, right) => {
+        const leftInbox = isInboxProject(left);
+        const rightInbox = isInboxProject(right);
+        if (leftInbox !== rightInbox) return leftInbox ? -1 : 1;
+        return (rank.get(left.repoId) ?? Number.MAX_SAFE_INTEGER) - (rank.get(right.repoId) ?? Number.MAX_SAFE_INTEGER);
+      });
+    });
+    try {
+      await api.reorderProjects(repoIds);
+    } catch (error) {
+      setNotice(errorMessage(error));
+      await refreshWorkspace();
+    }
+  }, [refreshWorkspace]);
+
   const selectTask = useCallback((task: TaskRecord) => {
     setActiveRepoId(task.repoId);
     setSelectedTaskId(task.id);
@@ -3253,6 +3274,7 @@ export function App(): ReactElement {
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
+        onReorderProjects={(repoIds) => void reorderProjects(repoIds)}
         onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
         onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
         onUpdatePhoneBridge={(input) => void updatePhoneBridge(input)}

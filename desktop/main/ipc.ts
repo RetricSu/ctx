@@ -417,6 +417,14 @@ export function registerDesktopIpc(
     return projectService.refreshRepository(repoId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.reorderProjects, async (event, repoIds: unknown) => {
+    assertTrustedSender(event);
+    if (!Array.isArray(repoIds) || repoIds.some((id) => typeof id !== "string" || !id.trim())) {
+      throw new Error("reorderProjects expects an array of project ids.");
+    }
+    return projectService.reorderProjects(repoIds as string[]);
+  });
+
   ipcMain.handle(DESKTOP_IPC.revealProject, async (event, repoId: unknown) => {
     assertTrustedSender(event);
     assertString(repoId, "repoId");

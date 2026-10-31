@@ -99,6 +99,27 @@ function makeMainRepo(prefix = "ctx-desktop-main-repo-"): string {
   return repo;
 }
 
+test("reorderProjects persists a manual sidebar order and rejects unknown or duplicate ids", async () => {
+  const service = makeService();
+  const first = await service.selectRepository(makeRepo());
+  const second = await service.selectRepository(makeRepo());
+  const third = await service.selectRepository(makeRepo());
+
+  const reordered = await service.reorderProjects([third.repoId, first.repoId, second.repoId]);
+  assert.deepEqual(reordered.map((project) => project.repoId), [third.repoId, first.repoId, second.repoId]);
+
+  // The manual order wins over recency: refreshing a project must not move it.
+  await service.refreshRepository(first.repoId);
+  assert.deepEqual((await service.listProjects()).map((project) => project.repoId), [third.repoId, first.repoId, second.repoId]);
+
+  // A partial reorder keeps unmentioned projects in their relative order afterwards.
+  const partial = await service.reorderProjects([first.repoId]);
+  assert.deepEqual(partial.map((project) => project.repoId), [first.repoId, third.repoId, second.repoId]);
+
+  await assert.rejects(() => service.reorderProjects([first.repoId, first.repoId]), /at most once/);
+  await assert.rejects(() => service.reorderProjects([first.repoId, "repo_missing"]), /known non-inbox/);
+});
+
 function makeService(
   stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desktop-state-")),
   options: Pick<ProjectServiceOptions, "candidateGenerator" | "checkTimeoutMs" | "checkEnvironment" | "mergeAndAcceptScriptPath"> = {},

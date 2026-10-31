@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ReactElement } from "react";
+import type { DragEvent, ReactElement } from "react";
 import QRCode from "qrcode";
 import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, LoaderCircle, Moon, Phone, Plus, Radio, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
@@ -23,6 +23,7 @@ import ctxHorizontalLogoUrl from "../assets/ctx-horizontal-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { buildReminders } from "../reminders.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
+import { moveProjectId } from "../project-list.js";
 import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
@@ -49,6 +50,8 @@ interface SidebarProps {
   onSelectProject(repoId: string): void;
   onRevealProject(repoId: string): void;
   onRemoveProject(repoId: string): void;
+  /** Persist a manual sidebar order for the non-inbox projects. */
+  onReorderProjects?(repoIds: string[]): void;
   onUpdateAcceptCheck(repoId: string, acceptCheck: string, acceptCheckTimeoutMs: number): void;
   onUpdateAppSettings?(settings: AppSettings): void;
   onUpdatePhoneBridge?(input: UpdatePhoneBridgeInput): void;
@@ -90,6 +93,8 @@ export function Sidebar(props: SidebarProps): ReactElement {
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(props.initialOpenProjectMenu ?? null);
   const [openAddMenu, setOpenAddMenu] = useState(false);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
+  const [dragProjectId, setDragProjectId] = useState<string | null>(null);
+  const [projectDropTarget, setProjectDropTarget] = useState<{ repoId: string; position: "before" | "after" } | null>(null);
   const [agentDockPane, setAgentDockPane] = useState<"team" | "usage" | "settings">("team");
   const [seenReminderIds, setSeenReminderIds] = useState<string[]>(() => loadSeenReminderIds());
   const projectMenuRef = useRef<HTMLDetailsElement>(null);
@@ -131,6 +136,31 @@ export function Sidebar(props: SidebarProps): ReactElement {
     persistSeenReminderIds(next);
     const taskIds = reminders.map((r) => r.id.startsWith("task:") ? r.id.slice("task:".length) : r.id);
     void window.ctxDesktop?.markRemindersSeen?.(taskIds).catch(() => undefined);
+  };
+
+  const projectsReorderable = typeof props.onReorderProjects === "function";
+
+  const handleProjectDragOver = (event: DragEvent<HTMLElement>, project: SavedProject) => {
+    if (!dragProjectId || dragProjectId === project.repoId || isInboxProject(project)) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "move";
+    const row = event.currentTarget.querySelector(".project-row");
+    const rect = (row ?? event.currentTarget).getBoundingClientRect();
+    const position = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
+    setProjectDropTarget((current) =>
+      current?.repoId === project.repoId && current.position === position ? current : { repoId: project.repoId, position });
+  };
+
+  const handleProjectDrop = (event: DragEvent<HTMLElement>) => {
+    event.preventDefault();
+    const dragId = dragProjectId;
+    const target = projectDropTarget;
+    setDragProjectId(null);
+    setProjectDropTarget(null);
+    if (!dragId || !target || !props.onReorderProjects) return;
+    const ids = props.projects.filter((project) => !isInboxProject(project)).map((project) => project.repoId);
+    const next = moveProjectId(ids, dragId, target.repoId, target.position);
+    if (next) props.onReorderProjects(next);
   };
 
   return (
@@ -265,9 +295,27 @@ export function Sidebar(props: SidebarProps): ReactElement {
                 : requestedVisibleCount;
               const projectTasks = allProjectTasks.slice(0, visibleTaskCount);
               const hiddenCount = allProjectTasks.length - projectTasks.length;
+              const projectDraggable = projectsReorderable && !isInboxProject(project);
               return (
-                <div className="project-group" key={project.repoId}>
-                  <div className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}>
+                <div
+                  className={`project-group${dragProjectId === project.repoId ? " is-drag-source" : ""}${projectDropTarget?.repoId === project.repoId ? ` is-drop-${projectDropTarget.position}` : ""}`}
+                  key={project.repoId}
+                  onDragOver={(event) => handleProjectDragOver(event, project)}
+                  onDrop={handleProjectDrop}
+                >
+                  <div
+                    className={`project-row${active && props.selectedTaskId === null ? " is-selected" : ""}`}
+                    draggable={projectDraggable}
+                    onDragStart={(event) => {
+                      event.dataTransfer.effectAllowed = "move";
+                      event.dataTransfer.setData("text/plain", project.repoId);
+                      setDragProjectId(project.repoId);
+                    }}
+                    onDragEnd={() => {
+                      setDragProjectId(null);
+                      setProjectDropTarget(null);
+                    }}
+                  >
                     <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
                       {isInboxProject(project) ? <Inbox size={16} /> : <Folder size={16} />}
                       <span>{project.name}</span>

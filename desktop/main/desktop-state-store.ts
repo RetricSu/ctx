@@ -48,6 +48,8 @@ export interface ProjectRecord {
   managerSupervisorMode?: ManagerSupervisorMode;
   managerSupervisorMaxConcurrent?: number;
   managerSupervisorTargetRunId?: string | null;
+  /** Manual sidebar position among non-inbox projects; lower sorts first. Missing means "order by recency". */
+  sidebarOrder?: number;
 }
 
 export interface DesktopStateV7 {

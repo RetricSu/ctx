@@ -97,6 +97,7 @@ export const DESKTOP_IPC = {
   getDefaultProjectParent: "ctx-desktop:project:get-default-parent",
   listProjects: "ctx-desktop:project:list",
   refreshProject: "ctx-desktop:project:refresh",
+  reorderProjects: "ctx-desktop:project:reorder",
   revealProject: "ctx-desktop:project:reveal",
   removeProject: "ctx-desktop:project:remove",
   updateProjectAcceptCheck: "ctx-desktop:project:update-accept-check",
@@ -491,6 +492,7 @@ export interface DesktopApi {
   listProjects(): Promise<SavedProject[]>;
   refreshProject(repoId: string): Promise<ProjectPreflight>;
   revealProject(repoId: string): Promise<void>;
+  reorderProjects(repoIds: string[]): Promise<SavedProject[]>;
   removeProject(repoId: string): Promise<void>;
   updateProjectAcceptCheck(input: UpdateProjectAcceptCheckInput): Promise<SavedProject>;
   updateProjectSupervisorMode(input: UpdateProjectSupervisorModeInput): Promise<SavedProject>;
@@ -916,6 +918,8 @@ export interface SavedProject extends ProjectPreflight {
   managerSupervisorMode?: ManagerSupervisorMode;
   managerSupervisorMaxConcurrent?: number;
   managerSupervisorTargetRunId?: string | null;
+  /** Manual sidebar position among non-inbox projects; absent means "order by recency". */
+  sidebarOrder?: number;
 }
 
 export type ManagerSupervisorMode = "off" | "review_and_continue";

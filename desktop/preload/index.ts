@@ -127,6 +127,7 @@ const api: DesktopApi = Object.freeze({
   getDefaultProjectParent: () => ipcRenderer.invoke(DESKTOP_IPC.getDefaultProjectParent),
   listProjects: () => ipcRenderer.invoke(DESKTOP_IPC.listProjects),
   refreshProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.refreshProject, repoId),
+  reorderProjects: (repoIds: string[]) => ipcRenderer.invoke(DESKTOP_IPC.reorderProjects, repoIds),
   revealProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.revealProject, repoId),
   removeProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.removeProject, repoId),
   updateProjectAcceptCheck: (input: UpdateProjectAcceptCheckInput) => ipcRenderer.invoke(DESKTOP_IPC.updateProjectAcceptCheck, input),

@@ -383,8 +383,35 @@ export class ProjectService {
       .map((repo) => this.toSavedProject(repo))
       .sort((left, right) => {
         if (left.kind !== right.kind) return left.kind === "inbox" ? -1 : 1;
+        // Projects the user dragged into place keep that position; the rest fall back to recency.
+        const orderDelta = (left.sidebarOrder ?? Number.MAX_SAFE_INTEGER) - (right.sidebarOrder ?? Number.MAX_SAFE_INTEGER);
+        if (orderDelta !== 0) return orderDelta;
         return right.updatedAt.localeCompare(left.updatedAt);
       });
+  }
+
+  async reorderProjects(repoIds: string[]): Promise<SavedProject[]> {
+    const state = await this.loadState();
+    const nonInbox = Object.values(state.repos)
+      .filter((repo) => this.projectKind(repo) !== "inbox")
+      .sort((left, right) => {
+        const orderDelta = (left.sidebarOrder ?? Number.MAX_SAFE_INTEGER) - (right.sidebarOrder ?? Number.MAX_SAFE_INTEGER);
+        if (orderDelta !== 0) return orderDelta;
+        return right.updatedAt.localeCompare(left.updatedAt);
+      });
+    const expected = new Set(nonInbox.map((repo) => repo.id));
+    const requested = new Set(repoIds);
+    if (requested.size !== repoIds.length || repoIds.some((id) => !expected.has(id))) {
+      throw new Error("Reorder only accepts known non-inbox projects, each listed at most once.");
+    }
+    // Unmentioned projects keep their relative order after the mentioned ones.
+    const orderedIds = [...repoIds, ...nonInbox.map((repo) => repo.id).filter((id) => !requested.has(id))];
+    orderedIds.forEach((id, index) => {
+      const repo = state.repos[id];
+      if (repo) state.repos[id] = { ...repo, sidebarOrder: index };
+    });
+    await this.saveState(state);
+    return this.listProjects();
   }
 
   async ensureInboxProject(): Promise<SavedProject> {
@@ -2664,6 +2691,7 @@ export class ProjectService {
       managerSupervisorMode: repo.managerSupervisorMode ?? "off",
       managerSupervisorMaxConcurrent: repo.managerSupervisorMaxConcurrent ?? 1,
       managerSupervisorTargetRunId: repo.managerSupervisorTargetRunId ?? null,
+      ...(repo.sidebarOrder !== undefined ? { sidebarOrder: repo.sidebarOrder } : {}),
     };
   }
 
@@ -2684,6 +2712,7 @@ export class ProjectService {
       ...(existing?.managerSupervisorMode ? { managerSupervisorMode: existing.managerSupervisorMode } : {}),
       ...(existing?.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: existing.managerSupervisorMaxConcurrent } : {}),
       ...(existing?.managerSupervisorTargetRunId ? { managerSupervisorTargetRunId: existing.managerSupervisorTargetRunId } : {}),
+      ...(existing?.sidebarOrder !== undefined ? { sidebarOrder: existing.sidebarOrder } : {}),
     };
   }
 
