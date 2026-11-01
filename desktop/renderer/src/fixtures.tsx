@@ -4286,6 +4286,20 @@ const catalog: FixtureSection[] = [
           </div>
         ),
       },
+      {
+        id: "notice-toast",
+        title: "Notice toast",
+        note: "auto-dismissing message",
+        frame: "toast",
+        render: () => (
+          <div className="notification-center">
+            <NotificationToast
+              message="Saved product.deterministic-core."
+              onDismiss={noop}
+            />
+          </div>
+        ),
+      },
     ],
   },
   {
