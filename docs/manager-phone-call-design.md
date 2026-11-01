@@ -159,12 +159,14 @@ question instead of guessing.
 
 ## 五、WebSocket 双向通信协议规范
 
-通信端点：`wss://call.yourdomain.com/ws/call?token=<SESSION_TOKEN>`
+通信端点：`wss://call.yourdomain.com/ws/call?token=<SESSION_TOKEN>&callSessionId=<CALL_SESSION_ID>`
+
+`callSessionId` 在一次主动呼叫期间保持稳定。弱网重连使用相同标识时可以立即接管自己的旧 socket，不必等待旧连接的心跳超时；其他通话标识仍受单路通话互斥约束。
 
 ### 5.1 客户端 -> 服务端 (Upstream)
 | 消息类型 | 格式 | 说明 |
 | :--- | :--- | :--- |
-| `call:start` | JSON | `{ type: "call:start", repoId?: string }` 呼叫建立握手 |
+| `call:start` | JSON | `{ type: "call:start", repoId?: string, callSessionId?: string }` 呼叫建立或同会话恢复握手 |
 | `audio:chunk` | Binary | 原始 16kHz 16-bit 单声道 PCM 裸音频块（每 100ms 一包） |
 | `audio:turn_start` | JSON | `{ type: "audio:turn_start" }` 用户轻点话筒，开始一个明确的发言轮次并打断当前播放 |
 | `audio:turn_end` | JSON | `{ type: "audio:turn_end" }` 用户轻点发送，服务端开始高质量终稿识别 |
@@ -211,6 +213,8 @@ question instead of guessing.
 - PWA service worker 使用 network-first 更新策略，并在激活时删除旧版本缓存；否则手机可能长期执行旧版录音与协议代码，看不到桌面端已经发布的通话修复。
 - PIN 验证后，移动端通过鉴权接口读取可用仓库，并在呼叫前选择目标项目；列表包含桌面端固定的默认 Inbox，与桌面侧边栏顺序一致，未携带 `repoId` 的呼叫也回落到该 Inbox。选择会保存在手机本地，二维码携带的 `repoId` 仍可作为初始预选。通话建立后锁定选择，避免中途把同一段会话切到另一个项目。
 - 电脑端防休眠保护：Phone Bridge 服务在桌面端处于启用并监听状态时，通过 Electron `powerSaveBlocker.start('prevent-app-suspension')` 阻止整机系统休眠，保持网络通信与隧道常驻存活；同时允许屏幕正常熄屏省电。专线关闭或应用退出时自动释放锁定。
+- 未主动挂断时，手机端以最高 10 秒的退避间隔持续重连，不再于 6 次后放弃；回到前台或网络恢复时立即重试。每次呼叫生成独立 `callSessionId`，重连可立即接管同会话的旧 socket，保留所选项目、Manager 对话上下文、手机字幕和累计计时。断线时未完成的录音与正在播放的音频会取消，不把残缺轮次补发为有效指令。
+- Desktop 托管的 `cloudflared` 意外退出后以 1–30 秒指数退避自动重启，主动停止远程访问则取消待执行的重启。Quick Tunnel 重启后公开地址仍可能变化，长期使用必须使用固定 Hostname 的命名 Tunnel。
 
 #### 本地语音模型复核（M1 / 16 GB 基线）
 
@@ -255,5 +259,5 @@ Quick Tunnel 是无需 Cloudflare 账户的临时入口，重启后地址会变�
 
 1. **音频首字延迟**：在家庭宽带正常环境下，从用户轻点发送到手机听筒发出 Manager 第一句声音的时间控制在 **1.2 秒以内**。
 2. **轮次隔离**：Manager 正在说话或重播时，话筒不可提交新语音；本地播放队列结束后 **300 毫秒内**恢复可说状态，全程无重叠轰鸣。
-3. **断网重连与休眠防护**：手机在 4G/5G 弱网或切换 WiFi 时，WebSocket 具备秒级心跳与静默重连机制；通话期间不黑屏（除防误触全黑模式外）不掉线。
+3. **断网重连与休眠防护**：手机在 4G/5G 弱网或切换 WiFi 时，WebSocket 具备秒级心跳与持续自动重连；网络恢复后可接管同一通话并保留会话上下文，未主动挂断不因重试次数而永久退出。通话期间不黑屏（除防误触全黑模式外）。
 4. **汇报口语化达标率**：在 100 次典型询问场景中，Manager 严禁吐出任何 Markdown 格式符号，口语自然度 100%。

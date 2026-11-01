@@ -495,6 +495,83 @@ test("Phone Bridge preserves exclusivity for healthy active call and rejects sec
   }
 });
 
+test("Phone Bridge lets the same call session take over immediately and preserves its Manager context", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+  let streamOpen = false;
+  let turnCount = 0;
+  const managerMessages: string[] = [];
+  const speech = {
+    async startStream() { streamOpen = true; },
+    pushStreamChunk() { assert.equal(streamOpen, true); },
+    async endStream() { streamOpen = false; turnCount++; return { text: `question-${turnCount}`, provider: "fake", model: "fake" }; },
+    async cancelStream() { streamOpen = false; },
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [{ repoId: "repo_1", kind: "repo", name: "Ctx", branch: "main", repoRoot: "/private/ctx" }] } as never,
+    runService: {
+      subscribe() { return () => {}; },
+      async sendManagerDesk({ message }: { message: string }) { managerMessages.push(message); return { id: `run_${managerMessages.length}` }; },
+      async releaseManagerDesk() { return { id: "released" }; },
+    } as never,
+    speechService: speech,
+    phoneSynthesis: { async prepare() {}, async synthesizeStream() {} },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const auth = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+    });
+    const token = String((await auth.json() as { token: unknown }).token);
+    const callSessionId = "call-session-0001";
+    const url = `ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}&callSessionId=${callSessionId}`;
+    const openCall = () => new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(url);
+      socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId: "repo_1", callSessionId })));
+      socket.on("message", (data) => {
+        const message = JSON.parse(data.toString()) as { type?: string; state?: string };
+        if (message.type === "call:status" && message.state === "listening") resolve(socket);
+      });
+      socket.once("error", reject);
+    });
+    const sendTurn = (socket: WebSocket) => {
+      socket.send(JSON.stringify({ type: "audio:turn_start" }));
+      socket.send(new Uint8Array([1, 0, 2, 0]));
+      socket.send(JSON.stringify({ type: "audio:turn_end" }));
+    };
+    const waitForManagerMessages = async (count: number) => {
+      for (let attempt = 0; attempt < 100 && managerMessages.length < count; attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(managerMessages.length, count);
+    };
+
+    const socket1 = await openCall();
+    sendTurn(socket1);
+    await waitForManagerMessages(1);
+    assert.equal(socket1.readyState, WebSocket.OPEN);
+
+    // A network recovery for this same call must not wait for the old socket's
+    // heartbeat to expire or be rejected as a second caller.
+    const socket2 = await openCall();
+    assert.equal(socket2.readyState, WebSocket.OPEN);
+    assert.notEqual(socket1.readyState, WebSocket.OPEN);
+    sendTurn(socket2);
+    await waitForManagerMessages(2);
+
+    assert.match(managerMessages[0]!, /You are giving the CEO a spoken project update/);
+    assert.equal(managerMessages[1], "The CEO said: question-2");
+    socket2.close();
+  } finally {
+    await service.stop();
+  }
+});
+
 test("Phone Bridge detects dead ghost socket on heartbeat timeout, terminates it, and allows new connection to listen and stream audio", async () => {
   const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
   const iconPath = path.join(stateRoot, "icon.png");

@@ -6,6 +6,8 @@ import path from "node:path";
 
 const QUICK_TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i;
 const START_TIMEOUT_MS = 30_000;
+const RESTART_BASE_DELAY_MS = 1_000;
+const RESTART_MAX_DELAY_MS = 30_000;
 
 export type PhoneTunnelState = "unavailable" | "stopped" | "starting" | "running" | "failed";
 
@@ -31,6 +33,10 @@ export class PhoneTunnelService {
   private publicUrl: string | null = null;
   private detail = "Ready to create a temporary HTTPS address.";
   private stopping = false;
+  private wantsRunning = false;
+  private localUrl: string | null = null;
+  private restartTimer: ReturnType<typeof setTimeout> | null = null;
+  private restartAttempts = 0;
   private readonly listeners = new Set<(status: PhoneTunnelStatus) => void>();
 
   constructor(private readonly options: {
@@ -39,6 +45,7 @@ export class PhoneTunnelService {
     binaryPath?: string;
     spawn?: (binaryPath: string, args: string[]) => TunnelChild;
     startTimeoutMs?: number;
+    restartBaseDelayMs?: number;
   } = {}) {}
 
   async inspect(): Promise<PhoneTunnelStatus> {
@@ -72,21 +79,36 @@ export class PhoneTunnelService {
   }
 
   async start(localUrl: string): Promise<PhoneTunnelStatus> {
+    this.localUrl = localUrl;
+    this.wantsRunning = true;
+    this.stopping = false;
     if (this.child && (this.state === "starting" || this.state === "running")) return this.status();
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     await this.inspect();
+    if (!this.wantsRunning) return this.status();
     if (!this.binaryPath) return this.emit();
     this.state = "starting";
     this.publicUrl = null;
     this.detail = "Connecting to Cloudflare…";
-    this.stopping = false;
     this.emit();
 
-    const child = (this.options.spawn ?? spawnCloudflared)(this.binaryPath, [
-      "tunnel",
-      "--no-autoupdate",
-      "--url",
-      localUrl,
-    ]);
+    let child: TunnelChild;
+    try {
+      child = (this.options.spawn ?? spawnCloudflared)(this.binaryPath, [
+        "tunnel",
+        "--no-autoupdate",
+        "--url",
+        localUrl,
+      ]);
+    } catch (error) {
+      this.state = "failed";
+      this.detail = error instanceof Error ? error.message : String(error);
+      this.scheduleRestart();
+      return this.emit();
+    }
     this.child = child;
     let output = "";
     let settled = false;
@@ -105,19 +127,24 @@ export class PhoneTunnelService {
         if (!match || this.child !== child) return;
         this.state = "running";
         this.publicUrl = match;
+        this.restartAttempts = 0;
         this.detail = "Temporary HTTPS address is live.";
         settle(this.emit());
       };
       child.stdout.on("data", receive);
       child.stderr.on("data", receive);
       child.once("error", (error) => {
-        if (this.child === child) this.child = null;
-        this.state = "failed";
-        this.detail = error.message;
+        if (this.child !== child) return;
+        this.child = null;
+        this.publicUrl = null;
+        this.state = this.stopping ? "stopped" : "failed";
+        this.detail = this.stopping ? "Remote phone address is off." : error.message;
         settle(this.emit());
+        if (!this.stopping) this.scheduleRestart();
       });
       child.once("exit", (code, signal) => {
-        if (this.child === child) this.child = null;
+        if (this.child !== child) return;
+        this.child = null;
         this.publicUrl = null;
         if (this.stopping) {
           this.state = "stopped";
@@ -127,24 +154,46 @@ export class PhoneTunnelService {
           this.detail = quickTunnelFailure(output, code, signal);
         }
         settle(this.emit());
+        if (!this.stopping) this.scheduleRestart();
       });
       timer = setTimeout(() => {
-        if (this.child === child) {
-          child.kill("SIGTERM");
-          this.child = null;
-        }
+        if (this.child !== child) return;
+        child.kill("SIGTERM");
+        this.child = null;
         this.state = "failed";
         this.publicUrl = null;
         this.detail = "Cloudflare did not provide an address within 30 seconds.";
         settle(this.emit());
+        this.scheduleRestart();
       }, this.options.startTimeoutMs ?? START_TIMEOUT_MS);
       timer.unref?.();
     });
   }
 
+  private scheduleRestart(): void {
+    if (!this.wantsRunning || !this.localUrl || !this.binaryPath || this.child || this.restartTimer) return;
+    this.restartAttempts++;
+    const delay = Math.min(RESTART_MAX_DELAY_MS, this.options.restartBaseDelayMs ?? (RESTART_BASE_DELAY_MS * 2 ** (this.restartAttempts - 1)));
+    this.detail = `${this.detail} Retrying automatically in ${Math.max(1, Math.round(delay / 1_000))}s.`;
+    this.restartTimer = setTimeout(() => {
+      this.restartTimer = null;
+      const localUrl = this.localUrl;
+      if (this.wantsRunning && localUrl) void this.start(localUrl);
+    }, delay);
+    this.restartTimer.unref?.();
+    this.emit();
+  }
+
   async stop(): Promise<PhoneTunnelStatus> {
+    this.wantsRunning = false;
+    this.stopping = true;
+    if (this.restartTimer) {
+      clearTimeout(this.restartTimer);
+      this.restartTimer = null;
+    }
     const child = this.child;
     if (!child) {
+      this.stopping = false;
       if (this.state !== "unavailable") this.state = "stopped";
       this.publicUrl = null;
       this.detail = this.state === "unavailable"

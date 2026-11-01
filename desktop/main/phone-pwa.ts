@@ -9,7 +9,7 @@ export const PHONE_PWA_MANIFEST = JSON.stringify({
 });
 
 export const PHONE_PWA_SERVICE_WORKER = `
-const CACHE = "ctx-manager-phone-v10";
+const CACHE = "ctx-manager-phone-v11";
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"])).then(() => self.skipWaiting())));
 self.addEventListener("activate", event => event.waitUntil(Promise.all([
   caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("ctx-manager-phone-") && key !== CACHE).map(key => caches.delete(key)))),
@@ -1053,8 +1053,8 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
   const el = id => document.getElementById(id);
   const main=document.querySelector("main"), auth=el("auth"), callStage=el("callStage"), readyControls=el("readyControls"), liveControls=el("liveControls"), status=el("status"), statusDetail=el("statusDetail"), stateError=el("stateError"), retry=el("retry"), connectionState=el("connectionState"), headerProject=el("headerProject"), callTimer=el("callTimer"), pathSteps=[...document.querySelectorAll(".path-step")], captions=el("captions"), orb=el("orb"), blank=el("blank"), moreBtn=el("moreBtn"), callMenu=el("callMenu"), closeMenuBtn=el("closeMenuBtn"), menuReconnectBtn=el("menuReconnectBtn"), oled=el("oled"), project=el("project"), call=el("call"), talk=el("talk"), talkLabel=el("talkLabel"), replay=el("replay"), newChat=el("newChat"), muteBtn=el("muteBtn"), muteLabel=el("muteLabel");
   let token=localStorage.getItem("ctx-phone-token")||"", socket=null, stream=null, audioContext=null, processor=null, source=null, recording=false, isMuted=false, recordedMs=0, timer=null, connectedAt=0, wakeLock=null, scheduledAt=0, playing=[], playbackSampleRate=24000, callState="idle", replaying=false, currentReplyAudio=[], lastReplyAudio=[], activeAgentCaption=null, activeToolTitle="", lastError="";
-  let sessionEpoch=0, isExplicitHangup=true, reconnectTimer=null, reconnectAttempts=0, dialTimeoutTimer=null, statusTimeoutTimer=null, lastServerMessageAt=0;
-  const MIN_TURN_MS=350,MAX_TURN_MS=120000,DIAL_TIMEOUT_MS=15000,STATUS_TIMEOUT_MS=30000,CLIENT_HEARTBEAT_TIMEOUT_MS=30000,MAX_RECONNECT_ATTEMPTS=6;
+  let sessionEpoch=0, isExplicitHangup=true, reconnectTimer=null, reconnectAttempts=0, dialTimeoutTimer=null, statusTimeoutTimer=null, lastServerMessageAt=0, callSessionId="";
+  const MIN_TURN_MS=350,MAX_TURN_MS=120000,DIAL_TIMEOUT_MS=15000,STATUS_TIMEOUT_MS=30000,CLIENT_HEARTBEAT_TIMEOUT_MS=30000;
   const queryRepoId=new URLSearchParams(location.search).get("repoId"); if(queryRepoId)localStorage.setItem("ctx-phone-repo",queryRepoId); let repoId=queryRepoId||localStorage.getItem("ctx-phone-repo")||"";
   const haptic=pattern=>{try{if(navigator.vibrate)navigator.vibrate(pattern)}catch{}};
   const setView=authed=>{ auth.classList.toggle("hidden",authed); callStage.classList.toggle("hidden",!authed); readyControls.classList.toggle("hidden",!authed); };
@@ -1221,6 +1221,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     isExplicitHangup=true;
     sessionEpoch++;
     reconnectAttempts=0;
+    callSessionId="";
     if(socket?.readyState===1){try{socket.send(JSON.stringify({type:"call:end"}));}catch{}}
     cleanupCallResources();
     setRecording(false);
@@ -1259,15 +1260,11 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
   };
   const scheduleReconnect=async epoch=>{
     if(isExplicitHangup||epoch!==sessionEpoch||reconnectTimer)return;
-    if(reconnectAttempts>=MAX_RECONNECT_ATTEMPTS){
-      showCallError("网络连接已断开，已停止自动重试。请点击重新连接。");
-      return;
-    }
     const authed=await checkAuthBeforeReconnect(epoch);
     if(!authed||isExplicitHangup||epoch!==sessionEpoch||reconnectTimer)return;
     reconnectAttempts++;
     const delay=Math.min(10000,Math.floor(1500*Math.pow(1.5,reconnectAttempts-1)));
-    showCallError("连接已断开，正在重新连接（第 "+reconnectAttempts+"/"+MAX_RECONNECT_ATTEMPTS+" 次）…");
+    showCallError("连接已断开，正在重新连接（第 "+reconnectAttempts+" 次）…");
     clearReconnectTimer();
     reconnectTimer=setTimeout(()=>{
       clearReconnectTimer();
@@ -1395,7 +1392,8 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
     if(currentEpoch!==sessionEpoch||isExplicitHangup)return;
 
     const proto=location.protocol==="https:"?"wss":"ws";
-    const ws=new WebSocket(proto+"://"+location.host+"/ws/call?token="+encodeURIComponent(token));
+    callSessionId ||= globalThis.crypto?.randomUUID?.() || Date.now().toString(36)+"-"+Math.random().toString(36).slice(2);
+    const ws=new WebSocket(proto+"://"+location.host+"/ws/call?token="+encodeURIComponent(token)+"&callSessionId="+encodeURIComponent(callSessionId));
     socket=ws;
     ws.binaryType="arraybuffer"; setStatus("ringing");
 
@@ -1419,7 +1417,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
           try{ws.close();}catch{}
           return;
         }
-        ws.send(JSON.stringify({type:"call:start",repoId}));
+        ws.send(JSON.stringify({type:"call:start",repoId,callSessionId}));
         lastServerMessageAt=Date.now();
 
         statusTimeoutTimer=setTimeout(()=>{

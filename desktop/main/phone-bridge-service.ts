@@ -64,6 +64,7 @@ export interface PhoneBridgeServiceOptions {
 
 interface PersistedPhoneBridgeConfig { enabled: boolean; port: number; pin: string }
 interface FailureWindow { count: number; firstAt: number; lockedUntil: number }
+interface ResumablePhoneCall { id: string; repoId: string; phonePersonaSent: boolean }
 
 export class PhoneBridgeService {
   private config: PersistedPhoneBridgeConfig = { enabled: false, port: DEFAULT_PORT, pin: createPin() };
@@ -74,6 +75,8 @@ export class PhoneBridgeService {
   private activeSocket: WebSocket | null = null;
   private activeSocketLastSeen = 0;
   private activeCallId = 0;
+  private activeCallSessionId = "";
+  private resumableCall: ResumablePhoneCall | null = null;
   private currentStreamCallId: number | null = null;
   private heartbeatTimer: NodeJS.Timeout | null = null;
   private speechQueue: Promise<void> = Promise.resolve();
@@ -127,6 +130,8 @@ export class PhoneBridgeService {
         const stale = this.activeSocket;
         const staleCallId = this.activeCallId;
         this.activeSocket = null;
+        this.activeCallSessionId = "";
+        this.resumableCall = null;
         this.cleanupCallSpeech(staleCallId);
         try { stale.close(4001, "Phone PIN reset"); } catch {}
       }
@@ -177,6 +182,7 @@ export class PhoneBridgeService {
     const stale = this.activeSocket;
     const staleCallId = this.activeCallId;
     this.activeSocket = null;
+    this.activeCallSessionId = "";
     this.cleanupCallSpeech(staleCallId);
     try { stale.terminate(); } catch {}
   }
@@ -188,10 +194,12 @@ export class PhoneBridgeService {
     }
     try { this.options.powerBlocker?.release(); } catch {}
     await this.tunnel.stop();
+    this.resumableCall = null;
     if (this.activeSocket) {
       const stale = this.activeSocket;
       const staleCallId = this.activeCallId;
       this.activeSocket = null;
+      this.activeCallSessionId = "";
       this.cleanupCallSpeech(staleCallId);
       try { stale.close(1001, "Phone Bridge stopped"); } catch {}
     }
@@ -212,13 +220,15 @@ export class PhoneBridgeService {
     const socketServer = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
     server.on("upgrade", (request, socket, head) => {
       const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+      const callSessionId = validCallSessionId(url.searchParams.get("callSessionId"));
       if (url.pathname !== "/ws/call" || !this.verifyToken(url.searchParams.get("token") ?? "")) {
         socket.write("HTTP/1.1 401 Unauthorized\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
       }
       if (this.activeSocket) {
         const isDead = this.activeSocket.readyState !== WebSocket.OPEN ||
           (Date.now() - this.activeSocketLastSeen > HEARTBEAT_TIMEOUT_MS);
-        if (isDead) {
+        const isSameCall = Boolean(callSessionId) && callSessionId === this.activeCallSessionId;
+        if (isDead || isSameCall) {
           this.terminateStaleActiveSocket();
         } else {
           socket.write("HTTP/1.1 409 Conflict\r\nConnection: close\r\n\r\n"); socket.destroy(); return;
@@ -226,7 +236,10 @@ export class PhoneBridgeService {
       }
       socketServer.handleUpgrade(request, socket, head, (webSocket) => socketServer.emit("connection", webSocket, request));
     });
-    socketServer.on("connection", (socket) => this.acceptCall(socket));
+    socketServer.on("connection", (socket, request) => {
+      const url = new URL(request.url ?? "/", `http://${request.headers.host ?? "localhost"}`);
+      this.acceptCall(socket, validCallSessionId(url.searchParams.get("callSessionId")));
+    });
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
       server.listen(this.config.port, this.options.host ?? "0.0.0.0", () => { server.off("error", reject); resolve(); });
@@ -286,12 +299,15 @@ export class PhoneBridgeService {
     } catch { return sendJson(response, 400, { error: "请求无效。" }); }
   }
 
-  private acceptCall(socket: WebSocket): void {
+  private acceptCall(socket: WebSocket, callSessionId = ""): void {
     if (this.activeSocket && this.activeSocket !== socket) {
       this.terminateStaleActiveSocket();
     }
+    const resumedCall = callSessionId && this.resumableCall?.id === callSessionId ? this.resumableCall : null;
+    if (!resumedCall) this.resumableCall = null;
     const callId = ++this.activeCallId;
     this.activeSocket = socket;
+    this.activeCallSessionId = callSessionId;
     this.activeSocketLastSeen = Date.now();
     this.emit();
     socket.on("pong", () => {
@@ -300,13 +316,13 @@ export class PhoneBridgeService {
     socket.on("error", (error) => {
       reportError(errorMessage(error));
     });
-    let repoId = "";
+    let repoId = resumedCall?.repoId ?? "";
     let streamOpen = false;
     let turn = 0;
     let replyText = "";
     let pendingText = "";
     let speechChunkCount = 0;
-    let phonePersonaSent = false;
+    let phonePersonaSent = resumedCall?.phonePersonaSent ?? false;
     let synthesisChain = Promise.resolve();
     let activeSynthesis: AbortController | null = null;
     let failedTurn = -1;
@@ -317,6 +333,9 @@ export class PhoneBridgeService {
       speechChunkCount = 0;
       textDeltaState.lastRecordId = null;
       textDeltaState.lastRecordText = "";
+    };
+    const saveCallSnapshot = () => {
+      if (callSessionId && repoId) this.resumableCall = { id: callSessionId, repoId, phonePersonaSent };
     };
     const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const status = (state: string, detail?: string) => sendJsonMessage({ type: "call:status", state, ...(detail ? { detail } : {}) });
@@ -412,8 +431,9 @@ export class PhoneBridgeService {
           }
           // A call without a selected project lands on the default Inbox, the
           // same target the Desktop pins for work outside a project.
-          repoId = requestedRepoId ?? projects.find((project) => project.kind === "inbox")?.repoId ?? projects[0]?.repoId ?? "";
+          repoId = resumedCall?.repoId ?? requestedRepoId ?? projects.find((project) => project.kind === "inbox")?.repoId ?? projects[0]?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
+          saveCallSnapshot();
           await (this.options.phoneSynthesis.prepare?.() ?? Promise.resolve());
           if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
           await this.runSpeechTask(async () => {
@@ -468,6 +488,7 @@ export class PhoneBridgeService {
               ? `The CEO said: ${transcriptionText}`
               : `${PHONE_PERSONA}\n\nThe CEO said: ${transcriptionText}`;
             phonePersonaSent = true;
+            saveCallSnapshot();
             status("thinking");
             await this.options.runService.sendManagerDesk({ repoId, message: managerMessage });
           } finally {
@@ -524,13 +545,17 @@ export class PhoneBridgeService {
           await this.options.runService.releaseManagerDesk(repoId);
           if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
           phonePersonaSent = false;
+          saveCallSnapshot();
           sendJsonMessage({ type: "call:new_chat", ok: true });
           if (streamOpen && this.activeCallId === callId && socket.readyState === WebSocket.OPEN) {
             status("listening");
           }
           return;
         }
-        if (message.type === "call:end") socket.close(1000, "Call ended");
+        if (message.type === "call:end") {
+          if (this.resumableCall?.id === callSessionId) this.resumableCall = null;
+          socket.close(1000, "Call ended");
+        }
         if (message.type === "call:ping") {
           sendJsonMessage({ type: "call:pong" });
           return;
@@ -538,7 +563,11 @@ export class PhoneBridgeService {
       } catch (error) { reportError(errorMessage(error)); }
     });
     socket.on("close", () => {
-      unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText(); if (this.activeSocket === socket) this.activeSocket = null;
+      unsubscribe(); turn++; activeSynthesis?.abort(); activeSynthesis = null; resetTurnText();
+      if (this.activeSocket === socket) {
+        this.activeSocket = null;
+        this.activeCallSessionId = "";
+      }
       this.emit();
       this.cleanupCallSpeech(callId);
     });
@@ -587,6 +616,7 @@ export class PhoneBridgeService {
 function normalizeConfig(value: Partial<PersistedPhoneBridgeConfig>): PersistedPhoneBridgeConfig {
   return { enabled: value.enabled === true, port: validPort(value.port ?? DEFAULT_PORT), pin: /^\d{6}$/.test(value.pin ?? "") ? value.pin! : createPin() };
 }
+function validCallSessionId(value: unknown): string { return typeof value === "string" && /^[a-z0-9-]{8,128}$/i.test(value) ? value : ""; }
 function validPort(value: number): number { if (!Number.isInteger(value) || value < 1024 || value > 65535) throw new Error("Phone Bridge port must be between 1024 and 65535."); return value; }
 function createPin(): string { return String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0"); }
 function safeEqual(left: string, right: string): boolean { const a = Buffer.from(left); const b = Buffer.from(right); return a.length === b.length && timingSafeEqual(a, b); }
