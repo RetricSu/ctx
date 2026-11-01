@@ -60,6 +60,73 @@ test("Quick Tunnel captures its public URL and stops the owned child", async () 
   assert.deepEqual(child.signals, ["SIGTERM"]);
 });
 
+test("Quick Tunnel restarts after an unexpected exit and explicit stop cancels pending retries", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-cloudflared-"));
+  const binary = path.join(root, "cloudflared");
+  await writeFile(binary, "#!/bin/sh\n", "utf8");
+  await chmod(binary, 0o755);
+  const children: FakeTunnelChild[] = [];
+  const service = new PhoneTunnelService({
+    binaryPath: binary,
+    envPath: "",
+    platform: "linux",
+    spawn: () => {
+      const child = new FakeTunnelChild();
+      children.push(child);
+      const index = children.length;
+      queueMicrotask(() => child.stderr.write(`INF Your quick Tunnel has been created https://recovery-${index}-ctx.trycloudflare.com\n`));
+      return child;
+    },
+    startTimeoutMs: 1_000,
+    restartBaseDelayMs: 5,
+  });
+
+  await service.start("http://127.0.0.1:4100");
+  assert.equal(children.length, 1);
+  children[0]!.emit("exit", 1, null);
+  for (let attempt = 0; attempt < 100 && service.status().state !== "running"; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  }
+  assert.equal(children.length, 2, "An exited tunnel must be replaced without manual intervention");
+  assert.equal(service.status().publicUrl, "https://recovery-2-ctx.trycloudflare.com");
+  assert.match(service.status().detail, /new QR code/, "A replacement Quick Tunnel must tell the user to pair the phone again");
+
+  children[1]!.emit("exit", 1, null);
+  assert.equal(service.status().state, "failed");
+  const stopped = await service.stop();
+  assert.equal(stopped.state, "stopped");
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  assert.equal(children.length, 2, "Explicit stop must cancel the scheduled reconnect");
+});
+
+test("Quick Tunnel retries failed starts with exponential backoff capped at 30 seconds", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-cloudflared-"));
+  const binary = path.join(root, "cloudflared");
+  await writeFile(binary, "#!/bin/sh\n", "utf8");
+  await chmod(binary, 0o755);
+  const service = new PhoneTunnelService({
+    binaryPath: binary,
+    envPath: "",
+    platform: "linux",
+    spawn: () => {
+      const child = new FakeTunnelChild();
+      queueMicrotask(() => child.emit("exit", 1, null));
+      return child;
+    },
+    startTimeoutMs: 1_000,
+  });
+
+  const retryDelays: number[] = [];
+  for (let attempt = 0; attempt < 7; attempt++) {
+    await service.start("http://127.0.0.1:4100");
+    const seconds = service.status().detail.match(/Retrying automatically in (\d+)s/)?.[1];
+    assert.ok(seconds, "A failed child must expose its automatic retry schedule");
+    retryDelays.push(Number(seconds));
+  }
+  assert.deepEqual(retryDelays, [1, 2, 4, 8, 16, 30, 30]);
+  await service.stop();
+});
+
 test("missing cloudflared returns installation guidance without spawning", async () => {
   const service = new PhoneTunnelService({ envPath: "/path/that/does/not/exist", platform: "darwin" });
   const status = await service.inspect();

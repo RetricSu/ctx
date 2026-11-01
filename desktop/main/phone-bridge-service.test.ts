@@ -203,6 +203,7 @@ test("Phone Bridge releases the live Manager desk on call:new_chat and opens a f
   let listener: ((event: TaskRunEvent) => void) | null = null;
   const events: string[] = [];
   const managerMessages: string[] = [];
+  const managerRunIds: Array<string | undefined> = [];
   const speech = {
     turns: 0,
     async startStream() {},
@@ -222,9 +223,10 @@ test("Phone Bridge releases the live Manager desk on call:new_chat and opens a f
     runService: {
       subscribe(callback: (event: TaskRunEvent) => void) { listener = callback; return () => { listener = null; }; },
       async releaseManagerDesk(repoId: string) { events.push(`release:${repoId}`); return { id: "run_1" }; },
-      async sendManagerDesk(input: { repoId: string; message: string }) {
+      async sendManagerDesk(input: { repoId: string; message: string; runId?: string }) {
         events.push(`send:${input.repoId}`);
         managerMessages.push(input.message);
+        managerRunIds.push(input.runId);
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "Reply." });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "idle", sessionId: "session_1" });
         return { id: "run_1" };
@@ -257,6 +259,7 @@ test("Phone Bridge releases the live Manager desk on call:new_chat and opens a f
     assert.ok(messages.some((message) => message.type === "call:new_chat" && message.ok === true), "the bridge confirms the new-chat request");
     assert.deepEqual(events, ["send:repo_1", "release:repo_1", "send:repo_1", "send:repo_1"], "release lands between the pre-reset send and the fresh send");
     assert.equal(managerMessages.length, 3);
+    assert.deepEqual(managerRunIds, [undefined, undefined, "run_1"], "new-chat drops the old run binding before the fresh send");
     assert.match(managerMessages[0]!, /Always reply in English/);
     assert.match(managerMessages[1]!, /Always reply in English/, "the fresh conversation receives the phone persona again");
     assert.equal(managerMessages[2], "The CEO said: turn 3 question", "follow-up turns reuse the fresh conversation without the persona");
@@ -490,6 +493,114 @@ test("Phone Bridge preserves exclusivity for healthy active call and rejects sec
     assert.equal(socket1.readyState, WebSocket.OPEN, "First call must remain OPEN and unaffected");
 
     socket1.close();
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Phone Bridge restores the exact Manager run and revokes offline snapshots on PIN reset", async () => {
+  const stateRoot = await mkdtemp(path.join(os.tmpdir(), "ctx-phone-bridge-"));
+  const iconPath = path.join(stateRoot, "icon.png");
+  await writeFile(iconPath, Buffer.from([137, 80, 78, 71]));
+  const port = await unusedPort();
+  let streamOpen = false;
+  let turnCount = 0;
+  let liveRunId = "run_phone";
+  const listeners = new Set<(event: TaskRunEvent) => void>();
+  const managerInputs: Array<{ message: string; runId?: string }> = [];
+  const speech = {
+    async startStream() { streamOpen = true; },
+    pushStreamChunk() { assert.equal(streamOpen, true); },
+    async endStream() { streamOpen = false; turnCount++; return { text: `question-${turnCount}`, provider: "fake", model: "fake" }; },
+    async cancelStream() { streamOpen = false; },
+  };
+  const service = new PhoneBridgeService({
+    stateRoot,
+    iconPath,
+    projectService: { listProjects: async () => [{ repoId: "repo_1", kind: "repo", name: "Ctx", branch: "main", repoRoot: "/private/ctx" }] } as never,
+    runService: {
+      subscribe(listener: (event: TaskRunEvent) => void) { listeners.add(listener); return () => { listeners.delete(listener); }; },
+      async sendManagerDesk(input: { message: string; runId?: string }) {
+        managerInputs.push(input);
+        liveRunId = input.runId ?? liveRunId;
+        return { id: liveRunId };
+      },
+      async releaseManagerDesk() { return { id: "released" }; },
+    } as never,
+    speechService: speech,
+    phoneSynthesis: { async prepare() {}, async synthesizeStream() {} },
+    host: "127.0.0.1",
+  });
+
+  await service.initialize();
+  await service.update({ port, enabled: true });
+  try {
+    const authenticate = async () => {
+      const response = await fetch(`http://127.0.0.1:${port}/api/auth`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ pin: service.status().pin }),
+      });
+      return String((await response.json() as { token: unknown }).token);
+    };
+    const callSessionId = "call-session-0001";
+    const openCall = (token: string) => new Promise<WebSocket>((resolve, reject) => {
+      const socket = new WebSocket(`ws://127.0.0.1:${port}/ws/call?token=${encodeURIComponent(token)}&callSessionId=${callSessionId}`);
+      socket.on("open", () => socket.send(JSON.stringify({ type: "call:start", repoId: "repo_1" })));
+      socket.on("message", (data) => {
+        const message = JSON.parse(data.toString()) as { type?: string; state?: string };
+        if (message.type === "call:status" && message.state === "listening") resolve(socket);
+      });
+      socket.once("error", reject);
+    });
+    const sendTurn = (socket: WebSocket) => {
+      socket.send(JSON.stringify({ type: "audio:turn_start" }));
+      socket.send(new Uint8Array([1, 0, 2, 0]));
+      socket.send(JSON.stringify({ type: "audio:turn_end" }));
+    };
+    const waitForManagerInputs = async (count: number) => {
+      for (let attempt = 0; attempt < 100 && managerInputs.length < count; attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+      assert.equal(managerInputs.length, count);
+    };
+
+    const socket1 = await openCall(await authenticate());
+    sendTurn(socket1);
+    await waitForManagerInputs(1);
+    assert.equal(socket1.readyState, WebSocket.OPEN);
+
+    // Another Desk conversation becoming live must not capture this phone's
+    // next turn. The same call also takes over its old socket immediately.
+    liveRunId = "run_other";
+    const socket2 = await openCall(await authenticate());
+    assert.equal(socket2.readyState, WebSocket.OPEN);
+    assert.notEqual(socket1.readyState, WebSocket.OPEN);
+    sendTurn(socket2);
+    await waitForManagerInputs(2);
+    assert.equal(managerInputs[1]!.runId, "run_phone");
+    assert.match(managerInputs[0]!.message, /You are giving the CEO a spoken project update/);
+    assert.equal(managerInputs[1]!.message, "The CEO said: question-2");
+
+    const agentChunks: string[] = [];
+    socket2.on("message", (data) => {
+      const message = JSON.parse(data.toString()) as { type?: string; textChunk?: string };
+      if (message.type === "transcript:agent") agentChunks.push(String(message.textChunk));
+    });
+    for (const [runId, text] of [["run_other", "Wrong conversation."], ["run_phone", "Right conversation."]] as const) {
+      const identity = { taskId: deskTaskId("repo_1"), runId, sessionId: `session_${runId}` };
+      for (const listener of listeners) listener({ ...identity, kind: "text", text });
+      for (const listener of listeners) listener({ ...identity, kind: "idle" });
+    }
+    for (let attempt = 0; attempt < 100 && agentChunks.length === 0; attempt++) await new Promise((resolve) => setTimeout(resolve, 10));
+    assert.deepEqual(agentChunks, ["Right conversation."]);
+
+    socket2.close();
+    await waitForIdleCall(service);
+    await service.update({ resetPin: true });
+    liveRunId = "run_other";
+    const socket3 = await openCall(await authenticate());
+    sendTurn(socket3);
+    await waitForManagerInputs(3);
+    assert.equal(managerInputs[2]!.runId, undefined, "PIN rotation must discard the offline run binding");
+    assert.match(managerInputs[2]!.message, /You are giving the CEO a spoken project update/, "The revoked session starts a fresh phone context");
+    socket3.close();
   } finally {
     await service.stop();
   }

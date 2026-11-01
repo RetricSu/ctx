@@ -609,6 +609,8 @@ test("phone PWA behavioral: reconnect preserves accumulated transcript and timer
   ws1.open();
   await harness.timers.flush();
   ws1.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+  const callSessionId = new URL(ws1.url).searchParams.get("callSessionId");
+  assert.ok(callSessionId && callSessionId.length >= 8);
 
   // Advance 5 seconds into call
   await harness.timers.tick(5_000);
@@ -625,6 +627,7 @@ test("phone PWA behavioral: reconnect preserves accumulated transcript and timer
 
   // ws2 connects
   const ws2 = MockWebSocket.instances[1]!;
+  assert.equal(new URL(ws2.url).searchParams.get("callSessionId"), callSessionId, "Reconnect must retain the resumable call identity");
   ws2.open();
   await harness.timers.flush();
   ws2.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
@@ -861,36 +864,32 @@ test("phone PWA behavioral: stale 401 from old session does not revoke new token
   assert.equal(harness.mockLocalStorage.getItem("ctx-phone-token"), "token-2", "New token must be preserved against stale 401");
 });
 
-test("phone PWA behavioral: open socket without call:status times out and halts after 6 retries", async () => {
+test("phone PWA behavioral: open socket without call:status keeps retrying beyond six attempts", async () => {
   const harness = setupPwaHarness({ initialRepoId: "inbox" });
   await harness.timers.flush();
 
   harness.getElem("call").onclick();
   await harness.timers.flush();
 
-  // Simulate initial attempt + 6 retry attempts (total 7 sockets)
+  // Seven failed attempts must not permanently park the call in an error state.
   for (let attempt = 1; attempt <= 7; attempt++) {
     const ws = MockWebSocket.instances[attempt - 1]!;
     ws.open();
     await harness.timers.flush();
-    // Advance past STATUS_TIMEOUT_MS (30s)
     await harness.timers.tick(30_000);
-    // ws is closed by status timeout
     assert.equal(ws.readyState, 3);
-    // If not the final attempt, advance backoff delay to trigger next retry
-    if (attempt < 7) {
-      const delay = Math.min(10000, Math.floor(1500 * Math.pow(1.5, attempt - 1)));
-      await harness.timers.tick(delay);
-    }
+    const delay = Math.min(10000, Math.floor(1500 * Math.pow(1.5, attempt - 1)));
+    await harness.timers.tick(delay);
   }
 
-  // After 6 retries, retry stops (total 7 sockets, no 8th socket)
-  assert.equal(MockWebSocket.instances.length, 7, "Must halt after 6 retries (7 total attempts)");
-  assert.match(harness.getElem("stateError").textContent, /已停止自动重试/);
+  assert.equal(MockWebSocket.instances.length, 8, "The eighth socket must be attempted without requiring user input");
 
-  // Advance another 60s to ensure no further sockets are spawned
-  await harness.timers.tick(60_000);
-  assert.equal(MockWebSocket.instances.length, 7);
+  const ws8 = MockWebSocket.instances[7]!;
+  ws8.open();
+  await harness.timers.flush();
+  ws8.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+  assert.equal(harness.getElem("main").dataset.state, "listening");
+  assert.equal(harness.getElem("talk").disabled, false);
 });
 
 test("phone PWA behavioral: late resume from old capture does not kill new call active stream or audio nodes", async () => {
@@ -1038,46 +1037,30 @@ test("phone PWA behavioral: socket close invalidates pending getUserMedia and wa
   assert.equal(lock1Released, true, "WakeLock resolving after socket close must be released immediately");
 });
 
-test("phone PWA behavioral: returning to foreground after 6 retries exhausted automatically redials", async () => {
+test("phone PWA behavioral: returning to foreground during reconnect backoff redials immediately", async () => {
   const harness = setupPwaHarness({ initialRepoId: "inbox" });
   await harness.timers.flush();
 
   harness.getElem("call").onclick();
   await harness.timers.flush();
+  const ws1 = MockWebSocket.instances[0]!;
+  ws1.open();
+  await harness.timers.flush();
+  await harness.timers.tick(30_000);
+  assert.equal(ws1.readyState, 3);
+  assert.equal(MockWebSocket.instances.length, 1);
 
-  // Exhaust all 7 attempts (initial + 6 retries)
-  for (let attempt = 1; attempt <= 7; attempt++) {
-    const ws = MockWebSocket.instances[attempt - 1]!;
-    ws.open();
-    await harness.timers.flush();
-    await harness.timers.tick(30_000); // status timeout
-    if (attempt < 7) {
-      const delay = Math.min(10000, Math.floor(1500 * Math.pow(1.5, attempt - 1)));
-      await harness.timers.tick(delay);
-    }
-  }
-
-  assert.equal(MockWebSocket.instances.length, 7);
-  assert.match(harness.getElem("stateError").textContent, /已停止自动重试/);
-  // Last socket is strictly CLOSED
-  const lastWs = MockWebSocket.instances[6]!;
-  assert.equal(lastWs.readyState, 3);
-
-  // User returns to foreground
   harness.mockDocument.visibilityState = "visible";
   harness.mockDocument.dispatch("visibilitychange");
   await harness.timers.flush();
 
-  // Redial must have been triggered! Socket 8 spawned!
-  assert.equal(MockWebSocket.instances.length, 8, "Foreground return after exhaustion must trigger redial");
-  const ws8 = MockWebSocket.instances[7]!;
-  assert.equal(ws8.readyState, 0);
-
-  // ws8 connects and reaches listening
-  ws8.open();
+  assert.equal(MockWebSocket.instances.length, 2, "Foreground return must bypass the remaining backoff delay");
+  const ws2 = MockWebSocket.instances[1]!;
+  ws2.open();
   await harness.timers.flush();
-  ws8.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
-  assert.equal(harness.getElem("status").textContent, "正在听你说");
+  ws2.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
+  assert.equal(harness.getElem("main").dataset.state, "listening");
+  assert.equal(harness.getElem("talk").disabled, false);
 });
 
 test("phone PWA behavioral: explicit hangup never resurrects on foreground visibility change or online", async () => {
@@ -1106,6 +1089,12 @@ test("phone PWA behavioral: explicit hangup never resurrects on foreground visib
   // No new socket must be spawned
   assert.equal(MockWebSocket.instances.length, 1, "Must never resurrect on foreground when explicitly hung up");
   assert.equal(harness.getElem("status").textContent, "准备呼叫");
+
+  const previousSessionId = new URL(ws1.url).searchParams.get("callSessionId");
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  const ws2 = MockWebSocket.instances[1]!;
+  assert.notEqual(new URL(ws2.url).searchParams.get("callSessionId"), previousSessionId, "A deliberate new call must not resume the hung-up session");
 });
 
 test("phone PWA behavioral: connecting socket is not duplicated by foreground or online events", async () => {
