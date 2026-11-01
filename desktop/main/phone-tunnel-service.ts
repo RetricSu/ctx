@@ -93,6 +93,7 @@ export class PhoneTunnelService {
     this.state = "starting";
     this.publicUrl = null;
     this.detail = "Connecting to Cloudflare…";
+    const recovering = this.restartAttempts > 0;
     this.emit();
 
     let child: TunnelChild;
@@ -128,7 +129,9 @@ export class PhoneTunnelService {
         this.state = "running";
         this.publicUrl = match;
         this.restartAttempts = 0;
-        this.detail = "Temporary HTTPS address is live.";
+        this.detail = recovering
+          ? "A new temporary address is live. Scan the new QR code on your phone."
+          : "Temporary HTTPS address is live.";
         settle(this.emit());
       };
       child.stdout.on("data", receive);
@@ -173,7 +176,8 @@ export class PhoneTunnelService {
   private scheduleRestart(): void {
     if (!this.wantsRunning || !this.localUrl || !this.binaryPath || this.child || this.restartTimer) return;
     this.restartAttempts++;
-    const delay = Math.min(RESTART_MAX_DELAY_MS, this.options.restartBaseDelayMs ?? (RESTART_BASE_DELAY_MS * 2 ** (this.restartAttempts - 1)));
+    const baseDelay = this.options.restartBaseDelayMs ?? RESTART_BASE_DELAY_MS;
+    const delay = Math.min(RESTART_MAX_DELAY_MS, baseDelay * 2 ** (this.restartAttempts - 1));
     this.detail = `${this.detail} Retrying automatically in ${Math.max(1, Math.round(delay / 1_000))}s.`;
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;

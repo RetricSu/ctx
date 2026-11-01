@@ -89,6 +89,7 @@ test("Quick Tunnel restarts after an unexpected exit and explicit stop cancels p
   }
   assert.equal(children.length, 2, "An exited tunnel must be replaced without manual intervention");
   assert.equal(service.status().publicUrl, "https://recovery-2-ctx.trycloudflare.com");
+  assert.match(service.status().detail, /new QR code/, "A replacement Quick Tunnel must tell the user to pair the phone again");
 
   children[1]!.emit("exit", 1, null);
   assert.equal(service.status().state, "failed");
@@ -96,6 +97,34 @@ test("Quick Tunnel restarts after an unexpected exit and explicit stop cancels p
   assert.equal(stopped.state, "stopped");
   await new Promise((resolve) => setTimeout(resolve, 30));
   assert.equal(children.length, 2, "Explicit stop must cancel the scheduled reconnect");
+});
+
+test("Quick Tunnel retries failed starts with exponential backoff capped at 30 seconds", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-cloudflared-"));
+  const binary = path.join(root, "cloudflared");
+  await writeFile(binary, "#!/bin/sh\n", "utf8");
+  await chmod(binary, 0o755);
+  const service = new PhoneTunnelService({
+    binaryPath: binary,
+    envPath: "",
+    platform: "linux",
+    spawn: () => {
+      const child = new FakeTunnelChild();
+      queueMicrotask(() => child.emit("exit", 1, null));
+      return child;
+    },
+    startTimeoutMs: 1_000,
+  });
+
+  const retryDelays: number[] = [];
+  for (let attempt = 0; attempt < 7; attempt++) {
+    await service.start("http://127.0.0.1:4100");
+    const seconds = service.status().detail.match(/Retrying automatically in (\d+)s/)?.[1];
+    assert.ok(seconds, "A failed child must expose its automatic retry schedule");
+    retryDelays.push(Number(seconds));
+  }
+  assert.deepEqual(retryDelays, [1, 2, 4, 8, 16, 30, 30]);
+  await service.stop();
 });
 
 test("missing cloudflared returns installation guidance without spawning", async () => {

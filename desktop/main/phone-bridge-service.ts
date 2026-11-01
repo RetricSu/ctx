@@ -64,7 +64,7 @@ export interface PhoneBridgeServiceOptions {
 
 interface PersistedPhoneBridgeConfig { enabled: boolean; port: number; pin: string }
 interface FailureWindow { count: number; firstAt: number; lockedUntil: number }
-interface ResumablePhoneCall { id: string; repoId: string; phonePersonaSent: boolean }
+interface ResumablePhoneCall { id: string; repoId: string; managerRunId: string | null; phonePersonaSent: boolean }
 
 export class PhoneBridgeService {
   private config: PersistedPhoneBridgeConfig = { enabled: false, port: DEFAULT_PORT, pin: createPin() };
@@ -126,12 +126,13 @@ export class PhoneBridgeService {
     if (input.resetPin) {
       next.pin = createPin();
       this.secret = randomBytes(32);
+      this.activeCallSessionId = "";
+      this.resumableCall = null;
       if (this.activeSocket) {
         const stale = this.activeSocket;
         const staleCallId = this.activeCallId;
         this.activeSocket = null;
         this.activeCallSessionId = "";
-        this.resumableCall = null;
         this.cleanupCallSpeech(staleCallId);
         try { stale.close(4001, "Phone PIN reset"); } catch {}
       }
@@ -323,6 +324,9 @@ export class PhoneBridgeService {
     let pendingText = "";
     let speechChunkCount = 0;
     let phonePersonaSent = resumedCall?.phonePersonaSent ?? false;
+    let managerRunId = resumedCall?.managerRunId ?? null;
+    let managerRunPending = false;
+    const pendingManagerEvents: TaskRunEvent[] = [];
     let synthesisChain = Promise.resolve();
     let activeSynthesis: AbortController | null = null;
     let failedTurn = -1;
@@ -335,7 +339,7 @@ export class PhoneBridgeService {
       textDeltaState.lastRecordText = "";
     };
     const saveCallSnapshot = () => {
-      if (callSessionId && repoId) this.resumableCall = { id: callSessionId, repoId, phonePersonaSent };
+      if (callSessionId && repoId) this.resumableCall = { id: callSessionId, repoId, managerRunId, phonePersonaSent };
     };
     const sendJsonMessage = (value: unknown) => { if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(value)); };
     const status = (state: string, detail?: string) => sendJsonMessage({ type: "call:status", state, ...(detail ? { detail } : {}) });
@@ -373,8 +377,8 @@ export class PhoneBridgeService {
         }
       });
     };
-    const unsubscribe = this.options.runService.subscribe((event: TaskRunEvent) => {
-      if (!repoId || event.taskId !== deskTaskId(repoId)) return;
+    const handleManagerEvent = (event: TaskRunEvent) => {
+      if (!managerRunId || event.runId !== managerRunId) return;
       if (event.kind === "text") {
         if (failedTurn !== turn) status("thinking");
         const delta = extractTextDelta(event, textDeltaState);
@@ -413,6 +417,14 @@ export class PhoneBridgeService {
         }
       }
       if (event.kind === "error") reportError(event.message);
+    };
+    const unsubscribe = this.options.runService.subscribe((event: TaskRunEvent) => {
+      if (!repoId || event.taskId !== deskTaskId(repoId)) return;
+      if (managerRunPending) {
+        pendingManagerEvents.push(event);
+        return;
+      }
+      handleManagerEvent(event);
     });
     socket.on("message", async (data, isBinary) => {
       if (this.activeSocket === socket) this.activeSocketLastSeen = Date.now();
@@ -487,10 +499,28 @@ export class PhoneBridgeService {
             const managerMessage = phonePersonaSent
               ? `The CEO said: ${transcriptionText}`
               : `${PHONE_PERSONA}\n\nThe CEO said: ${transcriptionText}`;
-            phonePersonaSent = true;
-            saveCallSnapshot();
             status("thinking");
-            await this.options.runService.sendManagerDesk({ repoId, message: managerMessage });
+            pendingManagerEvents.length = 0;
+            managerRunPending = true;
+            try {
+              const managerRun = await this.options.runService.sendManagerDesk({
+                repoId,
+                message: managerMessage,
+                ...(managerRunId ? { runId: managerRunId } : {}),
+              });
+              if (this.activeCallId === callId) {
+                managerRunId = managerRun.id;
+                phonePersonaSent = true;
+                saveCallSnapshot();
+              }
+            } catch (error) {
+              pendingManagerEvents.length = 0;
+              throw error;
+            } finally {
+              managerRunPending = false;
+            }
+            const queuedEvents = pendingManagerEvents.splice(0);
+            for (const event of queuedEvents) handleManagerEvent(event);
           } finally {
             if (currentTurn === turn && this.activeCallId === callId && socket.readyState === WebSocket.OPEN && !streamOpen) {
               try {
@@ -545,6 +575,8 @@ export class PhoneBridgeService {
           await this.options.runService.releaseManagerDesk(repoId);
           if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
           phonePersonaSent = false;
+          managerRunId = null;
+          pendingManagerEvents.length = 0;
           saveCallSnapshot();
           sendJsonMessage({ type: "call:new_chat", ok: true });
           if (streamOpen && this.activeCallId === callId && socket.readyState === WebSocket.OPEN) {

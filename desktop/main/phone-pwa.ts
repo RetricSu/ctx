@@ -9,7 +9,7 @@ export const PHONE_PWA_MANIFEST = JSON.stringify({
 });
 
 export const PHONE_PWA_SERVICE_WORKER = `
-const CACHE = "ctx-manager-phone-v11";
+const CACHE = "ctx-manager-phone-v12";
 self.addEventListener("install", event => event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(["/", "/manifest.json"])).then(() => self.skipWaiting())));
 self.addEventListener("activate", event => event.waitUntil(Promise.all([
   caches.keys().then(keys => Promise.all(keys.filter(key => key.startsWith("ctx-manager-phone-") && key !== CACHE).map(key => caches.delete(key)))),
@@ -1417,7 +1417,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
           try{ws.close();}catch{}
           return;
         }
-        ws.send(JSON.stringify({type:"call:start",repoId,callSessionId}));
+        ws.send(JSON.stringify({type:"call:start",repoId}));
         lastServerMessageAt=Date.now();
 
         statusTimeoutTimer=setTimeout(()=>{

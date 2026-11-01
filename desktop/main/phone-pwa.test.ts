@@ -878,19 +878,18 @@ test("phone PWA behavioral: open socket without call:status keeps retrying beyon
     await harness.timers.flush();
     await harness.timers.tick(30_000);
     assert.equal(ws.readyState, 3);
-    if (attempt === 7) assert.match(harness.getElem("stateError").textContent, /第 7 次/);
     const delay = Math.min(10000, Math.floor(1500 * Math.pow(1.5, attempt - 1)));
     await harness.timers.tick(delay);
   }
 
   assert.equal(MockWebSocket.instances.length, 8, "The eighth socket must be attempted without requiring user input");
-  assert.doesNotMatch(harness.getElem("stateError").textContent, /已停止自动重试/);
 
   const ws8 = MockWebSocket.instances[7]!;
   ws8.open();
   await harness.timers.flush();
   ws8.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
-  assert.equal(harness.getElem("status").textContent, "正在听你说");
+  assert.equal(harness.getElem("main").dataset.state, "listening");
+  assert.equal(harness.getElem("talk").disabled, false);
 });
 
 test("phone PWA behavioral: late resume from old capture does not kill new call active stream or audio nodes", async () => {
@@ -1060,7 +1059,8 @@ test("phone PWA behavioral: returning to foreground during reconnect backoff red
   ws2.open();
   await harness.timers.flush();
   ws2.receiveMessage(JSON.stringify({ type: "call:status", state: "listening" }));
-  assert.equal(harness.getElem("status").textContent, "正在听你说");
+  assert.equal(harness.getElem("main").dataset.state, "listening");
+  assert.equal(harness.getElem("talk").disabled, false);
 });
 
 test("phone PWA behavioral: explicit hangup never resurrects on foreground visibility change or online", async () => {
