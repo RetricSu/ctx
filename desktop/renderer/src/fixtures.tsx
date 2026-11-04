@@ -3,7 +3,7 @@ import type { TrayHistoryWindow } from "../../shared/ipc.js";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { CSSProperties, ReactElement, ReactNode } from "react";
-import { Folder, LayoutGrid, MessagesSquare, PanelBottom, PanelRight } from "lucide-react";
+import { Folder, LayoutGrid, LoaderCircle, MessagesSquare, PanelBottom, PanelRight } from "lucide-react";
 import "./app.css";
 import "./fixtures.css";
 import type {
@@ -4426,6 +4426,41 @@ const catalog: FixtureSection[] = [
               <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
             </div>
             <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
+          </section>
+        ),
+      },
+      {
+        id: "history-loading",
+        title: "Conversation history loading",
+        note: "the initial task stays visible while persisted replies are restored",
+        width: 720,
+        render: () => (
+          <section className="thread" aria-label="Conversation history loading">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
+            </div>
+            <p className="thread-history-loading" role="status">
+              <LoaderCircle className="spin" size={14} aria-hidden="true" />
+              Loading conversation history…
+            </p>
+          </section>
+        ),
+      },
+      {
+        id: "history-loading-dark",
+        title: "Conversation history loading · dark",
+        note: "history feedback uses the same quiet semantic colors in dark theme",
+        width: 720,
+        theme: "dark",
+        render: () => (
+          <section className="thread" aria-label="Conversation history loading in dark theme">
+            <div className="user-message-group">
+              <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
+            </div>
+            <p className="thread-history-loading" role="status">
+              <LoaderCircle className="spin" size={14} aria-hidden="true" />
+              Loading conversation history…
+            </p>
           </section>
         ),
       },

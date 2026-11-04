@@ -249,6 +249,8 @@ export function App(): ReactElement {
   const [selectedOwner, setSelectedOwner] = useState<RosterOwner | null>(null);
   const [agentManagerOpen, setAgentManagerOpen] = useState(false);
   const [agentRuns, setAgentRuns] = useState<AgentRun[]>([]);
+  const [taskRunsLoading, setTaskRunsLoading] = useState(false);
+  const [taskHistoryLoading, setTaskHistoryLoading] = useState(false);
   const [liveSessions, setLiveSessions] = useState<LiveAgentSession[]>([]);
   const liveSessionsRevisionRef = useRef(-1);
   const [taskHandoff, setTaskHandoff] = useState<HandoffArtifact | null>(null);
@@ -275,6 +277,7 @@ export function App(): ReactElement {
   // conversation is live at a time; the rest are parked and resumable.
   const [deskSessionKey, setDeskSessionKey] = useState<string | null>(null);
   const [deskRunsLoading, setDeskRunsLoading] = useState(false);
+  const [deskHistoryLoading, setDeskHistoryLoading] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
   const [deskRuns, setDeskRuns] = useState<AgentRun[]>([]);
@@ -635,7 +638,7 @@ export function App(): ReactElement {
   const canStopDesk = Boolean(deskLive && deskLiveRun && isAgentRunInProgress(deskLiveRun.status));
   // Split the floor from the desk only when there is a desk thread to show;
   // collapsed by default — the desk is a strip above the composer until opened.
-  const deskHasContent = floorOpen && (deskTimeline.length > 0 || deskLive || deskRunsLoading);
+  const deskHasContent = floorOpen && (deskTimeline.length > 0 || deskLive || deskRunsLoading || deskHistoryLoading);
   const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
   // "Manager is working" only while a turn is in flight or a desk message is
   // being sent — an idle live desk is waiting for the next message, not working.
@@ -1236,16 +1239,21 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     if (!api) return;
     const requestId = ++taskOrchestrationRequestRef.current;
+    setTaskRunsLoading(true);
     setTaskHandoff(null);
-    const [runs, handoff, nextAssignments] = await Promise.all([
-      api.listTaskAgentRuns(taskId),
-      api.getTaskHandoff(taskId),
-      api.listTaskAssignments(taskId),
-    ]);
-    if (requestId !== taskOrchestrationRequestRef.current) return;
-    setAgentRuns(runs);
-    setTaskHandoff(handoff);
-    setAssignments(nextAssignments);
+    try {
+      const [runs, handoff, nextAssignments] = await Promise.all([
+        api.listTaskAgentRuns(taskId),
+        api.getTaskHandoff(taskId),
+        api.listTaskAssignments(taskId),
+      ]);
+      if (requestId !== taskOrchestrationRequestRef.current) return;
+      setAgentRuns(runs);
+      setTaskHandoff(handoff);
+      setAssignments(nextAssignments);
+    } finally {
+      if (requestId === taskOrchestrationRequestRef.current) setTaskRunsLoading(false);
+    }
   }, []);
 
   const openContext = useCallback(() => {
@@ -2794,7 +2802,10 @@ export function App(): ReactElement {
 
   useEffect(() => {
     const api = window.ctxDesktop;
-    if (!api || !selectedTask || agentRuns.length === 0) return;
+    if (!api || !selectedTask || agentRuns.length === 0) {
+      setTaskHistoryLoading(false);
+      return;
+    }
     const runsToHydrate = agentRuns.filter((run) => run.taskId === selectedTask.id);
     if (runsToHydrate.length === 0) return;
     const mainRuns = runsToHydrate.filter((run) => run.lane !== "side" && run.lane !== "member" && run.lane !== "direct" && run.lane !== "pair");
@@ -2810,10 +2821,14 @@ export function App(): ReactElement {
     // task with many runs must not re-read every run's events.
     const claim = runHydration.claim(selectedTask.id, runsToHydrate);
     const pending = claim.runs;
-    if (pending.length === 0) return;
+    if (pending.length === 0) {
+      setTaskHistoryLoading(false);
+      return;
+    }
     const pendingIds = new Set(pending.map((run) => run.id));
     const onlyPending = (runs: typeof runsToHydrate) => runs.filter((run) => pendingIds.has(run.id));
     let cancelled = false;
+    setTaskHistoryLoading(true);
     void Promise.all([
       Promise.all(onlyPending(mainRuns).map(async (run) => api.listRunEvents(run.id))),
       Promise.all(onlyPending(sideHydrate).map(async (run) => api.listRunEvents(run.id))),
@@ -2832,6 +2847,8 @@ export function App(): ReactElement {
       // A failed fetch stays unhydrated so the next workspace update retries it.
       claim.release();
       if (!cancelled) setNotice(errorMessage(error));
+    }).finally(() => {
+      if (!cancelled) setTaskHistoryLoading(false);
     });
     return () => { cancelled = true; };
   }, [selectedTask?.id, selectedRunIds]);
@@ -3085,12 +3102,18 @@ export function App(): ReactElement {
   const deskRunIds = deskRuns.map((run) => run.id).join("\0");
   useEffect(() => {
     const api = window.ctxDesktop;
-    if (!api || !floorOpen || !deskId || deskRuns.length === 0) return;
+    if (!api || !floorOpen || !deskId || deskRuns.length === 0) {
+      setDeskHistoryLoading(false);
+      return;
+    }
     let cancelled = false;
+    setDeskHistoryLoading(true);
     void Promise.all(deskRuns.map(async (run) => api.listRunEvents(run.id))).then((events) => {
       if (!cancelled) setTaskTimeline((current) => appendRunEventRecords(current, events.flat()));
     }).catch((error) => {
       if (!cancelled) setNotice(errorMessage(error));
+    }).finally(() => {
+      if (!cancelled) setDeskHistoryLoading(false);
     });
     return () => {
       cancelled = true;
@@ -3505,6 +3528,7 @@ export function App(): ReactElement {
               task={selectedTask}
               projectKickoff={false}
               timeline={selectedTimeline}
+              historyLoading={taskRunsLoading || taskHistoryLoading}
               optimisticInitialAttachments={optimisticInitial?.taskId === selectedTask.id ? optimisticInitial.attachments : EMPTY_IMAGE_ATTACHMENTS}
               sideChatTransfer={sideChatTransfer?.taskId === selectedTask.id ? sideChatTransfer : null}
               handoffTransfer={handoffTransfer?.taskId === selectedTask.id ? handoffTransfer : null}
@@ -3667,7 +3691,7 @@ export function App(): ReactElement {
               hasContent={deskHasContent}
               open={deskPanelOpen}
               onToggleOpen={setDeskPanelOpen}
-              loading={deskRunsLoading}
+              loading={deskRunsLoading || deskHistoryLoading}
               sessions={deskSessions}
               selectedKey={deskTargetSessionKey}
               onSelectSession={(key) => setDeskSessionKey(key)}

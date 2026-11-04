@@ -5243,6 +5243,15 @@ button.composer-diff {
   gap: var(--space-4);
 }
 
+.thread-history-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+}
+
 .runtime-switch-notice {
   display: grid;
   gap: 6px;
