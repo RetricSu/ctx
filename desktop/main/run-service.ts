@@ -5827,24 +5827,14 @@ ${message}`;
     const inspectHint = who
       ? `\n\n${who} ran this assignment. Use read_member_transcript to see what they said and did before deciding next steps.`
       : "";
-    const failureNote = `Squad assignment failed: ${message}${inspectHint}\n\nContinue as squad leader.`;
+    const failureNote = `Squad assignment failed: ${message}${inspectHint}\n\nThe failed member has been released. Use resume_assignment to continue their conversation, assign_agent_work for a fresh attempt (with a runtime override if needed), or finish the work yourself. Inspect partial changes before retrying; do not blindly repeat side effects. Continue as squad leader.`;
     const followupId = `followup_${randomBytes(6).toString("hex")}`;
     const leader = this.liveMain(taskId);
     if (leader) {
-      await this.recordAndEmit(leader, {
-        taskId,
-        kind: "followup",
-        messageId: followupId,
-        message: failureNote,
-        attachments: [],
-        status: "sent",
-        source: "squad-assignment",
-      });
-      leader.stashedSquadFailureNotes = leader.stashedSquadFailureNotes ?? [];
-      leader.stashedSquadFailureNotes.push(failureNote);
-      if (leader.pendingSquadAssignmentIds.length || (leader.pendingSquadResumes?.length ?? 0)) {
-        await this.startQueuedSquadAssignments(leader);
-      }
+      // Failures need the same real delivery path as successful member results:
+      // wake a parked leader now, or queue behind its current turn. Merely
+      // recording a sent event leaves it unaware until the next user message.
+      await this.resumeLeaderAfterAssignment(taskId, failureNote);
       return;
     }
     const latest = (await this.workflowService.listTaskAgentRuns(taskId))

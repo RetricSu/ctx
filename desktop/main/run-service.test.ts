@@ -4585,6 +4585,41 @@ test("resume_assignment falls back to the recorded transcript when session resum
   assert.match(prompt?.prompt ?? "", /internal handoff/);
 });
 
+for (const agentId of ["agent_reviewer", "agent_builder"]) {
+  test(`leader can recover failed ${agentId} and receive its completed result`, async () => {
+    const resumedMember = new FakeOpenCodeRun();
+    const { runService, task, leader, member, memberRun, tools } = await parkedSquadWithReviewer({
+      title: "Recover failed member",
+      goal: "Inspect the error path",
+      memberAgentId: agentId,
+      extraMembers: [resumedMember],
+    });
+    member.emit({ kind: "text", sessionId: "session-run", text: "Partial investigation." });
+    member.emit({ kind: "error", sessionId: "session-run", message: "stream disconnected" });
+    await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment failed")));
+    assert.equal((await runService.listTaskAssignments(task.id))[0]?.status, "failed");
+    assert.equal(runService.listLiveSessions().sessions.some((item) => item.runId === memberRun.id), false);
+
+    await tools.invoke("resume_assignment", { agentId, message: "Continue the investigation." });
+    if (agentId === "agent_builder") {
+      assert.equal(resumedMember.starts.length, 0);
+      leader.emit({ kind: "idle", sessionId: "session-run" });
+    }
+    await waitForCondition(() => resumedMember.prompts.length === 1);
+    assert.deepEqual(resumedMember.resumes, ["session-run"]);
+    assert.match(resumedMember.prompts[0]?.prompt ?? "", /Continue the investigation/);
+    assert.equal((await runService.listTaskAgentRuns(task.id)).find((item) => item.id === memberRun.id)?.issue, null);
+    assert.equal((await runService.listTaskAssignments(task.id))[0]?.status, "running");
+    resumedMember.emit({ kind: "text", sessionId: "session-run", text: "Investigation finished." });
+    resumedMember.emit({ kind: "idle", sessionId: "session-run" });
+    if (agentId === "agent_reviewer") leader.emit({ kind: "idle", sessionId: "session-run" });
+    await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment result")));
+    assert.equal((await runService.listTaskAssignments(task.id))[0]?.status, "completed");
+    assert.equal((await runService.listTaskAgentRuns(task.id)).filter((item) => item.lane === "member").length, 1);
+    await runService.shutdown();
+  });
+}
+
 test("resume_assignment rejects live members and members who never ran", async () => {
   const { tools } = await parkedSquadWithReviewer({
     title: "Resume rejects",
@@ -4752,7 +4787,7 @@ test("restart recovery stops interrupted squad assignments", async () => {
   assert.equal(memberRun?.status, "needs_attention");
 });
 
-test("squad member usage-limit does not fail leader, emits error on member run only, and prepends failure note on next user followup", async () => {
+test("squad member usage-limit wakes the leader without failing it or waiting for user input", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-limit-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -4797,12 +4832,15 @@ test("squad member usage-limit does not fail leader, emits error on member run o
     return runs.some((run) => run.lane === "member" && run.status === "failed");
   });
 
-  // Leader stays live and idle
+  await waitForCondition(() => leader.prompts.some((item) => item.prompt.includes("Squad assignment failed")));
+
+  // The failure reaches the live leader as a real prompt.
   const liveSessions = runService.listLiveSessions().sessions;
   const liveLeader = liveSessions.find((s) => s.taskId === task.id && s.lane === "main");
   assert.ok(liveLeader);
   const leaderRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "main")!;
-  assert.equal(leaderRun.status, "idle");
+  assert.equal(leaderRun.status, "running");
+  assert.match(leader.prompts.at(-1)?.prompt ?? "", /Squad assignment failed:.*usage limit/);
 
   // Task issue is not set from member error
   const currentTask = await projectService.getTask(task.id);
@@ -4831,15 +4869,16 @@ test("squad member usage-limit does not fail leader, emits error on member run o
   const assignment = (await runService.listTaskAssignments(task.id))[0];
   assert.equal(assignment?.status, "failed");
 
-  // User follow-up prompts leader (not member) with failure note + user text
+  // Later user input does not repeat the already delivered failure.
   const leaderPromptsBefore = leader.prompts.length;
   const memberPromptsBefore = member.prompts.length;
+  leader.emit({ kind: "idle", sessionId: "session-run" });
   await runService.sendFollowup({ taskId: task.id, message: "hello" });
-
+  await waitForCondition(() => leader.prompts.length === leaderPromptsBefore + 1);
   assert.equal(leader.prompts.length, leaderPromptsBefore + 1);
   assert.equal(member.prompts.length, memberPromptsBefore);
   const prompt = leader.prompts.at(-1)?.prompt ?? "";
-  assert.match(prompt, /Squad assignment failed:.*usage limit/);
+  assert.doesNotMatch(prompt, /Squad assignment failed/);
   assert.match(prompt, /hello/);
 
   // Leader finishes turn and goes idle
@@ -4961,7 +5000,26 @@ test("squad leader inspects a failed member's transcript with read_member_transc
   assert.equal(memberTools?.ownsTool("read_member_transcript") ?? false, false);
 });
 
-test("squad member failure persists note if leader is released, prepending on resumed followup", async () => {
+test("squad member failure waits for the busy leader's turn to finish", async () => {
+  const { runService, task, leader, member } = await parkedSquadWithReviewer({
+    title: "Queue failed member notification",
+    goal: "Review changes",
+  });
+  const events: TaskRunEvent[] = [];
+  runService.subscribe((event) => events.push(event));
+  await runService.sendFollowup({ taskId: task.id, message: "Keep reviewing." });
+  const promptCount = leader.prompts.length;
+  member.emit({ kind: "error", sessionId: "session-run", message: "stream disconnected" });
+  await waitForCondition(() => events.some((event) => event.kind === "followup" && event.source === "squad-assignment" && event.status === "queued"));
+  assert.equal(leader.prompts.length, promptCount);
+  leader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => leader.prompts.length === promptCount + 1);
+  assert.match(leader.prompts.at(-1)?.prompt ?? "", /Squad assignment failed: stream disconnected/);
+  assert.equal(events.filter((event) => event.kind === "followup" && event.source === "squad-assignment" && event.status === "sent").length, 1);
+  await runService.shutdown();
+});
+
+test("squad member failure queues behind a busy leader and survives restart before delivery", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-squad-persist-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -4985,6 +5043,8 @@ test("squad member failure persists note if leader is released, prepending on re
   const member = new FakeOpenCodeRun();
   const services = [leader, member];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => services.shift()!));
+  const events: TaskRunEvent[] = [];
+  runService.subscribe((event) => events.push(event));
 
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
@@ -4996,7 +5056,9 @@ test("squad member failure persists note if leader is released, prepending on re
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
   assert.ok(memberRun);
 
-  // Member fails
+  // The leader is busy when the member fails, so delivery must wait for idle.
+  await runService.sendFollowup({ taskId: task.id, message: "Check the current state." });
+  const promptCount = leader.prompts.length;
   const usageLimitMessage = "Rate limit reached on member.";
   member.emit({ kind: "error", sessionId: "session-run", message: usageLimitMessage });
 
@@ -5004,6 +5066,9 @@ test("squad member failure persists note if leader is released, prepending on re
     const runs = await runService.listTaskAgentRuns(task.id);
     return runs.some((run) => run.lane === "member" && run.status === "failed");
   });
+  await waitForCondition(() => events.some((event) => event.kind === "followup" && event.source === "squad-assignment" && event.status === "queued"));
+  assert.equal(leader.prompts.length, promptCount);
+  assert.equal(events.some((event) => event.kind === "followup" && event.source === "squad-assignment" && event.status === "sent"), false);
 
   // Stop the runService to simulate shutdown / releasing active sessions
   await runService.shutdown();
@@ -5019,7 +5084,11 @@ test("squad member failure persists note if leader is released, prepending on re
 
   const prompt = resumedLeader.prompts.at(-1)?.prompt ?? "";
   assert.match(prompt, /Squad assignment failed: Rate limit reached on member\./);
-  assert.match(prompt, /status update/);
+  // The durable failure is delivered first; the newer user message follows.
+  resumedLeader.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => resumedLeader.prompts.some((item) => item.prompt.includes("status update")));
+  assert.doesNotMatch(resumedLeader.prompts.at(-1)?.prompt ?? "", /Squad assignment failed/);
+  await freshRunService.shutdown();
 });
 
 test("RunService.abortToolCall aborts matching live invoke, calls service.abort only, and does not stop the task", async () => {
@@ -6544,6 +6613,7 @@ async function parkedSquadWithReviewer(input: {
   goal: string;
   member?: FakeOpenCodeRun;
   extraMembers?: FakeOpenCodeRun[];
+  memberAgentId?: string;
 }): Promise<{
   projectService: ProjectService;
   runService: TaskRunService;
@@ -6564,7 +6634,7 @@ async function parkedSquadWithReviewer(input: {
     icon: "sparkles",
     color: "#27856f",
     leaderAgentId: "agent_generalist",
-    memberAgentIds: ["agent_generalist", "agent_reviewer"],
+    memberAgentIds: ["agent_generalist", input.memberAgentId ?? "agent_reviewer"],
   });
   const task = await projectService.createTask({
     repoId: preflight.repoId,
@@ -6579,7 +6649,7 @@ async function parkedSquadWithReviewer(input: {
   await runService.runTask(task.id);
   const tools = leader.starts[0]?.toolSession;
   assert.ok(tools);
-  await tools.invoke("assign_agent_work", { agentId: "agent_reviewer", goal: input.goal });
+  await tools.invoke("assign_agent_work", { agentId: input.memberAgentId ?? "agent_reviewer", goal: input.goal });
   leader.emit({ kind: "idle", sessionId: "session-run" });
   await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((run) => run.lane === "member" && run.status === "running"));
   const memberRun = (await runService.listTaskAgentRuns(task.id)).find((run) => run.lane === "member");
