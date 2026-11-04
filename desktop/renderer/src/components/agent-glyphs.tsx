@@ -4,6 +4,7 @@ import { Check, Hammer, Search, Sparkles } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import type { CSSProperties } from "react";
 import type { AgentAvatarRef } from "../../../shared/ipc.js";
+import { createAgentAvatarUrlCache } from "./agent-avatar-cache.js";
 
 /** Source of the shared Agent mark: the custom avatar ref plus the glyph+color default identity. */
 export interface AgentMarkSource {
@@ -31,35 +32,42 @@ export function agentTileStyle(color: string): CSSProperties {
   return { background: `color-mix(in srgb, ${color} 14%, transparent)`, color };
 }
 
-/** Loads the stored avatar bytes through the single read IPC as a blob URL; null when unset or unreadable. */
-export function useAgentAvatarUrl(avatar: AgentAvatarRef | null | undefined): string | null {
+const avatarUrls = createAgentAvatarUrlCache(
+  (storageId) => window.ctxDesktop?.readAgentAvatar(storageId) ?? Promise.resolve(null),
+  (bytes, mimeType) => URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mimeType })),
+);
+
+/** Loads each stored avatar once per renderer session; undefined means still loading. */
+export function useAgentAvatarUrl(avatar: AgentAvatarRef | null | undefined): string | null | undefined {
   const storageId = avatar?.storageId ?? null;
   const mimeType = avatar?.mimeType ?? null;
-  const [url, setUrl] = useState<string | null>(null);
-  const [failed, setFailed] = useState(false);
+  const requestKey = storageId && mimeType ? `${storageId}\0${mimeType}` : null;
+  const [state, setState] = useState<{ key: string | null; url: string | null | undefined }>(() => ({
+    key: requestKey,
+    url: storageId && mimeType ? avatarUrls.peek(storageId, mimeType) : null,
+  }));
   useEffect(() => {
-    setUrl(null);
-    setFailed(false);
-    if (!storageId || !mimeType || !window.ctxDesktop) return;
+    if (!storageId || !mimeType || !requestKey) {
+      setState({ key: null, url: null });
+      return;
+    }
+    const cached = avatarUrls.peek(storageId, mimeType);
+    if (cached !== undefined) {
+      setState({ key: requestKey, url: cached });
+      return;
+    }
     let disposed = false;
-    let objectUrl: string | null = null;
-    void window.ctxDesktop.readAgentAvatar(storageId).then((bytes) => {
-      if (disposed) return;
-      if (!bytes) {
-        setFailed(true);
-        return;
-      }
-      objectUrl = URL.createObjectURL(new Blob([new Uint8Array(bytes)], { type: mimeType }));
-      setUrl(objectUrl);
+    setState({ key: requestKey, url: undefined });
+    void avatarUrls.load(storageId, mimeType).then((url) => {
+      if (!disposed) setState({ key: requestKey, url });
     }).catch(() => {
-      if (!disposed) setFailed(true);
+      if (!disposed) setState({ key: requestKey, url: null });
     });
-    return () => {
-      disposed = true;
-      if (objectUrl) URL.revokeObjectURL(objectUrl);
-    };
-  }, [storageId, mimeType]);
-  return failed ? null : url;
+    return () => { disposed = true; };
+  }, [storageId, mimeType, requestKey]);
+  return state.key === requestKey
+    ? state.url
+    : storageId && mimeType ? avatarUrls.peek(storageId, mimeType) : null;
 }
 
 /**
@@ -88,6 +96,9 @@ export function AgentAvatarMark(props: {
         onError={() => setImgFailed(true)}
       />
     );
+  }
+  if (loadedUrl === undefined && !props.agent.previewUrl) {
+    return <i className="agent-avatar-tile is-loading" aria-hidden="true" />;
   }
   const Glyph = agentGlyph(props.agent.icon);
   return (

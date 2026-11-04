@@ -64,6 +64,8 @@ export const TaskThread = memo(function TaskThread(props: {
   task: TaskRecord;
   projectKickoff: boolean;
   timeline: TaskTimelineItem[];
+  /** Persisted run history is still being restored for the selected task. */
+  historyLoading?: boolean;
   optimisticInitialAttachments?: ImageAttachmentMetadata[];
   sideChatTransfer: SideChatTransfer | null;
   handoffTransfer: HandoffProgressState | null;
@@ -281,7 +283,7 @@ export const TaskThread = memo(function TaskThread(props: {
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
-      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showAgentWorkingHint ? (
+      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !props.historyLoading && !showAgentWorkingHint ? (
         <TaskStartNotice
           startMode={props.task.startMode}
           scheduledAt={props.task.scheduledAt}
@@ -292,6 +294,13 @@ export const TaskThread = memo(function TaskThread(props: {
           onDeleteTask={props.onDeleteTask}
           onUpdateSchedule={props.onUpdateSchedule}
         />
+      ) : null}
+
+      {props.historyLoading && props.timeline.length === 0 ? (
+        <p className="thread-history-loading" role="status">
+          <LoaderCircle className="spin" size={14} aria-hidden="true" />
+          Loading conversation history…
+        </p>
       ) : null}
 
       {renderTimeline(props)}
