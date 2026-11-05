@@ -76,6 +76,7 @@ import {
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { DesktopStateStore, reviewCheckLogPath, type DesktopStateV4, type ProjectRecord } from "./desktop-state-store.js";
 import { AppSettingsStore } from "./app-settings-store.js";
+import { DiffPreviewStore } from "./diff-preview-store.js";
 import { formatCheckLogRead } from "../shared/check-log.js";
 import { assertSquadRunnable, snapshotSquad } from "./agent-service.js";
 import { AD_HOC_SQUAD_ID_PREFIX, AD_HOC_SQUAD_NAME, type RosterOwner, type SquadSnapshot } from "../shared/ipc.js";
@@ -91,6 +92,7 @@ import {
   inspectProjectWorktrees,
   inspectWorktreeDiffSummary,
   removeInspectedWorktree,
+  parseWorkspaceRelativePath,
   treeFromDiffFiles,
 } from "./workspace-view.js";
 
@@ -164,6 +166,7 @@ export class ProjectService {
   private readonly stateRoot: string;
   private readonly store: DesktopStateStore;
   private readonly appSettingsStore: AppSettingsStore;
+  private readonly diffPreviews: DiffPreviewStore;
   private readonly now: () => Date;
   private readonly idGenerator: () => string;
   private readonly candidateGenerator: CandidateGeneratorPort | null;
@@ -183,6 +186,7 @@ export class ProjectService {
     this.now = options.now ?? (() => new Date());
     this.store = options.store ?? new DesktopStateStore({ stateRoot: options.stateRoot, now: this.now });
     this.appSettingsStore = options.appSettingsStore ?? new AppSettingsStore({ stateRoot: options.stateRoot });
+    this.diffPreviews = new DiffPreviewStore(options.stateRoot);
     this.idGenerator = options.idGenerator ?? (() => randomBytes(5).toString("hex"));
     this.candidateGenerator = options.candidateGenerator ?? null;
     this.checkTimeoutMs = options.checkTimeoutMs ?? 120_000;
@@ -214,6 +218,7 @@ export class ProjectService {
       || path.resolve(worktree.path) === path.resolve(task.worktreePath));
     if (!target) return; // Already gone.
     if (target.kind === "primary" || task.placement === "primary") return; // The primary checkout can never be removed.
+    if (target.canRemove) await this.preserveTaskDiffBeforeRemoval(task.id);
     await removeInspectedWorktree({
       repoRoot: snapshot.repoRoot,
       snapshot,
@@ -655,10 +660,14 @@ export class ProjectService {
   }
 
   async setTaskStatus(taskId: string, status: TaskStatus, issue: string | null = null): Promise<TaskRecord> {
+    return this.diffPreviews.withTask(taskId, () => this.updateTaskStatus(taskId, status, issue));
+  }
+
+  private async updateTaskStatus(taskId: string, status: TaskStatus, issue: string | null): Promise<TaskRecord> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if ((task.status === "accepted" || task.status === "abandoned") && status !== task.status) {
+    if (task.status === "accepted" || task.status === "abandoned") {
       return { ...task };
     }
     const repo = state.repos[task.repoId];
@@ -666,7 +675,7 @@ export class ProjectService {
       ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
       : task.baseHead;
     const captured = (status === "accepted" || status === "abandoned")
-      ? await this.readLiveDiffLedger(task, status === "accepted" ? "accept" : "abandon", diffBaseHead)
+      ? await this.readLiveDiffLedger(task, status === "accepted" ? "accept" : "abandon", diffBaseHead, true)
       : null;
     const updated = {
       ...applyTaskStatus(task, status, this.isoNow(), issue),
@@ -675,6 +684,7 @@ export class ProjectService {
     };
     state.tasks[taskId] = updated;
     await this.saveState(state);
+    if (captured) await this.diffPreviews.prune(taskId, captured.files ?? []);
     return updated;
   }
 
@@ -988,6 +998,7 @@ export class ProjectService {
     await rm(reviewDir, { recursive: true, force: true }).catch(() => "");
     const reviewArchive = path.join(this.stateRoot, "reviews", "archive", `${task.id}.json`);
     await rm(reviewArchive, { force: true }).catch(() => "");
+    await this.diffPreviews.remove(taskId);
 
     return task;
   }
@@ -1940,7 +1951,7 @@ export class ProjectService {
     return (await this.store.getDeliveryReview(taskId)) ?? updated;
   }
 
-  async acceptDelivery(
+  acceptDelivery(
     taskId: string,
     options: {
       onCheckEvent?: (event: DeliveryCheckEvent) => void;
@@ -1948,6 +1959,13 @@ export class ProjectService {
       skipCheck?: boolean;
       skipMerge?: boolean;
     } = {},
+  ): Promise<DeliveryReceipt> {
+    return this.diffPreviews.withTask(taskId, () => this.acceptDeliveryWithDiffSnapshot(taskId, options));
+  }
+
+  private async acceptDeliveryWithDiffSnapshot(
+    taskId: string,
+    options: { onCheckEvent?: (event: DeliveryCheckEvent) => void; signal?: AbortSignal; skipCheck?: boolean; skipMerge?: boolean },
   ): Promise<DeliveryReceipt> {
     const state = await this.loadState();
     const task = state.tasks[taskId];
@@ -2030,11 +2048,9 @@ export class ProjectService {
       provisionalDecision: review.provisionalDecision,
       finalDecision: "accepted",
     };
-    const repo = state.repos[task.repoId];
-    const diffBaseHead = repo
-      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
-      : task.baseHead;
-    const captured = await this.readLiveDiffLedger(task, "accept", diffBaseHead);
+    // The merge/check may have advanced the primary checkout. Preserve the reviewed baseline.
+    const diffBaseHead = review.baseHead;
+    const captured = await this.readLiveDiffLedger(task, "accept", diffBaseHead, true);
     state.deliveryReceipts[receipt.id] = receipt;
     state.tasks[taskId] = {
       ...applyTaskStatus(task, "accepted", receipt.acceptedAt, null),
@@ -2042,6 +2058,7 @@ export class ProjectService {
       diffLedger: captured ?? task.diffLedger ?? null,
     };
     await this.saveState(state);
+    if (captured) await this.diffPreviews.prune(taskId, captured.files ?? []);
     return receipt;
   }
 
@@ -2060,6 +2077,9 @@ export class ProjectService {
 
   async removeProjectWorktree(repoId: string, worktreePath: string, force = false): Promise<ProjectWorktreeSnapshot> {
     const snapshot = await this.listProjectWorktrees(repoId);
+    const requested = await realpath(worktreePath).catch(() => path.resolve(worktreePath));
+    const target = snapshot.worktrees.find((worktree) => worktree.path === requested);
+    if (target?.canRemove && target.taskId) await this.preserveTaskDiffBeforeRemoval(target.taskId);
     await removeInspectedWorktree({
       repoRoot: snapshot.repoRoot,
       snapshot,
@@ -2074,6 +2094,7 @@ export class ProjectService {
     const failures: string[] = [];
     for (const worktree of bulkRemovableWorktrees(snapshot)) {
       try {
+        if (worktree.taskId) await this.preserveTaskDiffBeforeRemoval(worktree.taskId);
         await removeInspectedWorktree({
           repoRoot: snapshot.repoRoot,
           snapshot,
@@ -2089,6 +2110,31 @@ export class ProjectService {
       throw new Error(`Could not remove ${failures.length} worktree${failures.length === 1 ? "" : "s"}. ${failures.join(" ")}`);
     }
     return next;
+  }
+
+  private async preserveTaskDiffBeforeRemoval(taskId: string): Promise<void> {
+    return this.diffPreviews.withTask(taskId, () => this.captureDiffBeforeRemoval(taskId));
+  }
+
+  private async captureDiffBeforeRemoval(taskId: string): Promise<void> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    const captured = await this.readLiveDiffLedger(
+      task,
+      task.status === "accepted" ? "accept" : "abandon",
+      task.diffLedger?.baseHead ?? task.baseHead,
+      true,
+    );
+    if (!captured) {
+      if ((await stat(task.worktreePath).catch(() => null))?.isDirectory()) {
+        throw new Error("Could not preserve task diff; worktree has been kept.");
+      }
+      return;
+    }
+    state.tasks[taskId] = { ...task, diffLedger: captured };
+    await this.saveState(state);
+    await this.diffPreviews.prune(taskId, captured.files ?? []);
   }
 
   async listProjectFileTree(repoId: string, taskId: string | null, view?: "changes" | "all"): Promise<ProjectFileTree> {
@@ -2109,7 +2155,8 @@ export class ProjectService {
     if (!task || task.repoId !== repoId) throw new Error(`Unknown task: ${taskId}`);
 
     const worktree = await stat(task.worktreePath).catch(() => null);
-    if (!worktree?.isDirectory()) {
+    const cold = task.status === "accepted" || task.status === "abandoned";
+    if (!worktree?.isDirectory() || (cold && task.diffLedger?.files?.every((file) => file.previewHash))) {
       const ledger = task.diffLedger;
       if (ledger?.files && ledger.files.length > 0) {
         return treeFromDiffFiles({
@@ -2138,11 +2185,10 @@ export class ProjectService {
         view: "changes",
         dirty: ledger?.dirty ?? false,
         frozen: true,
-        note: ledger ? "Diff snapshot recorded without file list." : "Task worktree is no longer available.",
+        note: ledger?.files ? null : ledger ? "Diff snapshot recorded without file list." : "Task worktree is no longer available.",
       };
     }
 
-    const cold = task.status === "accepted" || task.status === "abandoned";
     const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
     const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot);
     const captured = await this.readLiveDiffLedger(task, source, diffBaseHead);
@@ -2226,6 +2272,7 @@ export class ProjectService {
     task: TaskRecord,
     source: TaskDiffLedger["source"],
     baseHead = task.baseHead,
+    persistPreviews = false,
   ): Promise<TaskDiffLedger | null> {
     const worktree = await stat(task.worktreePath).catch(() => null);
     if (!worktree?.isDirectory()) return null;
@@ -2235,7 +2282,17 @@ export class ProjectService {
       repoId: task.repoId,
       cwd: task.worktreePath,
       baseHead,
+      strict: persistPreviews,
     });
+    const files = persistPreviews && live.files
+      ? await this.diffPreviews.capture(task.id, live.files, (file) => inspectProjectFilePreview({
+          repoId: task.repoId,
+          cwd: task.worktreePath,
+          path: file.path,
+          baseHead,
+          diffFile: file,
+        }))
+      : live.files;
     return {
       baseHead,
       tipHead,
@@ -2246,7 +2303,7 @@ export class ProjectService {
       additions: live.additions,
       deletions: live.deletions,
       dirty: live.dirty,
-      ...(live.files ? { files: live.files } : {}),
+      ...(files ? { files } : {}),
     };
   }
 
@@ -2396,9 +2453,28 @@ export class ProjectService {
     const task = state.tasks[taskId];
     if (!task || task.repoId !== repoId) throw new Error(`Unknown task: ${taskId}`);
 
+    const relative = parseWorkspaceRelativePath(relativePath);
+    const file = task.diffLedger?.files?.find((entry) => entry.path === relative);
     const worktree = await stat(task.worktreePath).catch(() => null);
+    const cold = task.status === "accepted" || task.status === "abandoned";
+    if (file?.previewHash && (cold || !worktree?.isDirectory())) {
+      const preview = await this.diffPreviews.read(taskId, file.previewHash);
+      if (preview.repoId !== repoId || preview.path !== relative) throw new Error("Diff preview does not belong to this file.");
+      return preview;
+    }
     if (!worktree?.isDirectory()) {
-      throw new Error("Task worktree is no longer available.");
+      const ledger = task.diffLedger;
+      if (file && ledger?.tipHead && ledger.dirty === false && file.status !== "untracked") {
+        return inspectProjectFilePreview({
+          repoId,
+          cwd: repo.repoRoot,
+          path: relative,
+          baseHead: ledger.baseHead,
+          revision: ledger.tipHead,
+          diffFile: file,
+        });
+      }
+      throw new Error("Task worktree is no longer available and no saved file preview exists.");
     }
 
     return inspectProjectFilePreview({
