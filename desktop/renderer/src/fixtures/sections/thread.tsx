@@ -4,6 +4,7 @@ import { LoaderCircle, MessagesSquare } from "lucide-react";
 import { deliveryCheckFeedback } from "../../delivery-check.js";
 import { AgentSharedText, FollowupDelivered, ManagerInterventionNotice, MarkdownMessage, ReconnectNotice, TaskStartNotice, ThreadMessage, ToolEvent } from "../../components/Conversation.js";
 import { directForwardMessage } from "../../direct-forward.js";
+import { TodoInitialMessage } from "../../components/TodoInitialMessage.js";
 import type { FixtureSection } from "../types.js";
 import { now, runtimeTarget, noop, noopAsyncVoid } from "../shared.js";
 
@@ -15,6 +16,36 @@ const markdownTableCopy = [
   "| inspect_usage 只读工具 | squad / `squad_fda5b4d120` | auto | isolated |",
   "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
 ].join("\n");
+
+function TodoMessageFixture(props: { editing?: boolean; dark?: boolean; failSave?: boolean }): ReactElement {
+  const [message, setMessage] = useState("Design and implement the new desktop layout.\n\nKeep the sidebar compact and check both light and dark themes.");
+  const [editing, setEditing] = useState(Boolean(props.editing));
+  useLayoutEffect(() => {
+    if (!props.dark) return;
+    const previous = document.documentElement.dataset.theme;
+    document.documentElement.dataset.theme = "dark";
+    return () => {
+      if (previous) document.documentElement.dataset.theme = previous;
+      else delete document.documentElement.dataset.theme;
+    };
+  }, [props.dark]);
+  return (
+    <section className="thread" aria-label="Editable todo message">
+      <div className="user-message-group">
+        <TodoInitialMessage
+          message={message}
+          editing={Boolean(props.editing)}
+          onEditingChange={setEditing}
+          onSave={async (next) => {
+            if (props.failSave) throw new Error("Could not save the message. Try again.");
+            setMessage(next);
+          }}
+        />
+      </div>
+      <TaskStartNotice startMode="manual" runtimeName="Claude" disabled={editing} onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
+    </section>
+  );
+}
 
 const markdownCodeCopy = [
   "供用户阅读的 Release Changelog",
@@ -202,14 +233,38 @@ export const section: FixtureSection = {
       title: "Idle task start notice",
       note: "never-started task: user bubble followed by a todo status dot + Not started yet + compact Start button",
       width: 720,
-      render: () => (
-        <section className="thread" aria-label="Idle task start notice">
-          <div className="user-message-group">
-            <ThreadMessage role="user"><p>Design and implement the new desktop layout.</p></ThreadMessage>
-          </div>
-          <TaskStartNotice startMode="manual" runtimeName="Claude" onStartTask={noop} onDeleteTask={noop} onUpdateSchedule={noopAsyncVoid} />
-        </section>
-      ),
+      render: () => <TodoMessageFixture />,
+    },
+    {
+      id: "idle-start-dark",
+      title: "Editable todo message, dark",
+      width: 720,
+      render: () => <TodoMessageFixture dark />,
+    },
+    {
+      id: "idle-message-edit",
+      title: "Edit first todo message",
+      width: 720,
+      render: () => <TodoMessageFixture editing />,
+    },
+    {
+      id: "idle-message-edit-dark",
+      title: "Edit first todo message, dark",
+      width: 720,
+      render: () => <TodoMessageFixture editing dark />,
+    },
+    {
+      id: "idle-message-edit-narrow",
+      title: "Edit first todo message, narrow",
+      width: 390,
+      render: () => <TodoMessageFixture editing />,
+    },
+    {
+      id: "idle-message-save-error",
+      title: "Edit first todo message, save failure",
+      note: "Change the message and save to exercise retry without losing the draft",
+      width: 720,
+      render: () => <TodoMessageFixture editing failSave />,
     },
     {
       id: "history-loading",

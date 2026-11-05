@@ -2340,6 +2340,32 @@ test("setTaskInitialMessage updates initialMessage for ready_to_run unstarted ta
   // Rejects when not ready_to_run
   await service.setTaskStatus(task.id, "running");
   await assert.rejects(() => service.setTaskInitialMessage(task.id, "Changed"), /before the task has started/);
+
+  // Serialize a last edit with the Agent snapshot captured by the first start.
+  await service.setTaskStatus(task.id, "ready_to_run");
+  let messageAtStart: string | undefined;
+  const editing = service.setTaskInitialMessage(task.id, "Final instructions before start");
+  const starting = service.getStateStore().update((state) => {
+    messageAtStart = state.tasks[task.id]!.initialMessage;
+    state.tasks[task.id] = {
+      ...state.tasks[task.id]!,
+      status: "ready_to_run",
+      agentSnapshot: {
+        agentId: "agent_generalist",
+        name: "Generalist",
+        instructions: "",
+        outputContract: "",
+        workspaceMode: "read_write",
+        accessCeiling: "full",
+        continuity: [],
+        capturedAt: "2026-08-23T12:00:00.000Z",
+      },
+    };
+  });
+  await Promise.all([editing, starting]);
+  assert.equal(messageAtStart, "Final instructions before start");
+  await assert.rejects(() => service.setTaskInitialMessage(task.id, "Changed after start"), /before the task has started/);
+  assert.equal((await service.getTask(task.id)).initialMessage, "Final instructions before start");
 });
 
 test("captures the original title as the first message when renaming a legacy task", async () => {

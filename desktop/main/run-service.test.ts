@@ -3228,7 +3228,7 @@ test("TaskRunService surfaces initial image attachments as the first user messag
   assert.deepEqual(await runService.readImageAttachment(initial!.attachments![0]!.storageId!), attachments[0]!.data);
 });
 
-test("parked todo images survive a reload and reach the first Start as initial attachments", async () => {
+test("edited todo instructions and parked images survive a reload and reach the first Start", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-park-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -3236,7 +3236,7 @@ test("parked todo images survive a reload and reach the first Start as initial a
   const task = await projectService.createTask({ repoId: preflight.repoId, title: "Todo with a shot", checkCommand: "" });
   const attachments: ImageAttachmentInput[] = [{ name: "shot.png", mimeType: "image/png", data: new Uint8Array([137, 80, 78]) }];
   const fake = new FakeOpenCodeRun();
-  const runEvents: Array<{ kind?: string; source?: string; attachments?: Array<{ name: string; storageId?: string }> }> = [];
+  const runEvents: Array<{ kind?: string; source?: string; message?: string; attachments?: Array<{ name: string; storageId?: string }> }> = [];
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
@@ -3244,15 +3244,18 @@ test("parked todo images survive a reload and reach the first Start as initial a
   assert.equal(parked.pendingInitialAttachments?.length, 1);
   assert.match(parked.pendingInitialAttachments![0]!.storageId ?? "", /^[a-f0-9]{64}$/);
   assert.deepEqual(await runService.readImageAttachment(parked.pendingInitialAttachments![0]!.storageId!), attachments[0]!.data);
+  await projectService.setTaskInitialMessage(task.id, "  Updated instructions\n\nKeep the screenshot attached.  ");
 
   // Reload: a fresh service over the same state root still sees the parked bytes and metadata.
   const reloadedProject = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
   assert.equal((await reloadedProject.getTask(task.id)).pendingInitialAttachments?.length, 1);
+  assert.equal((await reloadedProject.getTask(task.id)).initialMessage, "Updated instructions\n\nKeep the screenshot attached.");
   const reloaded = new TaskRunService(reloadedProject, fakeRuntimeFactory(() => fake));
   reloaded.subscribe((event) => runEvents.push(event));
   await reloaded.runTask(task.id);
 
   const initial = runEvents.find((event) => event.kind === "followup" && event.source === "initial");
+  assert.equal(initial?.message, "Updated instructions\n\nKeep the screenshot attached.");
   assert.equal(initial?.attachments?.[0]?.name, "shot.png");
   assert.match(initial?.attachments?.[0]?.storageId ?? "", /^[a-f0-9]{64}$/);
   const afterStart = await reloadedProject.getTask(task.id);

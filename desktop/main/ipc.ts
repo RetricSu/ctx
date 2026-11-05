@@ -24,6 +24,7 @@ import {
   type CreateTaskInput,
   type TaskStartMode,
   type SetTaskTitleInput,
+  type SetTaskInitialMessageInput,
   type SetAgentAvatarInput,
   type CompleteMemoryInterviewInput,
   type CompleteProjectMemoryInterviewInput,
@@ -493,6 +494,12 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.updateTaskSchedule, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.updateTaskSchedule(assertUpdateTaskScheduleInput(input));
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setTaskInitialMessage, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSetTaskInitialMessageInput(input);
+    return projectService.setTaskInitialMessage(parsed.taskId, parsed.initialMessage);
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
@@ -1201,6 +1208,16 @@ function assertTaskStartMode(value: unknown): TaskStartMode | undefined {
     throw new Error("startMode must be manual or scheduled.");
   }
   return value;
+}
+
+function assertSetTaskInitialMessageInput(value: unknown): SetTaskInitialMessageInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task initial message input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  assertString(input.initialMessage, "initialMessage");
+  return { taskId: input.taskId, initialMessage: input.initialMessage };
 }
 
 function assertUpdateTaskScheduleInput(value: unknown): UpdateTaskScheduleInput {

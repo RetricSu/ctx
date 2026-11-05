@@ -1,4 +1,4 @@
-import { memo } from "react";
+import { memo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import { Check, LoaderCircle, MessagesSquare, Volume2, VolumeX } from "lucide-react";
 import type {
@@ -59,6 +59,7 @@ import {
   parseSquadAssignmentResult,
 } from "./Conversation.js";
 import { AgentSharedImage, MessageAttachmentList } from "./thread-attachments.js";
+import { TodoInitialMessage } from "./TodoInitialMessage.js";
 
 export const TaskThread = memo(function TaskThread(props: {
   task: TaskRecord;
@@ -105,12 +106,15 @@ export const TaskThread = memo(function TaskThread(props: {
   onQuoteMessage(text: string): void;
   onOpenAgentDetails(runId?: string | null): void;
   onDeleteTask?: (() => void) | undefined;
+  onEditInitialMessage?: ((message: string) => Promise<void>) | undefined;
+  onEditingInitialMessageChange?(editing: boolean): void;
   onUpdateSchedule?: ((startMode: TaskStartMode, scheduledAt?: string) => Promise<void>) | undefined;
   /** Recorded side-chat summaries the user forwarded; drives the source marker on matching user messages. */
   sideChatForwards: ReadonlyArray<{ runId: string; agentName: string; summary: string }>;
   onOpenSideChatRun(runId: string): void;
   onAbortToolCall?: ((input: AbortToolCallInput) => void) | undefined;
 }): ReactElement {
+  const [editingInitialMessage, setEditingInitialMessage] = useState(false);
   const currentQuestion = currentMemoryQuestion(props.memoryInterview);
   const answeredTurns = props.memoryInterview?.turns.filter((turn) => turn.answer !== null) ?? [];
   const currentTopicId = currentQuestion?.topicId ?? null;
@@ -145,9 +149,20 @@ export const TaskThread = memo(function TaskThread(props: {
       {!props.projectKickoff ? (
         <div className="user-message-group">
           {initialAttachments.length > 0 ? <MessageAttachmentList attachments={initialAttachments} /> : null}
-          <ThreadMessage role="user">
-            <MarkdownMessage text={initialMessage} />
-          </ThreadMessage>
+          {props.onEditInitialMessage && props.task.status === "ready_to_run" && props.task.agentSnapshot === null ? (
+            <TodoInitialMessage
+              key={props.task.id}
+              message={initialMessage}
+              disabled={props.busyAction !== null || Boolean(props.historyLoading)}
+              onSave={props.onEditInitialMessage}
+              onEditingChange={(editing) => {
+                setEditingInitialMessage(editing);
+                props.onEditingInitialMessageChange?.(editing);
+              }}
+            />
+          ) : (
+            <ThreadMessage role="user"><MarkdownMessage text={initialMessage} /></ThreadMessage>
+          )}
         </div>
       ) : null}
 
@@ -273,7 +288,7 @@ export const TaskThread = memo(function TaskThread(props: {
             ))}
           </div>
           {props.canStartTask && !props.projectKickoff ? (
-            <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>
+            <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null || editingInitialMessage}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>
           ) : null}
         </ThreadMessage>
       ) : props.memoryStage === "candidates" ? (
@@ -281,7 +296,7 @@ export const TaskThread = memo(function TaskThread(props: {
           <p>No durable Context claim was suggested. That is a valid result.</p>
           {props.projectKickoff
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
-            : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
+            : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null || editingInitialMessage}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
       ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !props.historyLoading && !showAgentWorkingHint ? (
         <TaskStartNotice
@@ -289,7 +304,7 @@ export const TaskThread = memo(function TaskThread(props: {
           scheduledAt={props.task.scheduledAt}
           runtimeName={runtimeName}
           busy={props.busyAction === "run-task"}
-          disabled={props.busyAction !== null}
+          disabled={props.busyAction !== null || editingInitialMessage}
           onStartTask={props.onStartTask}
           onDeleteTask={props.onDeleteTask}
           onUpdateSchedule={props.onUpdateSchedule}

@@ -105,6 +105,7 @@ export const DESKTOP_IPC = {
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
   setTaskTitle: "ctx-desktop:task:set-title",
+  setTaskInitialMessage: "ctx-desktop:task:set-initial-message",
   updateTaskSchedule: "ctx-desktop:task:update-schedule",
   updateTaskOwner: "ctx-desktop:task:update-owner",
   updateTaskRuntimeTarget: "ctx-desktop:task:update-runtime-target",
@@ -499,6 +500,7 @@ export interface DesktopApi {
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
+  setTaskInitialMessage(input: SetTaskInitialMessageInput): Promise<TaskRecord>;
   updateTaskSchedule(input: UpdateTaskScheduleInput): Promise<TaskRecord>;
   updateTaskOwner(input: UpdateTaskOwnerInput): Promise<TaskRecord>;
   updateTaskRuntimeTarget(input: UpdateTaskRuntimeTargetInput): Promise<TaskRecord>;
@@ -989,7 +991,7 @@ export interface TaskRecord {
   repoId: string;
   title: string;
   label?: TaskLabel;
-  /** Immutable first user message. Legacy tasks fall back to title until their next rename. */
+  /** First user message, editable until the task starts. Legacy tasks fall back to title. */
   initialMessage?: string;
   checkCommand: string;
   runtimeTarget?: RuntimeTarget;
@@ -1153,6 +1155,11 @@ export interface SetTaskTitleInput {
   taskId: string;
   title: string;
   label?: TaskLabel;
+}
+
+export interface SetTaskInitialMessageInput {
+  taskId: string;
+  initialMessage: string;
 }
 
 export interface UpdateTaskScheduleInput {

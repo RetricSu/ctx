@@ -550,20 +550,21 @@ export class ProjectService {
   async setTaskInitialMessage(taskId: string, initialMessage: string): Promise<TaskRecord> {
     const trimmed = initialMessage.trim();
     if (!trimmed) throw new Error("Task initial message is required.");
-    const state = await this.loadState();
-    const task = state.tasks[taskId];
-    if (!task) throw new Error(`Unknown task: ${taskId}`);
-    if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
-      throw new Error(`Task initial message can only be changed before the task has started; task is ${task.status}.`);
-    }
-    const updated: TaskRecord = {
-      ...task,
-      initialMessage: trimmed,
-      updatedAt: this.isoNow(),
-    };
-    state.tasks[taskId] = updated;
-    await this.saveState(state);
-    return updated;
+    // Serialize the guard and edit with the Agent snapshot captured at first start.
+    return this.store.update((state) => {
+      const task = state.tasks[taskId];
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
+      if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+        throw new Error(`Task initial message can only be changed before the task has started; task is ${task.status}.`);
+      }
+      const updated: TaskRecord = {
+        ...task,
+        initialMessage: trimmed,
+        updatedAt: this.isoNow(),
+      };
+      state.tasks[taskId] = updated;
+      return updated;
+    });
   }
 
   async setTaskOwner(taskId: string, owner: RosterOwner): Promise<TaskRecord> {
