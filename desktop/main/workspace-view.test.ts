@@ -50,6 +50,13 @@ test("workspace relative paths reject traversal and skipped segments", () => {
   assert.throws(() => parseWorkspaceRelativePath("node_modules/left-pad/index.js"), /outside the workspace/);
 });
 
+test("strict diff inspection propagates Git errors so cleanup cannot mistake them for an empty diff", async () => {
+  const runGit: GitRunner = async () => { throw new Error("baseline unavailable"); };
+  await assert.rejects(() => inspectWorktreeDiffSummary({
+    repoId: "repo", cwd: "/repo", baseHead: "missing", runGit, strict: true,
+  }), /baseline unavailable/);
+});
+
 test("buildTree treats explicit directory paths ending with slash as directory kind", () => {
   const files = new Map([
     [".build/", { status: "untracked" as const, additions: null, deletions: null }],

@@ -67,11 +67,141 @@ test("task diff summary stays after commit and freezes when the worktree is gone
   assert.equal(frozenTree.entries[0]?.name, "README.md");
   assert.equal(frozenTree.entries[0]?.status, "modified");
 
-  // Preview rejects when worktree is missing; does not fall back to main repo
-  await assert.rejects(
-    () => service.previewProjectFile(preflight.repoId, task.id, "README.md"),
-    /no longer available/i,
-  );
+  const preview = await service.previewProjectFile(preflight.repoId, task.id, "README.md");
+  assert.equal(preview.content, "# repo\nchanged\n");
+  assert.equal(preview.original, "# repo\n");
+});
+
+for (const cleanup of ["automatic", "manual", "bulk"] as const) {
+  test(`${cleanup} cleanup preserves dirty, deleted, untracked, image and binary previews across restart`, async () => {
+    const repo = makeRepo();
+    writeFileSync(path.join(repo, "deleted.txt"), "deleted original\n");
+    git(repo, "add", "deleted.txt");
+    git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "base files");
+    const service = makeService();
+    const preflight = await service.selectRepository(repo);
+    const task = await service.createTask({ repoId: preflight.repoId, title: "Persist previews" });
+    writeFileSync(path.join(task.worktreePath, "README.md"), "# repo\ndirty edit\n");
+    fs.rmSync(path.join(task.worktreePath, "deleted.txt"));
+    writeFileSync(path.join(task.worktreePath, "new.txt"), "untracked content\n");
+    writeFileSync(path.join(task.worktreePath, "image.png"), Buffer.from([137, 80, 78, 71, 0, 1, 255]));
+    writeFileSync(path.join(task.worktreePath, "binary.bin"), Buffer.from([0, 1, 2]));
+    const paths = ["README.md", "deleted.txt", "new.txt", "image.png", "binary.bin"];
+    const expected = await Promise.all(paths.map((file) => service.previewProjectFile(preflight.repoId, task.id, file)));
+    await service.setTaskStatus(task.id, cleanup === "automatic" ? "accepted" : "abandoned");
+    if (cleanup === "automatic") await service.removeAcceptedTaskWorktree(task.id);
+    else if (cleanup === "manual") await service.removeProjectWorktree(preflight.repoId, task.worktreePath, true);
+    else await service.removeStaleProjectWorktrees(preflight.repoId);
+    assert.equal(fs.existsSync(task.worktreePath), false);
+    writeFileSync(path.join(repo, "README.md"), "unrelated main content\n");
+    const restarted = new ProjectService({ stateRoot: service.getStateStore().stateRoot });
+    const actual = await Promise.all(paths.map((file) => restarted.previewProjectFile(preflight.repoId, task.id, file)));
+    for (let i = 0; i < paths.length; i++) {
+      assert.equal(actual[i]!.content, expected[i]!.content);
+      assert.equal(actual[i]!.original, expected[i]!.original);
+      assert.equal(actual[i]!.status, expected[i]!.status);
+      assert.equal(actual[i]!.kind, expected[i]!.kind);
+      assert.deepEqual(actual[i]!.image, expected[i]!.image);
+    }
+    await assert.rejects(() => restarted.previewProjectFile(preflight.repoId, task.id, "../README.md"), /outside/);
+    const stateText = fs.readFileSync(restarted.getStateStore().statePath, "utf8");
+    assert.equal(stateText.includes("untracked content"), false);
+    assert.equal(stateText.includes("dirty edit"), false);
+  });
+}
+
+test("cleanup keeps the worktree when preview persistence fails", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Keep on snapshot failure" });
+  await service.setTaskStatus(task.id, "accepted");
+  writeFileSync(path.join(task.worktreePath, "README.md"), "unsaved change\n");
+  writeFileSync(path.join(service.getStateStore().stateRoot, "diff-previews"), "not a directory");
+  await assert.rejects(() => service.removeAcceptedTaskWorktree(task.id), /ENOTDIR|EEXIST/);
+  assert.equal(fs.existsSync(task.worktreePath), true);
+});
+
+test("legacy committed previews use recorded Git revisions after worktree and branch deletion", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Legacy preview" });
+  writeFileSync(path.join(task.worktreePath, "README.md"), "historical task content\n");
+  git(task.worktreePath, "add", "README.md");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task commit");
+  await service.listWorktreeDiffSummary(preflight.repoId, task.id);
+  git(repo, "worktree", "remove", task.worktreePath);
+  git(repo, "branch", "-D", task.branchName);
+  writeFileSync(path.join(repo, "README.md"), "new main content\n");
+  const preview = await service.previewProjectFile(preflight.repoId, task.id, "README.md");
+  assert.equal(preview.content, "historical task content\n");
+  assert.equal(preview.original, "# repo\n");
+  await service.getStateStore().update((state) => {
+    state.tasks[task.id]!.diffLedger!.tipHead = "0".repeat(40);
+  });
+  await assert.rejects(() => service.previewProjectFile(preflight.repoId, task.id, "README.md"), /revision is no longer available/);
+});
+
+test("legacy dirty previews never substitute committed or primary content", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Lost dirty preview" });
+  writeFileSync(path.join(task.worktreePath, "README.md"), "lost dirty content\n");
+  await service.listWorktreeDiffSummary(preflight.repoId, task.id);
+  fs.rmSync(task.worktreePath, { recursive: true, force: true });
+  await assert.rejects(() => service.previewProjectFile(preflight.repoId, task.id, "README.md"), /no saved file preview/);
+});
+
+test("acceptance retains the reviewed diff baseline after its command merges the task", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({
+    repoId: preflight.repoId,
+    title: "Merge before freezing diff",
+    checkCommand: `git -C '${repo}' merge --ff-only "$CTX_BRANCH"`,
+  });
+  writeFileSync(path.join(task.worktreePath, "README.md"), "# repo\nmerged task\n");
+  git(task.worktreePath, "add", "README.md");
+  git(task.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "task commit");
+  await service.runDeliveryReview(task.id);
+  await service.acceptDelivery(task.id);
+  const accepted = await service.getTask(task.id);
+  assert.equal(accepted.diffLedger?.baseHead, task.baseHead);
+  assert.equal(accepted.diffLedger?.changed, 1);
+  assert.notEqual(git(repo, "rev-parse", "HEAD").trim(), task.baseHead);
+  assert.equal((await service.listProjectFileTree(preflight.repoId, task.id)).stats.changed, 1);
+  await service.removeAcceptedTaskWorktree(task.id);
+  const preview = await service.previewProjectFile(preflight.repoId, task.id, "README.md");
+  assert.equal(preview.content, "# repo\nmerged task\n");
+  assert.equal(preview.original, "# repo\n");
+});
+
+test("snapshots preserve rename originals and bounded prefixes of large text files", async () => {
+  const repo = makeRepo();
+  writeFileSync(path.join(repo, "old source.txt"), "rename original\n".repeat(20));
+  writeFileSync(path.join(repo, "large.txt"), "large original\n".repeat(100_000));
+  git(repo, "add", ".");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "preview bases");
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Rename and size limits" });
+  git(task.worktreePath, "mv", "old source.txt", "new source.txt");
+  writeFileSync(path.join(task.worktreePath, "large.txt"), "large changed\n".repeat(100_000));
+  await service.setTaskStatus(task.id, "abandoned");
+  await service.removeProjectWorktree(preflight.repoId, task.worktreePath, true);
+  const renamed = await service.previewProjectFile(preflight.repoId, task.id, "new source.txt");
+  assert.equal(renamed.status, "renamed");
+  assert.equal(renamed.original, "rename original\n".repeat(20));
+  assert.equal(renamed.content, renamed.original);
+  const large = await service.previewProjectFile(preflight.repoId, task.id, "large.txt");
+  assert.equal(large.truncated, true);
+  assert.equal(large.content?.length, 512_000);
+  assert.equal(large.original?.length, 512_000);
+  assert.ok(large.content?.startsWith("large changed\n"));
+  assert.ok(large.original?.startsWith("large original\n"));
 });
 
 test("task diff views use the advanced primary HEAD after a rebase", async () => {

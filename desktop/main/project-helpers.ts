@@ -207,7 +207,7 @@ export function taskDiffLedgerPayloadEqual(left: TaskDiffLedger | null | undefin
   for (let i = 0; i < left.files.length; i++) {
     const l = left.files[i]!;
     const r = right.files[i]!;
-    if (l.path !== r.path || l.status !== r.status || l.additions !== r.additions || l.deletions !== r.deletions) {
+    if (l.path !== r.path || l.originalPath !== r.originalPath || l.status !== r.status || l.additions !== r.additions || l.deletions !== r.deletions) {
       return false;
     }
   }

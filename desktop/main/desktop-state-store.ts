@@ -730,10 +730,12 @@ function isTaskDiffLedgerFile(value: unknown): value is TaskDiffLedgerFile {
   if (!isRecord(value)) return false;
   return typeof value.path === "string"
     && value.path.length > 0
+    && (value.originalPath === undefined || (typeof value.originalPath === "string" && value.originalPath.length > 0))
     && typeof value.status === "string"
     && ["clean", "modified", "added", "deleted", "untracked", "conflict", "renamed"].includes(value.status)
     && isNonNegativeInt(value.additions)
-    && isNonNegativeInt(value.deletions);
+    && isNonNegativeInt(value.deletions)
+    && (value.previewHash === undefined || (typeof value.previewHash === "string" && /^[0-9a-f]{64}$/.test(value.previewHash)));
 }
 
 function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {

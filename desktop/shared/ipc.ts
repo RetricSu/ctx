@@ -1091,9 +1091,12 @@ export type TaskDiffLedgerSource = "inspect" | "accept" | "abandon";
 
 export interface TaskDiffLedgerFile {
   path: string;
+  originalPath?: string;
   status: FileTreeStatus;
   additions: number;
   deletions: number;
+  /** Content-addressed compressed preview, stored outside the hot desktop state. */
+  previewHash?: string;
 }
 
 export interface TaskDiffLedger {

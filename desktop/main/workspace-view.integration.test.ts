@@ -177,6 +177,25 @@ test("file preview refuses directories and missing files", async () => {
   );
 });
 
+test("snapshot capture keeps directories and external symlinks as metadata without reading their contents", async () => {
+  const repo = makeRepo();
+  const outside = mkdtempSync(path.join(os.tmpdir(), "ctx-preview-outside-"));
+  writeFileSync(path.join(outside, "private.txt"), "outside content must not be archived");
+  fs.symlinkSync(path.join(outside, "private.txt"), path.join(repo, "external.txt"));
+  mkdirSync(path.join(repo, "submodule"));
+  for (const relative of ["external.txt", "submodule"]) {
+    await assert.rejects(() => inspectProjectFilePreview({ repoId: "repo", cwd: repo, path: relative }), /outside|directory/);
+    const preview = await inspectProjectFilePreview({
+      repoId: "repo", cwd: repo, path: relative,
+      diffFile: { path: relative, status: "modified", additions: 0, deletions: 0 },
+    });
+    assert.equal(preview.kind, "binary");
+    assert.equal(preview.content, null);
+    assert.equal(preview.original, null);
+    assert.equal(preview.image, null);
+  }
+});
+
 test("after commit, file tree and preview against baseHead still show modified with original and content", async () => {
   const repo = makeRepo();
   const baseHead = git(repo, "rev-parse", "HEAD").trim();

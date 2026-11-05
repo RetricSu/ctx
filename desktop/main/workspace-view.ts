@@ -307,15 +307,21 @@ export async function inspectWorktreeDiffSummary(options: {
   cwd: string;
   baseHead?: string | null;
   runGit?: GitRunner;
+  /** Cleanup snapshots must fail rather than persist an empty diff on a Git error. */
+  strict?: boolean;
 }): Promise<WorktreeDiffSummary> {
   const cwd = await normalizePath(options.cwd);
   const runGit = options.runGit ?? git;
   const againstBase = Boolean(options.baseHead?.trim());
   const baseline = options.baseHead?.trim() || "HEAD";
+  const inspectGit = (args: string[]) => runGit(cwd, args).catch((error) => {
+    if (options.strict) throw error;
+    return "";
+  });
   const [statusRaw, numstatRaw, nameStatusRaw] = await Promise.all([
-    runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""),
-    runGit(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""),
-    againstBase ? runGit(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => "") : Promise.resolve(""),
+    inspectGit(["status", "--porcelain=v1", "-z", "--untracked-files=all"]),
+    inspectGit(["diff", "--numstat", baseline, "--"]),
+    againstBase ? inspectGit(["diff", "--name-status", "-z", baseline, "--"]) : Promise.resolve(""),
   ]);
   const statusMap = parseStatusZ(statusRaw);
   const numstat = parseNumstat(numstatRaw);
@@ -348,6 +354,7 @@ export async function inspectWorktreeDiffSummary(options: {
       const stat = numstat.get(filePath);
       ledgerFiles.push({
         path: filePath,
+        ...(meta.originalPath ? { originalPath: meta.originalPath } : {}),
         status: meta.status,
         additions: stat?.additions ?? 0,
         deletions: stat?.deletions ?? 0,
@@ -403,29 +410,54 @@ export async function inspectProjectFilePreview(options: {
   cwd: string;
   path: string;
   baseHead?: string | null;
+  /** Read immutable Git content, never the primary checkout's current files. */
+  revision?: string;
+  /** Capture already inspected files without repeating status/diff commands per file. */
+  diffFile?: TaskDiffLedgerFile;
 }): Promise<ProjectFilePreview> {
   const relative = parseWorkspaceRelativePath(options.path);
   const cwd = await normalizePath(options.cwd);
   const absolute = path.resolve(cwd, ...relative.split("/"));
   if (!isInsideDir(cwd, absolute)) throw new Error("path is outside the workspace.");
-  const realTarget = await realpath(absolute).catch(() => null);
-  if (realTarget && !isInsideDir(cwd, realTarget)) throw new Error("path is outside the workspace.");
+  const realTarget = options.revision ? null : await realpath(absolute).catch(() => null);
+  if (realTarget && !isInsideDir(cwd, realTarget)) {
+    if (options.diffFile) return unavailableDiffPreview(options.repoId, relative, options.diffFile);
+    throw new Error("path is outside the workspace.");
+  }
   const diskPath = realTarget ?? absolute;
-  const entry = await stat(diskPath).catch(() => null);
-  if (entry?.isDirectory()) throw new Error("That path is a directory.");
+  const entry = options.revision ? null : await stat(diskPath).catch(() => null);
+  if (entry?.isDirectory()) {
+    if (options.diffFile) return unavailableDiffPreview(options.repoId, relative, options.diffFile);
+    throw new Error("That path is a directory.");
+  }
 
   const name = relative.split("/").at(-1) ?? relative;
   const baseline = options.baseHead?.trim() || "HEAD";
-  const inBaseline = await gitSucceeds(cwd, ["cat-file", "-e", `${baseline}:${relative}`]);
-  if (!entry?.isFile() && !inBaseline) throw new Error("File not found.");
+  if (options.revision) {
+    const available = await Promise.all([baseline, options.revision].map((ref) =>
+      gitSucceeds(cwd, ["cat-file", "-e", `${ref}^{commit}`])));
+    if (available.some((exists) => !exists)) throw new Error("Recorded task revision is no longer available.");
+  }
+  const inRevision = options.revision
+    ? (await git(cwd, ["cat-file", "-t", `${options.revision}:${relative}`]).catch(() => "")).trim() === "blob"
+    : false;
 
-  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--", relative]).catch(() => ""));
+  const statusMap = options.diffFile || options.revision ? new Map<string, { xy: string }>()
+    : parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--", relative]).catch(() => ""));
   const statusEntry = statusMap.get(relative);
 
   let status: FileTreeStatus = "clean";
-  if (options.baseHead?.trim()) {
-    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--", relative]).catch(() => ""));
+  let originalPath = options.diffFile?.originalPath ?? relative;
+  if (options.diffFile) {
+    status = options.diffFile.status;
+    if (status === "renamed" && !options.diffFile.originalPath) {
+      const changes = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, ...(options.revision ? [options.revision] : []), "--"]));
+      originalPath = changes.get(relative)?.originalPath ?? relative;
+    }
+  } else if (options.baseHead?.trim()) {
+    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, ...(options.revision ? [options.revision] : []), "--"]).catch(() => ""));
     const baseEntry = nameStatus.get(relative);
+    originalPath = baseEntry?.originalPath ?? relative;
     if (statusEntry && statusFromXY(statusEntry.xy) === "conflict") {
       status = "conflict";
     } else if (statusEntry && statusFromXY(statusEntry.xy) === "untracked") {
@@ -434,7 +466,7 @@ export async function inspectProjectFilePreview(options: {
       status = baseEntry.status;
     } else if (statusEntry) {
       status = statusFromXY(statusEntry.xy);
-    } else if (!entry?.isFile()) {
+    } else if (!entry?.isFile() && !inRevision) {
       status = "deleted";
     } else {
       status = "clean";
@@ -445,13 +477,23 @@ export async function inspectProjectFilePreview(options: {
       : entry?.isFile() ? "clean" : "deleted";
   }
 
+  originalPath = parseWorkspaceRelativePath(originalPath);
+  const inBaseline = (await git(cwd, ["cat-file", "-t", `${baseline}:${originalPath}`]).catch(() => "")).trim() === "blob";
+  if (!entry?.isFile() && !inBaseline && !inRevision) throw new Error("File not found.");
+  if (options.revision && !inRevision && status !== "deleted") throw new Error("File not found in the recorded task revision.");
   const imageMime = IMAGE_MIME[fileExtension(name)] ?? null;
   const maxBytes = imageMime ? MAX_IMAGE_PREVIEW_BYTES : MAX_TEXT_PREVIEW_BYTES;
-  const current = entry?.isFile() ? await readFilePrefix(diskPath, maxBytes) : null;
-  const originalRead = status !== "clean" && inBaseline ? await gitShowBytes(cwd, relative, maxBytes, baseline) : null;
-  const bytes = entry?.isFile() ? entry.size : await gitBlobSize(cwd, relative, baseline);
-  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--", relative]).catch(() => ""));
-  const diffCounts = numstat.get(relative);
+  const current = options.revision
+    ? inRevision ? await gitShowBytes(cwd, relative, maxBytes, options.revision) : null
+    : entry?.isFile() ? await readFilePrefix(diskPath, maxBytes) : null;
+  const originalRead = status !== "clean" && inBaseline ? await gitShowBytes(cwd, originalPath, maxBytes, baseline) : null;
+  if ((inBaseline && status !== "clean" && !originalRead) || (inRevision && !current)) {
+    throw new Error("Could not read the recorded file content.");
+  }
+  const bytes = entry?.isFile() ? entry.size : await gitBlobSize(cwd, inRevision ? relative : originalPath, inRevision ? options.revision : baseline);
+  const diffCounts = options.diffFile
+    ? status === "untracked" ? undefined : options.diffFile
+    : parseNumstat(await git(cwd, ["diff", "--numstat", baseline, ...(options.revision ? [options.revision] : []), "--"]).catch(() => "")).get(relative);
 
   const base = {
     repoId: options.repoId,
@@ -476,8 +518,8 @@ export async function inspectProjectFilePreview(options: {
       truncated,
       content: null,
       original: null,
-      additions: diffCounts?.additions ?? null,
-      deletions: diffCounts?.deletions ?? null,
+      additions: options.diffFile ? null : diffCounts?.additions ?? null,
+      deletions: options.diffFile ? null : diffCounts?.deletions ?? null,
       image: imageBuffer ? new Uint8Array(imageBuffer) : null,
     };
   }
@@ -491,8 +533,8 @@ export async function inspectProjectFilePreview(options: {
       truncated: Boolean(current?.truncated || originalRead?.truncated),
       content: null,
       original: null,
-      additions: diffCounts?.additions ?? null,
-      deletions: diffCounts?.deletions ?? null,
+      additions: options.diffFile ? null : diffCounts?.additions ?? null,
+      deletions: options.diffFile ? null : diffCounts?.deletions ?? null,
       mimeType: null,
     };
   }
@@ -510,6 +552,15 @@ export async function inspectProjectFilePreview(options: {
     additions,
     deletions,
     mimeType: null,
+  };
+}
+
+/** Keep non-previewable changes (e.g. submodules or external symlinks) as metadata only. */
+function unavailableDiffPreview(repoId: string, relative: string, file: TaskDiffLedgerFile): ProjectFilePreview {
+  return {
+    repoId, path: relative, name: relative.split("/").at(-1)!, status: file.status,
+    kind: "binary", bytes: null, truncated: false, content: null, original: null,
+    additions: null, deletions: null, mimeType: null, image: null,
   };
 }
 
@@ -714,8 +765,8 @@ export function parseNumstat(output: string): Map<string, { additions: number | 
   return map;
 }
 
-export function parseNameStatusZ(output: string): Map<string, { status: FileTreeStatus }> {
-  const map = new Map<string, { status: FileTreeStatus }>();
+export function parseNameStatusZ(output: string): Map<string, { status: FileTreeStatus; originalPath?: string }> {
+  const map = new Map<string, { status: FileTreeStatus; originalPath?: string }>();
   const parts = output.split("\0");
   let i = 0;
   while (i < parts.length) {
@@ -727,8 +778,9 @@ export function parseNameStatusZ(output: string): Map<string, { status: FileTree
     const code = rawStatus[0];
     if (code === "R" || code === "C") {
       const newPath = parts[i + 2];
+      const originalPath = parts[i + 1];
       if (newPath) {
-        map.set(newPath, { status: code === "R" ? "renamed" : "added" });
+        map.set(newPath, { status: code === "R" ? "renamed" : "added", ...(originalPath ? { originalPath } : {}) });
       }
       i += 3;
     } else {
@@ -1049,7 +1101,8 @@ async function gitBlobSize(cwd: string, relative: string, ref = "HEAD"): Promise
 function gitBytes(cwd: string, args: string[], maxBuffer: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     execFile("git", args, { cwd, encoding: "buffer", maxBuffer, timeout: 8_000 }, (error, stdout) => {
-      if (error) reject(error);
+      // execFile retains a bounded prefix when it stops an oversized blob.
+      if (error && error.code !== "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") reject(error);
       else resolve(stdout);
     });
   });
