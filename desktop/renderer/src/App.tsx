@@ -266,6 +266,7 @@ export function App(): ReactElement {
   const [handoffTransfer, setHandoffTransfer] = useState<HandoffTransfer | null>(null);
   const [activeRepoId, setActiveRepoId] = useState<string | null>(null);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null);
+  const [editingInitialMessageTaskId, setEditingInitialMessageTaskId] = useState<string | null>(null);
   const [pendingPrimaryTask, setPendingPrimaryTask] = useState(false);
   const [modelCatalog, setModelCatalog] = useState<RuntimeModelCatalog | null>(null);
   const [modelCatalogState, setModelCatalogState] = useState<"idle" | "loading" | "ready" | "error">("idle");
@@ -500,6 +501,9 @@ export function App(): ReactElement {
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
   const inboxProject = projects.find((project) => isInboxProject(project)) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
+  useEffect(() => {
+    setEditingInitialMessageTaskId(null);
+  }, [selectedTaskId, selectedTask?.status, selectedTask?.agentSnapshot]);
   const composerTask = floorOpen ? null : selectedTask;
   const managerAgent = agents.find((agent) => agent.id === MANAGER_AGENT_ID && agent.status === "active") ?? null;
   const draftOwner = selectedOwner
@@ -2031,6 +2035,19 @@ export function App(): ReactElement {
     }
   }, [beginTaskAction, endTaskAction, refreshWorkspace, selectedTask]);
 
+  const editSelectedTaskInitialMessage = useCallback(async (initialMessage: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !selectedTask) return;
+    const taskId = selectedTask.id;
+    beginTaskAction(taskId, "edit-initial-message");
+    try {
+      const updated = await api.setTaskInitialMessage({ taskId, initialMessage });
+      setTasks((current) => current.map((item) => item.id === updated.id ? updated : item));
+    } finally {
+      endTaskAction(taskId, "edit-initial-message");
+    }
+  }, [beginTaskAction, endTaskAction, selectedTask]);
+
   const updateSelectedTaskSchedule = useCallback(async (startMode: TaskStartMode, scheduledAt?: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask) return;
@@ -3290,6 +3307,7 @@ export function App(): ReactElement {
   }, [activeRepoId, selectedTask?.repoId]);
 
   const composerDisabled = composerMode === "disabled"
+    || Boolean(composerTask && editingInitialMessageTaskId === composerTask.id)
     || !effectiveRuntimeReady
     || (!floorOpen && sideChatActive)
     || Boolean(activeProject && !floorOpen && !composerTask && !(pendingPrimaryTask ? primaryCheckoutReady : activeProject.canCreateTask));
@@ -3566,6 +3584,7 @@ export function App(): ReactElement {
           <div className="main-scroll" ref={scrollRef}>
           {selectedTask ? (
             <TaskThread
+              key={selectedTask.id}
               task={selectedTask}
               projectKickoff={false}
               timeline={selectedTimeline}
@@ -3610,6 +3629,10 @@ export function App(): ReactElement {
               onOpenAgentDetails={openAgentDetails}
               onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
               onUpdateSchedule={canDeleteTask(selectedTask) ? updateSelectedTaskSchedule : undefined}
+              onEditInitialMessage={canDeleteTask(selectedTask) ? editSelectedTaskInitialMessage : undefined}
+              onEditingInitialMessageChange={(editing) => setEditingInitialMessageTaskId((current) => (
+                editing ? selectedTask.id : current === selectedTask.id ? null : current
+              ))}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}
