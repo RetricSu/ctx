@@ -260,3 +260,32 @@ export function floorStatusLabel(status: TaskStatus): string {
 export function brickAriaDetail(brick: FloorBrick): string {
   return `${floorStatusLabel(brick.task.status)}, ${formatFloorDuration(brick.durationMs)}`;
 }
+
+export function canDragFloorTask(task: TaskRecord): boolean {
+  const section = floorSectionId(task.status);
+  return section === "todo" || section === "running" || section === "delivery";
+}
+
+export function canMoveTaskToSection(task: TaskRecord, targetSectionId: FloorSectionId): boolean {
+  const source = floorSectionId(task.status);
+  if (source === targetSectionId) return false;
+  if (source === "todo") {
+    return targetSectionId === "running" || targetSectionId === "abandoned";
+  }
+  if (source === "running") {
+    return targetSectionId === "abandoned";
+  }
+  if (source === "delivery") {
+    return targetSectionId === "completed" || targetSectionId === "abandoned";
+  }
+  return false;
+}
+
+export function boardDropActionLabel(task: TaskRecord, targetSectionId: FloorSectionId): string | null {
+  if (!canMoveTaskToSection(task, targetSectionId)) return null;
+  if (targetSectionId === "running") return "Drop to start";
+  if (targetSectionId === "completed") return "Drop to accept";
+  if (targetSectionId === "abandoned") return "Drop to abandon";
+  return "Drop to move";
+}
+

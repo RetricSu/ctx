@@ -1004,6 +1004,17 @@ test("task floor supports view toggle between global floor and board", () => {
   assert.match(taskFloorComponentSource, /props\.selectedTaskId === brick\.task\.id/);
 });
 
+test("task floor board supports dragging cards between columns to move tasks", () => {
+  assert.match(taskFloorComponentSource, /onMoveTask\?:/);
+  assert.match(taskFloorComponentSource, /canDragFloorTask\(brick\.task\)/);
+  assert.match(taskFloorComponentSource, /canMoveTaskToSection\(draggedBrick\.task,\s*section\.id\)/);
+  assert.match(taskFloorComponentSource, /props\.onMoveTask\?\.\(targetTask,\s*section\.id\)/);
+
+  assert.match(appSource, /const handleMoveFloorTask = useCallback\(async \(task: TaskRecord,\s*targetSectionId: FloorSectionId\) => \{/);
+  assert.match(appSource, /if \(source === "todo" && targetSectionId === "running"\) \{\s*await startTask\(task\);/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onMoveTask=\{handleMoveFloorTask\}/);
+});
+
 test("task floor toolbar renders a new task button that triggers project task creation", () => {
   assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /props\.onNewTask\?\.\(\)/);
