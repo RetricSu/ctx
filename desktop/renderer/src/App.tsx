@@ -133,7 +133,15 @@ import {
 import { acceptanceFailureNotice, type AcceptanceFailureNotice } from "./delivery-check.js";
 import { impactedClaimFeedback } from "./delivery-impact.js";
 import { mergeSidebarProjects } from "./project-list.js";
-import { countFloorTasks, formatFloorHeadline, mergeFloorAgentRuns, upsertFloorRun } from "./task-floor.js";
+import {
+  canMoveTaskToSection,
+  countFloorTasks,
+  floorSectionId,
+  formatFloorHeadline,
+  mergeFloorAgentRuns,
+  upsertFloorRun,
+  type FloorSectionId,
+} from "./task-floor.js";
 import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
@@ -3020,7 +3028,7 @@ export function App(): ReactElement {
         }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.
-        if (event.agentRun.lane === "side" || event.agentRun.lane === "member" || event.agentRun.lane === "direct") return;
+        if (event.agentRun.lane === "side" || event.agentRun.lane === "member" || event.agentRun.lane === "direct" || event.agentRun.lane === "pair") return;
       }
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
       if (event.kind === "squad-assignment" && event.taskId === selectedTaskId) {
@@ -3228,6 +3236,38 @@ export function App(): ReactElement {
     // Parked todo attachments live on the task record in main; runTask delivers them as source initial.
     void startTask(selectedTask);
   }, [selectedTask, startTask]);
+  const handleMoveFloorTask = useCallback(async (task: TaskRecord, targetSectionId: FloorSectionId) => {
+    const source = floorSectionId(task.status);
+    if (!canMoveTaskToSection(task, targetSectionId)) return;
+    if (source === "todo" && targetSectionId === "running") {
+      await startTask(task);
+    } else if (targetSectionId === "abandoned") {
+      const api = window.ctxDesktop;
+      if (!api) return;
+      beginTaskAction(task.id, "abandon-task");
+      setNotice(null);
+      try {
+        await api.abandonTask(task.id);
+        await Promise.all([refreshWorkspace(), loadTaskOrchestration(task.id)]);
+      } catch (error) {
+        setNotice(errorMessage(error));
+      } finally {
+        endTaskAction(task.id, "abandon-task");
+      }
+    } else if (source === "delivery" && targetSectionId === "completed") {
+      const api = window.ctxDesktop;
+      if (!api) return;
+      beginTaskAction(task.id, "finish-task");
+      try {
+        await api.acceptDelivery(task.id);
+        await refreshWorkspace();
+      } catch (error) {
+        setNotice(errorMessage(error));
+      } finally {
+        endTaskAction(task.id, "finish-task");
+      }
+    }
+  }, [beginTaskAction, endTaskAction, loadTaskOrchestration, refreshWorkspace, startTask]);
   const openAgentDetails = useCallback((runId?: string | null) => {
     setFocusedAgentRunId(runId ?? null);
     setAgentPanelOpen(true);
@@ -3515,6 +3555,7 @@ export function App(): ReactElement {
                 supervisorMode={activeProject?.managerSupervisorMode ?? "off"}
                 onToggleSupervisor={handleToggleSupervisor}
                 onSelectTask={selectTask}
+                onMoveTask={handleMoveFloorTask}
                 onNewTask={startProjectTask}
                 onFloorClick={() => {
                   if (deskPanelOpen) setDeskPanelOpen(false);

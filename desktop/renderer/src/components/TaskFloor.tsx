@@ -3,14 +3,18 @@ import type { CSSProperties, ReactElement } from "react";
 import { Plus } from "lucide-react";
 import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, ManagerSupervisorMode, TaskRecord } from "../../../shared/ipc.js";
 import {
+  boardDropActionLabel,
   brickAriaDetail,
   buildTaskFloor,
   buildTaskFloorSections,
+  canDragFloorTask,
+  canMoveTaskToSection,
   floorStatusLabel,
   formatFloorDuration,
   readFloorView,
   writeFloorView,
   type FloorBrickTone,
+  type FloorSectionId,
   type FloorView,
 } from "../task-floor.js";
 
@@ -26,6 +30,7 @@ export interface TaskFloorProps {
   supervisorMode?: ManagerSupervisorMode | undefined;
   onToggleSupervisor?: (() => void) | undefined;
   onSelectTask(task: TaskRecord): void;
+  onMoveTask?: ((task: TaskRecord, targetSectionId: FloorSectionId) => void | Promise<void>) | undefined;
   onNewTask?: (() => void) | undefined;
   onFloorClick?: (() => void) | undefined;
 }
@@ -80,6 +85,8 @@ function floorSectionDotTone(sectionId: string): string {
 
 export function TaskFloor(props: TaskFloorProps): ReactElement {
   const [view, setView] = useState<FloorView>(() => props.initialView ?? readFloorView());
+  const [dragTaskId, setDragTaskId] = useState<string | null>(null);
+  const [dropSectionId, setDropSectionId] = useState<FloorSectionId | null>(null);
 
   useEffect(() => {
     if (props.initialView !== undefined) {
@@ -106,6 +113,10 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
   const sections = useMemo(() => buildTaskFloorSections(bricks), [bricks]);
   const filledSections = sections.filter((section) => section.bricks.length > 0);
   const emptySections = sections.filter((section) => section.bricks.length === 0);
+  const draggedBrick = useMemo(
+    () => (dragTaskId ? bricks.find((b) => b.task.id === dragTaskId) ?? null : null),
+    [bricks, dragTaskId],
+  );
 
   // Empty toolbar space is floor background and collapses the desk.
   // Only New task and Floor/Board swallow the click.
@@ -181,60 +192,126 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
       {renderToolbar()}
       {view === "board" ? (
         <div className="floor-board" role="region" aria-label="Task board">
-          {sections.map((section) => (
-            <div key={section.id} className={`floor-board-column is-${section.id}`}>
-              <header className="floor-board-column-header" title={section.hint}>
-                <div className="floor-board-column-title-group">
-                  <span className="floor-board-column-title">
-                    <span className={`status-dot is-${floorSectionDotTone(section.id)}`} aria-hidden="true" />
-                    {section.title}
-                  </span>
-                  <span className="floor-board-column-count">{section.bricks.length}</span>
+          {sections.map((section) => {
+            const isDropTarget = dropSectionId === section.id;
+            const canDropHere = draggedBrick ? canMoveTaskToSection(draggedBrick.task, section.id) : false;
+            return (
+              <div
+                key={section.id}
+                className={`floor-board-column is-${section.id}${isDropTarget && canDropHere ? " is-drop-target" : ""}`}
+                onDragOver={(event) => {
+                  if (!draggedBrick || !canMoveTaskToSection(draggedBrick.task, section.id)) {
+                    return;
+                  }
+                  event.preventDefault();
+                  event.dataTransfer.dropEffect = "move";
+                  if (dropSectionId !== section.id) {
+                    setDropSectionId(section.id);
+                  }
+                }}
+                onDragLeave={(event) => {
+                  if (event.relatedTarget && event.currentTarget.contains(event.relatedTarget as Node)) {
+                    return;
+                  }
+                  if (dropSectionId === section.id) {
+                    setDropSectionId(null);
+                  }
+                }}
+                onDrop={(event) => {
+                  event.preventDefault();
+                  const taskId = dragTaskId || event.dataTransfer.getData("application/x-ctx-task-id") || event.dataTransfer.getData("text/plain");
+                  const targetTask = bricks.find((b) => b.task.id === taskId)?.task ?? draggedBrick?.task;
+                  setDragTaskId(null);
+                  setDropSectionId(null);
+                  if (!targetTask || !canMoveTaskToSection(targetTask, section.id)) return;
+                  void props.onMoveTask?.(targetTask, section.id);
+                }}
+              >
+                <header className="floor-board-column-header" title={section.hint}>
+                  <div className="floor-board-column-title-group">
+                    <span className="floor-board-column-title">
+                      <span className={`status-dot is-${floorSectionDotTone(section.id)}`} aria-hidden="true" />
+                      {section.title}
+                    </span>
+                    <span className="floor-board-column-count">{section.bricks.length}</span>
+                  </div>
+                </header>
+                <div className="floor-board-cards">
+                  {section.bricks.map((brick) => {
+                    const owner = brickOwnerName(brick.task, props.agents, squads);
+                    const ownerColor = brickOwnerColor(brick.task, props.agents, squads);
+                    const status = floorStatusLabel(brick.task.status);
+                    const duration = formatFloorDuration(brick.durationMs);
+                    const compactDuration = duration.replace(/seconds?/, "s").replace(/minutes?/, "min").replace(/hours?/, "h");
+                    const isSelected = props.selectedTaskId === brick.task.id;
+                    const isDragging = dragTaskId === brick.task.id;
+                    const canDrag = canDragFloorTask(brick.task);
+                    const label = `${brick.task.title}, ${owner}, ${status}, ${duration}${brick.live ? ", live" : ""}`;
+                    const tooltip = canDrag
+                      ? section.id === "todo"
+                        ? `${label} · Drag to Running to start`
+                        : `${label} · Drag to move`
+                      : label;
+                    return (
+                      <button
+                        key={brick.task.id}
+                        type="button"
+                        className={`floor-board-card${isSelected ? " is-selected" : ""}${isDragging ? " is-dragging" : ""}`}
+                        aria-current={isSelected ? "true" : undefined}
+                        title={tooltip}
+                        aria-label={label}
+                        draggable={canDrag}
+                        onDragStart={(event) => {
+                          if (!canDrag) return;
+                          event.dataTransfer.effectAllowed = "move";
+                          event.dataTransfer.setData("text/plain", brick.task.id);
+                          event.dataTransfer.setData("application/x-ctx-task-id", brick.task.id);
+                          setDragTaskId(brick.task.id);
+                        }}
+                        onDragEnd={() => {
+                          setDragTaskId(null);
+                          setDropSectionId(null);
+                        }}
+                        onClick={() => props.onSelectTask(brick.task)}
+                      >
+                        <span className="floor-board-card-title">{brick.task.title}</span>
+                        <div className="floor-board-card-meta">
+                          <span className="floor-board-card-owner">
+                            <span
+                              className="status-dot"
+                              style={{ backgroundColor: ownerColor }}
+                              aria-hidden="true"
+                            />
+                            <span>{owner}</span>
+                          </span>
+                          {brick.durationMs > 0 ? <span className="floor-board-card-duration">{compactDuration}</span> : null}
+                        </div>
+                        {section.id === "running" ? (
+                          <span className="floor-board-card-status">
+                            <span className={`status-dot is-${boardDotTone(brick.tone, brick.live)}`} aria-hidden="true" />
+                            <span>{status}</span>
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                  {section.bricks.length === 0 ? (
+                    <div className={`floor-board-empty-hint${isDropTarget && canDropHere ? " is-drop-target" : ""}`}>
+                      <span>
+                        {isDropTarget && draggedBrick && canDropHere
+                          ? (boardDropActionLabel(draggedBrick.task, section.id) ?? "Drop here")
+                          : "No tasks"}
+                      </span>
+                    </div>
+                  ) : isDropTarget && canDropHere && draggedBrick ? (
+                    <div className="floor-board-drop-indicator">
+                      <span>{boardDropActionLabel(draggedBrick.task, section.id) ?? "Drop here"}</span>
+                    </div>
+                  ) : null}
                 </div>
-              </header>
-              <div className="floor-board-cards">
-                {section.bricks.map((brick) => {
-                  const owner = brickOwnerName(brick.task, props.agents, squads);
-                  const ownerColor = brickOwnerColor(brick.task, props.agents, squads);
-                  const status = floorStatusLabel(brick.task.status);
-                  const duration = formatFloorDuration(brick.durationMs);
-                  const compactDuration = duration.replace(/seconds?/, "s").replace(/minutes?/, "min").replace(/hours?/, "h");
-                  const isSelected = props.selectedTaskId === brick.task.id;
-                  const label = `${brick.task.title}, ${owner}, ${status}, ${duration}${brick.live ? ", live" : ""}`;
-                  return (
-                    <button
-                      key={brick.task.id}
-                      type="button"
-                      className={`floor-board-card${isSelected ? " is-selected" : ""}`}
-                      aria-current={isSelected ? "true" : undefined}
-                      title={label}
-                      aria-label={label}
-                      onClick={() => props.onSelectTask(brick.task)}
-                    >
-                      <span className="floor-board-card-title">{brick.task.title}</span>
-                      <div className="floor-board-card-meta">
-                        <span className="floor-board-card-owner">
-                          <span
-                            className="status-dot"
-                            style={{ backgroundColor: ownerColor }}
-                            aria-hidden="true"
-                          />
-                          <span>{owner}</span>
-                        </span>
-                        {brick.durationMs > 0 ? <span className="floor-board-card-duration">{compactDuration}</span> : null}
-                      </div>
-                      {section.id === "running" ? (
-                        <span className="floor-board-card-status">
-                          <span className={`status-dot is-${boardDotTone(brick.tone, brick.live)}`} aria-hidden="true" />
-                          <span>{status}</span>
-                        </span>
-                      ) : null}
-                    </button>
-                  );
-                })}
               </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       ) : (
         <>

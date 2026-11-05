@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
-import { appendFile, readFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -90,7 +90,7 @@ test("RunEventStore coalesces consecutive streamed text on write", async () => {
   assert.equal(events[0]?.payload.text, "Hello");
   assert.equal(events[2]?.payload.text, " world");
   const raw = await readFile(store.eventsFile("agent_run_one"), "utf8");
-  assert.equal(raw.trim().split("\n").length, 4);
+  assert.equal(raw.trim().split("\n").length, 5);
 });
 
 test("RunEventStore does not compact while streamed text stays one record", async () => {
@@ -137,7 +137,10 @@ test("RunEventStore does not compact while streamed text stays one record", asyn
   assert.equal(resumed.id, events[1]?.id);
   assert.equal(resumed.payload.text, `${streamed}tail`);
   const raw = await readFile(store.eventsFile("agent_run_one"), "utf8");
-  assert.equal(raw.trim().split("\n").length, 2);
+  assert.equal(raw.trim().split("\n").length, 42);
+  await store.compact("agent_run_one");
+  const compacted = await readFile(store.eventsFile("agent_run_one"), "utf8");
+  assert.equal(compacted.trim().split("\n").length, 2);
 });
 
 test("RunEventStore does not merge through a torn last line", async () => {
@@ -270,4 +273,180 @@ test("RunEventStore persists image bytes outside the bounded JSONL transcript", 
   assert.match(metadata?.storageId ?? "", /^[a-f0-9]{64}$/);
   assert.deepEqual(await store.readImageAttachment(metadata!.storageId!), bytes);
   await assert.rejects(() => store.readImageAttachment("../escape"), /invalid format/);
+});
+
+test("RunEventStore reads legacy cumulative format byte-for-byte identical", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-legacy-"));
+  const store = new RunEventStore({ stateRoot });
+  const runId = "run_legacy";
+  const filePath = store.eventsFile(runId);
+  await mkdir(path.dirname(filePath), { recursive: true });
+
+  const legacyRecords = [
+    {
+      id: "event_legacy_1",
+      sequence: 1,
+      runId,
+      taskId: "task_legacy",
+      kind: "followup",
+      payload: { messageId: "m1", message: "Initial prompt", status: "sent", source: "followup" },
+      createdAt: "2026-08-26T08:00:00.000Z",
+    },
+    {
+      id: "event_legacy_2",
+      sequence: 2,
+      runId,
+      taskId: "task_legacy",
+      kind: "text",
+      payload: { sessionId: "session_legacy", text: "Legacy cumulative text reply. Byte-for-byte exact." },
+      createdAt: "2026-08-26T08:00:01.000Z",
+    },
+    {
+      id: "event_legacy_3",
+      sequence: 3,
+      runId,
+      taskId: "task_legacy",
+      kind: "tool",
+      payload: { sessionId: "session_legacy", tool: "read", status: "completed" },
+      createdAt: "2026-08-26T08:00:02.000Z",
+    },
+  ];
+
+  await writeFile(filePath, legacyRecords.map((r) => JSON.stringify(r)).join("\n") + "\n", "utf8");
+
+  const events = await store.list(runId);
+  assert.equal(events.length, 3);
+  assert.equal(events[1]?.id, "event_legacy_2");
+  assert.equal(events[1]?.payload.text, "Legacy cumulative text reply. Byte-for-byte exact.");
+  assert.deepEqual(events[1]?.payload, {
+    sessionId: "session_legacy",
+    text: "Legacy cumulative text reply. Byte-for-byte exact.",
+  });
+});
+
+test("RunEventStore compactIfNeeded consolidates chunks when exceeding size threshold", async () => {
+  let index = 0;
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-compact-size-"));
+  // Set small maxBytes so 10 chunks exceed maxBytes
+  const store = new RunEventStore({
+    stateRoot,
+    maxEvents: 100,
+    maxBytes: 1_200,
+    now: () => new Date("2026-08-26T08:00:00.000Z"),
+    idGenerator: () => String(++index),
+  });
+
+  const payload = "y".repeat(150);
+  for (let i = 0; i < 15; i += 1) {
+    await store.append({
+      runId: "run_compact",
+      taskId: "task_compact",
+      kind: "text",
+      payload: { sessionId: "session", text: payload },
+    });
+  }
+
+  const events = await store.list("run_compact");
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.payload.text, payload.repeat(15));
+
+  // Because total size exceeded 1,200 bytes, compactIfNeeded consolidated the chunks
+  const raw = await readFile(store.eventsFile("run_compact"), "utf8");
+  assert.equal(raw.trim().split("\n").length, 1);
+});
+
+test("RunEventStore assembles chunks strictly in partIndex order", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-order-"));
+  const store = new RunEventStore({ stateRoot });
+  const runId = "run_order";
+  const filePath = store.eventsFile(runId);
+  await mkdir(path.dirname(filePath), { recursive: true });
+
+  // Write chunk 0 first, then out-of-order subsequent chunks 2 and 1
+  const chunks = [
+    {
+      id: "event_part_0",
+      sequence: 10,
+      runId,
+      taskId: "task_order",
+      kind: "text",
+      payload: { sessionId: "session_order", text: "[one]", partIndex: 0, streamId: "event_part_0" },
+      createdAt: "2026-08-26T08:00:00.000Z",
+    },
+    {
+      id: "event_part_2",
+      sequence: 10,
+      runId,
+      taskId: "task_order",
+      kind: "text",
+      payload: { sessionId: "session_order", text: "[three]", partIndex: 2, streamId: "event_part_0" },
+      createdAt: "2026-08-26T08:00:02.000Z",
+    },
+    {
+      id: "event_part_1",
+      sequence: 10,
+      runId,
+      taskId: "task_order",
+      kind: "text",
+      payload: { sessionId: "session_order", text: "[two]", partIndex: 1, streamId: "event_part_0" },
+      createdAt: "2026-08-26T08:00:01.000Z",
+    },
+  ];
+
+  await writeFile(filePath, chunks.map((c) => JSON.stringify(c)).join("\n") + "\n", "utf8");
+
+  const events = await store.list(runId);
+  assert.equal(events.length, 1);
+  assert.equal(events[0]?.id, "event_part_0");
+  assert.equal(events[0]?.payload.text, "[one][two][three]");
+});
+
+test("RunEventStore handles crash and torn tail during chunk streaming without duplicate IDs", async () => {
+  let index = 0;
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-crash-"));
+  const options = {
+    stateRoot,
+    now: () => new Date("2026-08-26T08:00:00.000Z"),
+    idGenerator: () => String(++index),
+  };
+  const store = new RunEventStore(options);
+  const runId = "run_crash";
+
+  await store.append({
+    runId,
+    taskId: "task_crash",
+    kind: "text",
+    payload: { sessionId: "session_crash", text: "chunk-0-" },
+  });
+  await store.append({
+    runId,
+    taskId: "task_crash",
+    kind: "text",
+    payload: { sessionId: "session_crash", text: "chunk-1-" },
+  });
+
+  // Simulate process crash during a write leaving a torn line without newline
+  const filePath = store.eventsFile(runId);
+  await appendFile(filePath, '{"id":"event_torn","kind":"text","payload":{"sessionId":"session_crash","text":"torn');
+
+  // New store instance after restart
+  const restartedStore = new RunEventStore(options);
+
+  // Appending after restart cleanly seals the torn tail and starts a new turn
+  const nextEvent = await restartedStore.append({
+    runId,
+    taskId: "task_crash",
+    kind: "text",
+    payload: { sessionId: "session_crash", text: "next-turn" },
+  });
+
+  const events = await restartedStore.list(runId);
+  assert.equal(events.length, 2);
+  assert.equal(events[0]?.payload.text, "chunk-0-chunk-1-");
+  assert.equal(events[1]?.payload.text, "next-turn");
+  assert.notEqual(events[0]?.id, events[1]?.id);
+
+  // Ensure all record ids are distinct
+  const ids = events.map((e) => e.id);
+  assert.equal(new Set(ids).size, ids.length);
 });

@@ -273,7 +273,7 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.match(appSource, /await yieldForPaint\(\);[\s\S]*?api\.startSideChat/);
   assert.match(appSource, /setSideChatByTask\(\(current\) => \(\{ \.\.\.current, \[taskId\]: null \}\)\);[\s\S]*?api\.finishSideChat/);
   assert.match(appSource, /if \(isSideEvent \|\| isMemberEvent \|\| isDirectEvent\) startTransition\(append\)/);
-  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct"\) return/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct" \|\| event\.agentRun\.lane === "pair"\) return/);
   assert.match(taskThreadSource, /export const TaskThread = memo\(/);
 });
 
@@ -1004,6 +1004,17 @@ test("task floor supports view toggle between global floor and board", () => {
   assert.match(taskFloorComponentSource, /props\.selectedTaskId === brick\.task\.id/);
 });
 
+test("task floor board supports dragging cards between columns to move tasks", () => {
+  assert.match(taskFloorComponentSource, /onMoveTask\?:/);
+  assert.match(taskFloorComponentSource, /canDragFloorTask\(brick\.task\)/);
+  assert.match(taskFloorComponentSource, /canMoveTaskToSection\(draggedBrick\.task,\s*section\.id\)/);
+  assert.match(taskFloorComponentSource, /props\.onMoveTask\?\.\(targetTask,\s*section\.id\)/);
+
+  assert.match(appSource, /const handleMoveFloorTask = useCallback\(async \(task: TaskRecord,\s*targetSectionId: FloorSectionId\) => \{/);
+  assert.match(appSource, /if \(source === "todo" && targetSectionId === "running"\) \{\s*await startTask\(task\);/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onMoveTask=\{handleMoveFloorTask\}/);
+});
+
 test("task floor toolbar renders a new task button that triggers project task creation", () => {
   assert.match(taskFloorComponentSource, /onNewTask\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /props\.onNewTask\?\.\(\)/);
@@ -1149,6 +1160,11 @@ test("running tool cards wire cancellation and preserve abort scope", () => {
 
 test("pair cards keep the watcher's own notes visible", () => {
   assert.match(squadMemberCardSource, /renderPairNotes\(props\)/);
+});
+
+test("pair run updates do not trigger full workspace refresh", () => {
+  assert.match(appSource, /if \(event\.agentRun\.lane === "pair"\) pairRunIdsRef\.current\.add\(event\.agentRun\.id\);/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct" \|\| event\.agentRun\.lane === "pair"\) return;/);
 });
 
 test("supervisor switch has clear client toggles, validated IPC, and live status feedback", () => {

@@ -37,10 +37,10 @@ for (const deltas of [200, 1_000, 4_000]) {
     const tenth = Math.max(1, Math.floor(deltas / 10));
     console.log(JSON.stringify({
       probe: "slow-stream", deltas,
-      // Each delta rewrites the whole tail record, so payload written grows as n(n+1)/2.
+      // In A1, each delta appends in O(1), so cumulative payload written is O(n).
       finalTextBytes: finalBytes,
-      cumulativePayloadBytes: DELTA_BYTES * (deltas * (deltas + 1)) / 2,
-      amplification: Math.round((DELTA_BYTES * (deltas * (deltas + 1)) / 2) / finalBytes),
+      cumulativePayloadBytes: DELTA_BYTES * deltas,
+      amplification: Math.round((DELTA_BYTES * deltas) / finalBytes),
       records: records.length,
       fileBytes: (await stat(store.eventsFile("run_bench"))).size,
       elapsedMs: Math.round(elapsed),

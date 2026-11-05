@@ -136,22 +136,32 @@ export function bulkRemovableWorktrees(snapshot: ProjectWorktreeSnapshot): Proje
   return snapshot.worktrees.filter((worktree) => worktree.canRemove && worktree.aheadCount === 0);
 }
 
+export type GitRunner = (cwd: string, args: string[]) => Promise<string>;
+
 export async function inspectProjectFileTree(options: {
   repoId: string;
   cwd: string;
   rootName: string;
   baseHead?: string | null;
   view?: "changes" | "all";
+  runGit?: GitRunner;
 }): Promise<ProjectFileTree> {
   const cwd = await normalizePath(options.cwd);
+  const runGit = options.runGit ?? git;
   const baseHead = options.baseHead?.trim();
 
   if (baseHead) {
     const baseline = baseHead;
     const view: "changes" | "all" = options.view === "all" ? "all" : "changes";
-    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => ""));
-    const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
-    const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""));
+    const [nameStatusRaw, numstatRaw, statusRaw, listedRaw] = await Promise.all([
+      runGit(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => ""),
+      runGit(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""),
+      runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""),
+      view === "all" ? runGit(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => "") : Promise.resolve(""),
+    ]);
+    const nameStatus = parseNameStatusZ(nameStatusRaw);
+    const numstat = parseNumstat(numstatRaw);
+    const statusMap = parseStatusZ(statusRaw);
 
     let dirty = false;
     for (const [filePath] of statusMap) {
@@ -209,7 +219,7 @@ export async function inspectProjectFileTree(options: {
       };
     }
 
-    const listed = (await git(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""))
+    const listed = listedRaw
       .split("\0")
       .filter(Boolean);
     const files = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
@@ -247,11 +257,16 @@ export async function inspectProjectFileTree(options: {
     };
   }
 
-  const listed = (await git(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""))
+  const [listedRaw, statusRaw, numstatRaw] = await Promise.all([
+    runGit(cwd, ["ls-files", "-co", "--exclude-standard", "-z"]).catch(() => ""),
+    runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""),
+    runGit(cwd, ["diff", "--numstat", "HEAD"]).catch(() => ""),
+  ]);
+  const listed = listedRaw
     .split("\0")
     .filter(Boolean);
-  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""));
-  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", "HEAD"]).catch(() => ""));
+  const statusMap = parseStatusZ(statusRaw);
+  const numstat = parseNumstat(numstatRaw);
   const files = new Map<string, { status: FileTreeStatus; additions: number | null; deletions: number | null }>();
 
   for (const filePath of listed) {
@@ -291,12 +306,19 @@ export async function inspectWorktreeDiffSummary(options: {
   repoId: string;
   cwd: string;
   baseHead?: string | null;
+  runGit?: GitRunner;
 }): Promise<WorktreeDiffSummary> {
   const cwd = await normalizePath(options.cwd);
+  const runGit = options.runGit ?? git;
   const againstBase = Boolean(options.baseHead?.trim());
   const baseline = options.baseHead?.trim() || "HEAD";
-  const statusMap = parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""));
-  const numstat = parseNumstat(await git(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""));
+  const [statusRaw, numstatRaw, nameStatusRaw] = await Promise.all([
+    runGit(cwd, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch(() => ""),
+    runGit(cwd, ["diff", "--numstat", baseline, "--"]).catch(() => ""),
+    againstBase ? runGit(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => "") : Promise.resolve(""),
+  ]);
+  const statusMap = parseStatusZ(statusRaw);
+  const numstat = parseNumstat(numstatRaw);
   let changed = 0;
   let untracked = 0;
   let dirty = false;
@@ -319,7 +341,7 @@ export async function inspectWorktreeDiffSummary(options: {
 
   let files: TaskDiffLedgerFile[] | undefined;
   if (againstBase) {
-    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, "--"]).catch(() => ""));
+    const nameStatus = parseNameStatusZ(nameStatusRaw);
     const ledgerFiles: TaskDiffLedgerFile[] = [];
     for (const [filePath, meta] of nameStatus) {
       if (hasSkippedSegment(filePath)) continue;
