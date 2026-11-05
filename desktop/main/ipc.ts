@@ -14,9 +14,11 @@ import {
   MAX_AGENT_AVATAR_BYTES,
   type AnswerProjectMemoryInterviewInput,
   type AnswerMemoryInterviewInput,
+  type AgentContinuityKind,
   type AgentEditableFields,
   type AgentMention,
   type CreateAgentInput,
+  type CreateAgentContinuityInput,
   type CreateProjectInput,
   type ChooseDirectoryOptions,
   type InitGitRepositoryInput,
@@ -589,6 +591,11 @@ export function registerDesktopIpc(
     return agentService.listContinuity(agentId);
   });
 
+  ipcMain.handle(DESKTOP_IPC.createAgentContinuity, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return agentService.createContinuity(assertCreateAgentContinuityInput(input));
+  });
+
   ipcMain.handle(DESKTOP_IPC.retainAgentContinuity, async (event, id: unknown) => {
     assertTrustedSender(event);
     assertString(id, "continuityId");
@@ -599,6 +606,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(id, "continuityId");
     return agentService.dismissContinuity(id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.dismissAgentContinuityCandidates, async (event, agentId: unknown) => {
+    assertTrustedSender(event);
+    assertString(agentId, "agentId");
+    return agentService.dismissContinuityCandidates(agentId);
   });
 
   ipcMain.handle(DESKTOP_IPC.updateAgentContinuity, async (event, input: unknown) => {
@@ -1314,6 +1327,7 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
     "workspaceMode",
     "accessCeiling",
     "runtimeDefaults",
+    "continuityEnabled",
   ]);
   const unknown = Object.keys(input).find((key) => !allowed.has(key));
   if (unknown) throw new Error(`Unknown Agent field: ${unknown}`);
@@ -1323,6 +1337,9 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
   }
   if (input.workspaceMode !== "read_only" && input.workspaceMode !== "read_write") {
     throw new Error("workspaceMode is invalid.");
+  }
+  if (input.continuityEnabled !== undefined && typeof input.continuityEnabled !== "boolean") {
+    throw new Error("continuityEnabled must be a boolean.");
   }
   const accessCeiling = assertTaskAccessMode(input.accessCeiling);
   const runtimeDefaults = input.runtimeDefaults === null ? null : assertRuntimeTarget(input.runtimeDefaults);
@@ -1337,6 +1354,23 @@ function assertAgentFields(value: unknown, updating: boolean): AgentEditableFiel
     workspaceMode: input.workspaceMode,
     accessCeiling,
     runtimeDefaults,
+    ...(input.continuityEnabled === undefined ? {} : { continuityEnabled: input.continuityEnabled }),
+  };
+}
+
+function assertCreateAgentContinuityInput(value: unknown): CreateAgentContinuityInput {
+  const input = assertObject(value, "Agent continuity input", ["agentId", "kind", "text"]);
+  assertString(input.agentId, "agentId");
+  assertString(input.kind, "continuityKind");
+  if (!["collaboration_preference", "working_pattern", "role_lesson"].includes(input.kind)) {
+    throw new Error("continuityKind is invalid.");
+  }
+  assertString(input.text, "continuityText");
+  if (input.text.length > 600) throw new Error("continuityText is too long.");
+  return {
+    agentId: input.agentId,
+    kind: input.kind as AgentContinuityKind,
+    text: input.text,
   };
 }
 

@@ -229,8 +229,10 @@ test("preload exposes the Agent avatar channels with the same typed surface", ()
 
 test("Agent continuity stays explicit, bounded, and behind main-process validation", () => {
   assert.match(ipcSource, /return agentService\.listContinuity\(agentId\)/);
+  assert.match(ipcSource, /return agentService\.createContinuity\(assertCreateAgentContinuityInput\(input\)\)/);
   assert.match(ipcSource, /return agentService\.retainContinuity\(id\)/);
   assert.match(ipcSource, /return agentService\.dismissContinuity\(id\)/);
+  assert.match(ipcSource, /return agentService\.dismissContinuityCandidates\(agentId\)/);
   assert.match(ipcSource, /return agentService\.updateContinuity\(assertUpdateAgentContinuityInput\(input\)\)/);
   assert.match(ipcSource, /input\.text\.length > 600/);
 });

@@ -438,6 +438,58 @@ test("AgentPromptBuilder builds a read-only pair sidecar contract without mutati
   assert.doesNotMatch(pair.prompt, /verify_claim/);
 });
 
+test("AgentPromptBuilder scopes continuity proposals to human-collaborating lanes and honors continuityEnabled", () => {
+  const builder = new AgentPromptBuilder();
+  const task = fakeTask();
+  const briefing: TaskBriefing = {
+    taskId: task.id,
+    title: task.title,
+    worktreePath: task.worktreePath,
+    acceptedClaims: [],
+    taskOnlyCandidates: [],
+    prompt: "Accepted ctx claims:\n- product.boundary: Keep Context authoritative.",
+    createdAt: "2026-08-26T08:00:00.000Z",
+  };
+  const agent: AgentSnapshot = {
+    agentId: "agent_generalist",
+    name: "Generalist",
+    instructions: "Work pragmatically.",
+    outputContract: "Return summary.",
+    workspaceMode: "read_write",
+    accessCeiling: "full",
+    continuity: [{ id: "c1", kind: "collaboration_preference", text: "Confirm layout ambiguity first." }],
+    capturedAt: "2026-08-26T08:00:00.000Z",
+  };
+
+  const main = builder.build({ task, briefing, agent, lane: "main" });
+  const side = builder.build({ task, briefing, agent, lane: "side" });
+  const member = builder.build({ task, briefing, agent, lane: "member" });
+  const direct = builder.build({ task, briefing, agent, lane: "direct" });
+  const pair = builder.build({ task, briefing, agent, lane: "pair" });
+  const desk = builder.buildDesk({ agent, stageInstructions: "Check progress." });
+
+  assert.match(main.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.match(side.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.doesNotMatch(member.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.doesNotMatch(direct.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.doesNotMatch(pair.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.doesNotMatch(desk.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.match(member.system, /Confirm layout ambiguity first/);
+  assert.match(desk.system, /Confirm layout ambiguity first/);
+
+  const disabledAgent: AgentSnapshot = { ...agent, continuity: [], continuityEnabled: false };
+  const disabledMain = builder.build({ task, briefing, agent: disabledAgent, lane: "main" });
+  const disabledDesk = builder.buildDesk({ agent: disabledDeskAgent(disabledAgent), stageInstructions: "Check progress." });
+  assert.doesNotMatch(disabledMain.system, /Retained Agent continuity/);
+  assert.doesNotMatch(disabledMain.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+  assert.doesNotMatch(disabledDesk.system, /Retained Agent continuity/);
+  assert.doesNotMatch(disabledDesk.prompt, /AGENT_CONTINUITY_CANDIDATES/);
+});
+
+function disabledDeskAgent(agent: AgentSnapshot): AgentSnapshot {
+  return { ...agent, workspaceMode: "read_only", accessCeiling: "auto" };
+}
+
 function fakeTask(): TaskRecord {
   return {
     id: "task_prompt",

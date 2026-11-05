@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
-import { Archive, Check, Plus, Search, Trash2, X } from "lucide-react";
+import { Archive, Check, Pencil, Plus, Search, Trash2, X } from "lucide-react";
 import type {
   AgentContinuityEntry,
+  AgentContinuityKind,
   AgentDefinition,
   AgentEditableFields,
   AgentSquad,
@@ -40,6 +41,8 @@ interface AgentManagerProps {
   onArchiveSquad?(squadId: string): Promise<void>;
   onSetDefaultOwner?(owner: RosterOwner): Promise<void>;
   startOn?: { kind: "agent" | "squad"; id: string | null };
+  initialContinuity?: Record<string, AgentContinuityEntry[]>;
+  scrollToContinuity?: boolean;
 }
 
 const EMPTY_SQUAD: SquadEditableFields = {
@@ -72,7 +75,17 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   const [issue, setIssue] = useState<string | null>(null);
   const [query, setQuery] = useState("");
   const [continuity, setContinuity] = useState<AgentContinuityEntry[]>([]);
+  const [continuityTab, setContinuityTab] = useState<"retained" | "candidate">("retained");
+  const [userChoseContinuityTab, setUserChoseContinuityTab] = useState(false);
+  const [editingEntryId, setEditingEntryId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState("");
+  const [addingLesson, setAddingLesson] = useState(false);
+  const [newLessonKind, setNewLessonKind] = useState<AgentContinuityKind>("collaboration_preference");
+  const [newLessonText, setNewLessonText] = useState("");
+  const [confirmDismissAll, setConfirmDismissAll] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement>(null);
+  const editorFieldsRef = useRef<HTMLDivElement>(null);
+  const continuitySectionRef = useRef<HTMLElement>(null);
   const squads = props.squads ?? [];
   const selected = selectedKind === "agent" ? props.agents.find((agent) => agent.id === selectedId) ?? null : null;
   const selectedSquad = selectedKind === "squad" ? squads.find((squad) => squad.id === selectedId) ?? null : null;
@@ -106,18 +119,51 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
   }, [props.open]);
 
   useEffect(() => {
+    setEditingEntryId(null);
+    setEditingText("");
+    setAddingLesson(false);
+    setNewLessonText("");
+    setConfirmDismissAll(false);
+    setUserChoseContinuityTab(false);
     if (!props.open || !selectedId || selectedKind !== "agent") {
       setContinuity([]);
       return;
     }
+    const applyInitialTab = (entries: AgentContinuityEntry[]) => {
+      const hasRetained = entries.some((entry) => entry.status === "retained");
+      const hasCandidates = entries.some((entry) => entry.status === "candidate");
+      setContinuityTab(!hasRetained && hasCandidates ? "candidate" : "retained");
+    };
+    if (props.initialContinuity) {
+      const seeded = props.initialContinuity[selectedId] ?? [];
+      setContinuity(seeded);
+      applyInitialTab(seeded);
+      return;
+    }
+    if (!window.ctxDesktop?.listAgentContinuity) {
+      setContinuity([]);
+      return;
+    }
     let cancelled = false;
-    void window.ctxDesktop?.listAgentContinuity(selectedId).then((entries) => {
-      if (!cancelled) setContinuity(entries);
+    void window.ctxDesktop.listAgentContinuity(selectedId).then((entries) => {
+      if (!cancelled) {
+        setContinuity(entries);
+        applyInitialTab(entries);
+      }
     }).catch((error) => {
       if (!cancelled) setIssue(error instanceof Error ? error.message : String(error));
     });
     return () => { cancelled = true; };
-  }, [props.open, selectedId, selectedKind]);
+  }, [props.open, selectedId, selectedKind, props.initialContinuity]);
+
+  useLayoutEffect(() => {
+    if (!props.open || !props.scrollToContinuity || !selected) return;
+    const scroller = editorFieldsRef.current;
+    const target = continuitySectionRef.current;
+    if (scroller && target) {
+      scroller.scrollTop = Math.max(0, target.offsetTop - scroller.offsetTop);
+    }
+  }, [props.open, props.scrollToContinuity, selected?.id, continuity.length]);
 
   if (!props.open) return null;
 
@@ -213,11 +259,20 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
                 else await props.onCreateSquad(squadDraft);
                 return;
               }
-              if (selected) await props.onUpdate({ ...selected, ...draft, icon: selected.icon, color: selected.color });
-              else await props.onCreate(draft);
+              if (selected) {
+                await props.onUpdate({
+                  ...selected,
+                  ...draft,
+                  ...(selected.continuityEnabled === undefined ? {} : { continuityEnabled: selected.continuityEnabled }),
+                  icon: selected.icon,
+                  color: selected.color,
+                });
+              } else {
+                await props.onCreate(draft);
+              }
             });
           }}>
-            <div className="agent-editor-fields">
+            <div ref={editorFieldsRef} className="agent-editor-fields">
             {selectedKind === "squad" ? (
             <div className="agent-field-grid">
               <label className="span-two"><span>Name</span><input value={squadDraft.name} maxLength={80} required onChange={(event) => setSquadDraft({ ...squadDraft, name: event.target.value })} /></label>
@@ -319,41 +374,309 @@ export function AgentManager(props: AgentManagerProps): ReactElement | null {
               />
             </div>
             )}
-            {selected ? (
-              <section className="agent-continuity">
-                <div><small>Agent continuity</small><h3>Learned collaboration</h3></div>
-                <p>Run-proposed lessons stay non-authoritative until you retain them. Project facts belong in task artifacts or Context.</p>
-                {continuity.length === 0 ? <small>No continuity candidates yet.</small> : (
-                  <div className="continuity-list">
-                    {continuity.map((entry) => (
-                      <article key={entry.id} className={`continuity-entry is-${entry.status}`}>
-                        <span><strong>{entry.kind.replaceAll("_", " ")}</strong><small>{entry.status} · from {entry.sourceRunId ?? "manual source"}</small></span>
-                        <textarea
-                          rows={2}
-                          value={entry.text}
-                          disabled={busy || entry.status === "dismissed"}
-                          onChange={(event) => setContinuity((current) => current.map((item) => item.id === entry.id ? { ...item, text: event.target.value } : item))}
-                        />
-                        <div>
-                          {entry.status === "candidate" ? <button type="button" className="button-secondary" disabled={busy} onClick={() => void act(async () => {
-                            await window.ctxDesktop?.retainAgentContinuity(entry.id);
-                            setContinuity(await window.ctxDesktop!.listAgentContinuity(selected.id));
-                          })}><Check size={14} />Retain</button> : null}
-                          {entry.status === "retained" ? <button type="button" className="button-secondary" disabled={busy} onClick={() => void act(async () => {
-                            await window.ctxDesktop?.updateAgentContinuity({ id: entry.id, text: entry.text });
-                            setContinuity(await window.ctxDesktop!.listAgentContinuity(selected.id));
-                          })}>Save lesson</button> : null}
-                          {entry.status !== "dismissed" ? <button type="button" className="button-quiet" disabled={busy} onClick={() => void act(async () => {
-                            await window.ctxDesktop?.dismissAgentContinuity(entry.id);
-                            setContinuity(await window.ctxDesktop!.listAgentContinuity(selected.id));
-                          })}><Trash2 size={14} />Dismiss</button> : null}
-                        </div>
-                      </article>
-                    ))}
+            {selected ? (() => {
+              const continuityEnabled = selected.continuityEnabled !== false;
+              const retainedEntries = continuity.filter((entry) => entry.status === "retained");
+              const candidateEntries = continuity.filter((entry) => entry.status === "candidate");
+              const activeTab = !userChoseContinuityTab && continuityTab === "candidate" && candidateEntries.length === 0 && retainedEntries.length > 0
+                ? "retained"
+                : continuityTab;
+              const visibleEntries = activeTab === "retained" ? retainedEntries : candidateEntries;
+              const reloadContinuity = async (agentId: string) => {
+                const entries = await window.ctxDesktop?.listAgentContinuity(agentId);
+                if (entries) setContinuity(entries);
+              };
+              return (
+              <section ref={continuitySectionRef} className="agent-continuity">
+                <div className="agent-continuity-header">
+                  <div>
+                    <small>Agent continuity</small>
+                    <h3>Learned collaboration</h3>
                   </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    className="agent-continuity-toggle"
+                    aria-checked={continuityEnabled}
+                    aria-label="Enable learned collaboration"
+                    disabled={busy}
+                    onClick={() => void act(async () => {
+                      const nextEnabled = !continuityEnabled;
+                      setDraft((current) => ({ ...current, continuityEnabled: nextEnabled }));
+                      await props.onUpdate({ ...selected, continuityEnabled: nextEnabled });
+                    })}
+                  >
+                    <span>{continuityEnabled ? "Enabled" : "Off"}</span>
+                    <span className={`settings-switch${continuityEnabled ? " is-on" : ""}`} aria-hidden="true">
+                      <span />
+                    </span>
+                  </button>
+                </div>
+                {!continuityEnabled ? (
+                  <p>
+                    Paused for this Agent. Retained lessons are omitted from prompts, and runs will not propose new candidates.
+                    {retainedEntries.length > 0 || candidateEntries.length > 0
+                      ? ` (${retainedEntries.length} retained · ${candidateEntries.length} pending stored)`
+                      : ""}
+                  </p>
+                ) : (
+                  <>
+                    <p>Only retained lessons enter prompts (up to 12). Candidates wait for your review; project facts belong in Context.</p>
+                    <div className="agent-continuity-toolbar">
+                      <div className="segmented compact" role="tablist" aria-label="Learned collaboration view">
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeTab === "retained"}
+                          className={activeTab === "retained" ? "is-active" : ""}
+                          onClick={() => {
+                            setContinuityTab("retained");
+                            setUserChoseContinuityTab(true);
+                            setConfirmDismissAll(false);
+                          }}
+                        >
+                          Retained · {retainedEntries.length}
+                        </button>
+                        <button
+                          type="button"
+                          role="tab"
+                          aria-selected={activeTab === "candidate"}
+                          className={activeTab === "candidate" ? "is-active" : ""}
+                          onClick={() => {
+                            setContinuityTab("candidate");
+                            setUserChoseContinuityTab(true);
+                            setAddingLesson(false);
+                            setEditingEntryId(null);
+                          }}
+                        >
+                          Candidates · {candidateEntries.length}
+                        </button>
+                      </div>
+                      <div className="agent-continuity-toolbar-actions">
+                        {activeTab === "retained" && !addingLesson ? (
+                          <button
+                            type="button"
+                            className="button-quiet"
+                            disabled={busy}
+                            onClick={() => {
+                              setAddingLesson(true);
+                              setEditingEntryId(null);
+                            }}
+                          >
+                            <Plus size={14} />Add lesson
+                          </button>
+                        ) : null}
+                        {activeTab === "candidate" && candidateEntries.length > 1 ? (
+                          confirmDismissAll ? (
+                            <>
+                              <button
+                                type="button"
+                                className="button-quiet is-danger"
+                                disabled={busy}
+                                onClick={() => void act(async () => {
+                                  await window.ctxDesktop?.dismissAgentContinuityCandidates(selected.id);
+                                  setConfirmDismissAll(false);
+                                  await reloadContinuity(selected.id);
+                                })}
+                              >
+                                Dismiss {candidateEntries.length} candidates
+                              </button>
+                              <button
+                                type="button"
+                                className="button-quiet"
+                                disabled={busy}
+                                onClick={() => setConfirmDismissAll(false)}
+                              >
+                                Cancel
+                              </button>
+                            </>
+                          ) : (
+                            <button
+                              type="button"
+                              className="button-quiet"
+                              disabled={busy}
+                              onClick={() => setConfirmDismissAll(true)}
+                            >
+                              Dismiss all
+                            </button>
+                          )
+                        ) : null}
+                      </div>
+                    </div>
+                    <div className="continuity-list">
+                      {activeTab === "retained" && addingLesson ? (
+                        <article className="continuity-entry is-editing">
+                          <div className="continuity-entry-meta">
+                            <select
+                              aria-label="Lesson kind"
+                              value={newLessonKind}
+                              disabled={busy}
+                              onChange={(event) => setNewLessonKind(event.target.value as AgentContinuityKind)}
+                            >
+                              <option value="collaboration_preference">Collaboration preference</option>
+                              <option value="working_pattern">Working pattern</option>
+                              <option value="role_lesson">Role lesson</option>
+                            </select>
+                            <small>Manual · retained immediately</small>
+                          </div>
+                          <textarea
+                            rows={2}
+                            maxLength={600}
+                            placeholder="Cross-project rule for how this Agent collaborates with you…"
+                            value={newLessonText}
+                            disabled={busy}
+                            onChange={(event) => setNewLessonText(event.target.value)}
+                          />
+                          <div className="continuity-entry-actions">
+                            <button
+                              type="button"
+                              className="button-secondary"
+                              disabled={busy || !newLessonText.trim()}
+                              onClick={() => void act(async () => {
+                                await window.ctxDesktop?.createAgentContinuity({
+                                  agentId: selected.id,
+                                  kind: newLessonKind,
+                                  text: newLessonText,
+                                });
+                                setNewLessonText("");
+                                setAddingLesson(false);
+                                await reloadContinuity(selected.id);
+                              })}
+                            >
+                              Save lesson
+                            </button>
+                            <button
+                              type="button"
+                              className="button-quiet"
+                              disabled={busy}
+                              onClick={() => {
+                                setAddingLesson(false);
+                                setNewLessonText("");
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </div>
+                        </article>
+                      ) : null}
+                      {visibleEntries.length === 0 && !(activeTab === "retained" && addingLesson) ? (
+                        <small className="agent-continuity-empty">
+                          {activeTab === "retained"
+                            ? "No retained lessons yet. Retain a candidate or add a lesson manually."
+                            : "No pending candidates to review."}
+                        </small>
+                      ) : (
+                        visibleEntries.map((entry, index) => {
+                          const isEditing = entry.status === "retained" && editingEntryId === entry.id;
+                          return (
+                            <article key={entry.id} className={`continuity-entry is-${entry.status}${isEditing ? " is-editing" : ""}`}>
+                              <div className="continuity-entry-meta">
+                                <span className="continuity-entry-kind">
+                                  <strong>{formatContinuityKind(entry.kind)}</strong>
+                                  {entry.status === "retained" && index >= 12 ? (
+                                    <em className="continuity-cap-note">Over 12-lesson limit</em>
+                                  ) : null}
+                                </span>
+                                <small title={entry.sourceRunId ?? undefined}>{formatContinuitySource(entry)}</small>
+                              </div>
+                              {isEditing ? (
+                                <textarea
+                                  rows={3}
+                                  maxLength={600}
+                                  value={editingText}
+                                  disabled={busy}
+                                  onChange={(event) => setEditingText(event.target.value)}
+                                />
+                              ) : (
+                                <p className="continuity-entry-text">{entry.text}</p>
+                              )}
+                              <div className="continuity-entry-actions">
+                                {entry.status === "candidate" ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="button-secondary"
+                                      disabled={busy}
+                                      onClick={() => void act(async () => {
+                                        await window.ctxDesktop?.retainAgentContinuity(entry.id);
+                                        await reloadContinuity(selected.id);
+                                      })}
+                                    >
+                                      <Check size={14} />Retain
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button-quiet"
+                                      disabled={busy}
+                                      onClick={() => void act(async () => {
+                                        await window.ctxDesktop?.dismissAgentContinuity(entry.id);
+                                        await reloadContinuity(selected.id);
+                                      })}
+                                    >
+                                      <Trash2 size={14} />Dismiss
+                                    </button>
+                                  </>
+                                ) : isEditing ? (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="button-secondary"
+                                      disabled={busy || !editingText.trim()}
+                                      onClick={() => void act(async () => {
+                                        await window.ctxDesktop?.updateAgentContinuity({ id: entry.id, text: editingText });
+                                        setEditingEntryId(null);
+                                        await reloadContinuity(selected.id);
+                                      })}
+                                    >
+                                      Save lesson
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button-quiet"
+                                      disabled={busy}
+                                      onClick={() => setEditingEntryId(null)}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </>
+                                ) : (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="button-quiet"
+                                      disabled={busy}
+                                      onClick={() => {
+                                        setEditingEntryId(entry.id);
+                                        setEditingText(entry.text);
+                                        setAddingLesson(false);
+                                      }}
+                                    >
+                                      <Pencil size={13} />Edit
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="button-quiet"
+                                      disabled={busy}
+                                      onClick={() => void act(async () => {
+                                        await window.ctxDesktop?.dismissAgentContinuity(entry.id);
+                                        await reloadContinuity(selected.id);
+                                      })}
+                                    >
+                                      <Trash2 size={14} />Dismiss
+                                    </button>
+                                  </>
+                                )}
+                              </div>
+                            </article>
+                          );
+                        })
+                      )}
+                    </div>
+                  </>
                 )}
               </section>
-            ) : null}
+              );
+            })() : null}
             </div>
             {issue ? <p className="agent-form-issue">{issue}</p> : null}
             <footer>
@@ -467,6 +790,23 @@ function editableSquad(squad: AgentSquad): SquadEditableFields {
   };
 }
 
+function formatContinuityKind(kind: AgentContinuityKind): string {
+  switch (kind) {
+    case "collaboration_preference":
+      return "Collaboration preference";
+    case "working_pattern":
+      return "Working pattern";
+    case "role_lesson":
+      return "Role lesson";
+  }
+}
+
+function formatContinuitySource(entry: AgentContinuityEntry): string {
+  if (entry.sourceTaskTitle?.trim()) return `from ${entry.sourceTaskTitle.trim()}`;
+  if (entry.sourceRunId) return "Run proposal";
+  return "Manual";
+}
+
 function editable(agent: AgentDefinition): AgentEditableFields {
   return {
     name: agent.name,
@@ -478,5 +818,6 @@ function editable(agent: AgentDefinition): AgentEditableFields {
     workspaceMode: agent.workspaceMode,
     accessCeiling: agent.accessCeiling,
     runtimeDefaults: agent.runtimeDefaults,
+    ...(agent.continuityEnabled === undefined ? {} : { continuityEnabled: agent.continuityEnabled }),
   };
 }

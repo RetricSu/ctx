@@ -1019,6 +1019,22 @@ test("applyAgentUpdate keeps unspecified roster fields", () => {
     model: null,
     reasoningEffort: "high",
   });
+  const paused = parseCreateAgentInput({
+    name: "Quiet Worker",
+    instructions: "Execute slices.",
+    outputContract: "Return diff.",
+    continuityEnabled: false,
+  });
+  assert.equal(paused.continuityEnabled, false);
+  assert.equal(applyAgentUpdate({ ...paused, id: "agent_quiet" }, {
+    id: "agent_quiet",
+    instructions: "Execute carefully.",
+  }).continuityEnabled, false);
+  assert.equal(applyAgentUpdate({ ...paused, id: "agent_quiet" }, parseUpdateAgentInput({
+    id: "agent_quiet",
+    continuityEnabled: true,
+  })).continuityEnabled, true);
+  assert.throws(() => parseUpdateAgentInput({ id: "agent_quiet", continuityEnabled: "no" }), /continuityEnabled must be boolean/);
 });
 
 test("parseCreateSquadInput requires name, leader, and members", () => {

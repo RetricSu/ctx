@@ -244,6 +244,7 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   color: { type: "string", description: "Six-digit hex color, for example #5b6ee1." },
   workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
   accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+  continuityEnabled: { type: "boolean", description: "Enable or disable learned collaboration continuity for this Agent. Default true." },
   runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, or dsh. Omit to leave unset." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
   providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
@@ -892,6 +893,9 @@ export function parseCreateAgentInput(input: unknown): AgentEditableFields {
   if (typeof record.name !== "string") throw new Error("name required");
   if (typeof record.instructions !== "string") throw new Error("instructions required");
   if (typeof record.outputContract !== "string") throw new Error("outputContract required");
+  if (record.continuityEnabled !== undefined && typeof record.continuityEnabled !== "boolean") {
+    throw new Error("continuityEnabled must be boolean");
+  }
   return {
     name: record.name,
     description: typeof record.description === "string" ? record.description : "",
@@ -902,6 +906,7 @@ export function parseCreateAgentInput(input: unknown): AgentEditableFields {
     workspaceMode: typeof record.workspaceMode === "string" ? record.workspaceMode as AgentWorkspaceMode : "read_write",
     accessCeiling: typeof record.accessCeiling === "string" ? record.accessCeiling as TaskAccessMode : "ask",
     runtimeDefaults: parseRuntimeDefaults(record),
+    ...(record.continuityEnabled === undefined ? {} : { continuityEnabled: record.continuityEnabled }),
   };
 }
 
@@ -978,6 +983,10 @@ export function parseUpdateAgentInput(input: unknown): UpdateAgentToolInput {
     if (!accessCeiling) throw new Error("accessCeiling must be ask, auto, full");
     patch.accessCeiling = accessCeiling;
   }
+  if (record.continuityEnabled !== undefined) {
+    if (typeof record.continuityEnabled !== "boolean") throw new Error("continuityEnabled must be boolean");
+    patch.continuityEnabled = record.continuityEnabled;
+  }
   const runtimeDefaults = parseOptionalRuntimeDefaults(record);
   if (runtimeDefaults !== undefined) patch.runtimeDefaults = runtimeDefaults;
   if (Object.keys(patch).every((key) => key === "id")) throw new Error("at least one field to change");
@@ -999,6 +1008,9 @@ export function applyAgentUpdate(
     workspaceMode: patch.workspaceMode ?? current.workspaceMode,
     accessCeiling: patch.accessCeiling ?? current.accessCeiling,
     runtimeDefaults: patch.runtimeDefaults !== undefined ? patch.runtimeDefaults : current.runtimeDefaults,
+    ...((patch.continuityEnabled ?? current.continuityEnabled) === undefined
+      ? {}
+      : { continuityEnabled: (patch.continuityEnabled ?? current.continuityEnabled)! }),
   };
 }
 

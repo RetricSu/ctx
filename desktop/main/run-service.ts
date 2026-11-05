@@ -3686,8 +3686,10 @@ export class TaskRunService {
     const fingerprint = outputFingerprint ?? hashText(`${await this.projectService.getWorktreeFingerprint(active.taskId)}\0${active.outputText}`);
     await this.workflowService.updateAgentRun(active.runId, { status: "completed", outputFingerprint: fingerprint, outputArtifactIds: artifacts, completedAt: new Date().toISOString(), issue: null });
     await this.eventStore.append({ runId: active.runId, taskId: active.taskId, kind: "terminal", payload: { status: "completed", outputFingerprint: fingerprint } });
-    const candidates = extractContinuityCandidates(active.outputText);
-    if (candidates.length) await this.agentService.proposeContinuityCandidates(active.agentId, active.taskId, active.runId, candidates);
+    if (!active.lane || active.lane === "main" || active.lane === "side") {
+      const candidates = extractContinuityCandidates(active.outputText);
+      if (candidates.length) await this.agentService.proposeContinuityCandidates(active.agentId, active.taskId, active.runId, candidates);
+    }
     await this.releaseActive(active);
   }
 

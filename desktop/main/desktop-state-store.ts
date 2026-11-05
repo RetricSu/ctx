@@ -693,6 +693,7 @@ function isAgentDefinition(value: unknown): value is AgentDefinition {
     && (value.workspaceMode === "read_only" || value.workspaceMode === "read_write")
     && isTaskAccessMode(value.accessCeiling)
     && (value.runtimeDefaults === null || isRuntimeTarget(value.runtimeDefaults))
+    && (value.continuityEnabled === undefined || typeof value.continuityEnabled === "boolean")
     && (value.avatar === undefined || value.avatar === null || isAgentAvatarRef(value.avatar))
     && typeof value.createdAt === "string"
     && typeof value.updatedAt === "string";

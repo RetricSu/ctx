@@ -10,6 +10,7 @@ import type {
   AgentSnapshot,
   AgentSquad,
   CreateAgentInput,
+  CreateAgentContinuityInput,
   CreateSquadInput,
   ImageAttachmentMimeType,
   RosterOwner,
@@ -246,7 +247,46 @@ export class AgentService {
     if (!state.agents[agentId]) throw new Error(`Unknown Agent: ${agentId}`);
     return Object.values(state.agentContinuity)
       .filter((entry) => entry.agentId === agentId)
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id));
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || left.id.localeCompare(right.id))
+      .map((entry) => ({
+        ...structuredClone(entry),
+        ...(entry.sourceTaskId && state.tasks[entry.sourceTaskId]?.title
+          ? { sourceTaskTitle: state.tasks[entry.sourceTaskId]!.title }
+          : {}),
+      }));
+  }
+
+  async createContinuity(input: CreateAgentContinuityInput): Promise<AgentContinuityEntry> {
+    const kind = validateContinuityKind(input.kind);
+    const text = validateContinuityText(input.text);
+    if (looksProjectSpecific(text)) {
+      throw new Error("Project-specific facts belong in task artifacts or ctx candidates, not Agent continuity.");
+    }
+    return this.store.update((state) => {
+      if (!state.agents[input.agentId]) throw new Error(`Unknown Agent: ${input.agentId}`);
+      const normalizedKey = normalizeContinuityKey(text);
+      const duplicate = Object.values(state.agentContinuity).some(
+        (entry) => entry.agentId === input.agentId
+          && entry.status === "retained"
+          && normalizeContinuityKey(entry.text) === normalizedKey,
+      );
+      if (duplicate) throw new Error("This lesson is already retained for this Agent.");
+      const now = this.isoNow();
+      const id = this.uniqueId("continuity", state.agentContinuity);
+      const entry: AgentContinuityEntry = {
+        id,
+        agentId: input.agentId,
+        kind,
+        text,
+        sourceTaskId: null,
+        sourceRunId: null,
+        status: "retained",
+        createdAt: now,
+        decidedAt: now,
+      };
+      state.agentContinuity[id] = entry;
+      return structuredClone(entry);
+    });
   }
 
   async proposeContinuityCandidates(
@@ -256,7 +296,8 @@ export class AgentService {
     drafts: ContinuityCandidateDraft[],
   ): Promise<AgentContinuityEntry[]> {
     return this.store.update((state) => {
-      if (!state.agents[agentId]) throw new Error(`Unknown Agent: ${agentId}`);
+      const agent = state.agents[agentId];
+      if (!agent) throw new Error(`Unknown Agent: ${agentId}`);
       if (!state.tasks[sourceTaskId]) throw new Error(`Unknown task: ${sourceTaskId}`);
       const sourceRun = state.agentRuns[sourceRunId];
       if (!sourceRun || sourceRun.status !== "completed") {
@@ -265,15 +306,19 @@ export class AgentService {
       if (sourceRun.taskId !== sourceTaskId || sourceRun.agent.agentId !== agentId) {
         throw new Error("Continuity provenance does not match the source Agent Run.");
       }
+      if (agent.continuityEnabled === false || sourceRun.agent.continuityEnabled === false) {
+        return [];
+      }
       const existing = new Set(Object.values(state.agentContinuity)
-        .filter((entry) => entry.agentId === agentId && entry.status !== "dismissed")
-        .map((entry) => entry.text.toLocaleLowerCase()));
+        .filter((entry) => entry.agentId === agentId)
+        .map((entry) => normalizeContinuityKey(entry.text)));
       const now = this.isoNow();
       const created: AgentContinuityEntry[] = [];
       for (const draft of drafts.slice(0, 3)) {
         const kind = validateContinuityKind(draft.kind);
         const text = validateContinuityText(draft.text);
-        if (looksProjectSpecific(text) || existing.has(text.toLocaleLowerCase())) continue;
+        const key = normalizeContinuityKey(text);
+        if (looksProjectSpecific(text) || existing.has(key)) continue;
         const id = this.uniqueId("continuity", state.agentContinuity);
         const entry: AgentContinuityEntry = {
           id,
@@ -287,10 +332,25 @@ export class AgentService {
           decidedAt: null,
         };
         state.agentContinuity[id] = entry;
-        existing.add(text.toLocaleLowerCase());
+        existing.add(key);
         created.push(structuredClone(entry));
       }
       return created;
+    });
+  }
+
+  async dismissContinuityCandidates(agentId: string): Promise<number> {
+    return this.store.update((state) => {
+      if (!state.agents[agentId]) throw new Error(`Unknown Agent: ${agentId}`);
+      const now = this.isoNow();
+      let dismissed = 0;
+      for (const [id, entry] of Object.entries(state.agentContinuity)) {
+        if (entry.agentId === agentId && entry.status === "candidate") {
+          state.agentContinuity[id] = { ...entry, status: "dismissed", decidedAt: now };
+          dismissed += 1;
+        }
+      }
+      return dismissed;
     });
   }
 
@@ -329,7 +389,9 @@ export class AgentService {
       workspaceDefault: defaultRuntimeTarget(),
       workflowOverride: input.runtimeOverride ?? null,
     }, input.inventory);
-    const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
+    const continuity = agent.continuityEnabled === false
+      ? []
+      : boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
     const snapshot = snapshotAgent(agent, this.isoNow(), continuity);
     return {
       task: structuredClone(task),
@@ -354,7 +416,9 @@ export class AgentService {
         agent,
         workspaceDefault: defaultRuntimeTarget(),
       }, inventory);
-      const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
+      const continuity = agent.continuityEnabled === false
+        ? []
+        : boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
       const snapshot = task.agentSnapshot ?? snapshotAgent(agent, this.isoNow(), continuity);
       const effectiveAccessMode = intersectAccessModes(task.accessMode ?? "ask", snapshot.accessCeiling);
       const isSquadTask = task.owner?.type === "squad";
@@ -389,7 +453,9 @@ export class AgentService {
       input.runtimeOverride ?? agent.runtimeDefaults ?? defaultRuntimeTarget(),
       input.inventory,
     );
-    const continuity = boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
+    const continuity = agent.continuityEnabled === false
+      ? []
+      : boundedRetainedContinuity(Object.values(state.agentContinuity), agent.id);
     const snapshot = snapshotAgent(agent, this.isoNow(), continuity);
     return {
       repoId: input.repoId,
@@ -512,6 +578,7 @@ export function snapshotAgent(
   capturedAt: string,
   continuity: AgentSnapshot["continuity"] = [],
 ): AgentSnapshot {
+  const continuityEnabled = agent.continuityEnabled !== false;
   return {
     agentId: agent.id,
     name: agent.name,
@@ -519,7 +586,8 @@ export function snapshotAgent(
     outputContract: agent.outputContract,
     workspaceMode: agent.workspaceMode,
     accessCeiling: agent.accessCeiling,
-    continuity: continuity.map((entry) => ({ ...entry })),
+    continuity: continuityEnabled ? continuity.map((entry) => ({ ...entry })) : [],
+    ...(agent.continuityEnabled === false ? { continuityEnabled: false } : {}),
     capturedAt,
   };
 }
@@ -634,6 +702,9 @@ function validateAgentFields(input: AgentEditableFields): AgentEditableFields {
     throw new Error("Agent workspace mode is invalid.");
   }
   if (!["ask", "auto", "full"].includes(input.accessCeiling)) throw new Error("Agent access ceiling is invalid.");
+  if (input.continuityEnabled !== undefined && typeof input.continuityEnabled !== "boolean") {
+    throw new Error("Agent continuityEnabled must be a boolean.");
+  }
   return {
     name,
     description,
@@ -644,6 +715,7 @@ function validateAgentFields(input: AgentEditableFields): AgentEditableFields {
     workspaceMode: input.workspaceMode,
     accessCeiling: input.accessCeiling,
     runtimeDefaults: input.runtimeDefaults ? structuredClone(input.runtimeDefaults) : null,
+    ...(input.continuityEnabled === undefined ? {} : { continuityEnabled: input.continuityEnabled }),
   };
 }
 
@@ -717,8 +789,16 @@ function uniqueIds(values: string[], label: string): string[] {
   return ids;
 }
 
+function normalizeContinuityKey(text: string): string {
+  return text
+    .toLocaleLowerCase()
+    .replace(/\s+/g, " ")
+    .replace(/[.。!！;；]+$/u, "")
+    .trim();
+}
+
 function looksProjectSpecific(text: string): boolean {
-  return /(?:^|\s)(?:\.ctx\/|src\/|desktop\/|docs\/|package\.json\b|[\w.-]+\.(?:ts|tsx|js|json|md|py|rs)\b)/i.test(text)
+  return /(?:^|[\s(`"'])(?:~\/|\/(?:Users|home|var|tmp)\/|\.ctx\/|ctx\/task-|src\/|desktop\/|docs\/|package\.json\b|Cargo\.toml\b|tsconfig[\w.-]*\.json\b|[\w.-]+\.(?:ts|tsx|js|mjs|cjs|json|md|py|rs|toml|ya?ml|sh|css|html|swift|go|mm?)\b)/i.test(text)
     || /\b(?:this|the)\s+(?:repository|repo|project|codebase)\b/i.test(text)
     || /\bctx\s+(?:claim|context|impact)\b/i.test(text);
 }
