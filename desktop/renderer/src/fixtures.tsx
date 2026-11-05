@@ -300,7 +300,8 @@ function FloorPanel(props: {
   );
 }
 
-function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement {
+function BoardReviewFixture({ dark = false, simulateDrag = false }: { dark?: boolean; simulateDrag?: boolean }): ReactElement {
+  const containerRef = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     if (!dark) return;
     const previous = document.documentElement.dataset.theme;
@@ -310,6 +311,18 @@ function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement 
       else delete document.documentElement.dataset.theme;
     };
   }, [dark]);
+  useEffect(() => {
+    if (!simulateDrag) return;
+    const todoCard = containerRef.current?.querySelector<HTMLElement>(".floor-board-column.is-todo .floor-board-card");
+    const runningColumn = containerRef.current?.querySelector<HTMLElement>(".floor-board-column.is-running");
+    if (todoCard && runningColumn) {
+      const dataTransfer = new DataTransfer();
+      todoCard.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer }));
+      requestAnimationFrame(() => {
+        runningColumn.dispatchEvent(new DragEvent("dragover", { bubbles: true, dataTransfer }));
+      });
+    }
+  }, [simulateDrag]);
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>("board-live");
   const tasks = [
     makeFloorTask("board-todo", "ready_to_run", "允许用户和 Agent 在消息中 @ 某个协作成员"),
@@ -323,17 +336,21 @@ function BoardReviewFixture({ dark = false }: { dark?: boolean }): ReactElement 
     ...Array.from({ length: 12 }, (_, index) => makeFloorTask(`board-done-${index}`, "accepted", index % 2 ? "Settings 持久化主题切换" : "深色主题设置入口与 Agent dock")),
     makeFloorTask("board-abandoned", "abandoned", "Investigate dim agent integration feasibility"),
   ];
-  return <TaskFloor
-    tasks={tasks}
-    runs={tasks.filter((task) => task.status !== "ready_to_run").map((task, index) => makeFloorRun(task.id, (index + 1) * 7 * 60_000))}
-    agents={[{ ...generalist, name: "UI 磨光师与协作体验设计小队" }]}
-    liveSessions={[{ taskId: "board-live", runId: "board-run", lane: "main" }]}
-    selectedTaskId={selectedTaskId}
-    nowMs={Date.parse(now)}
-    initialView="board"
-    onSelectTask={(task) => setSelectedTaskId(task.id)}
-    onNewTask={() => undefined}
-  />;
+  return (
+    <div ref={containerRef} style={{ display: "contents" }}>
+      <TaskFloor
+        tasks={tasks}
+        runs={tasks.filter((task) => task.status !== "ready_to_run").map((task, index) => makeFloorRun(task.id, (index + 1) * 7 * 60_000))}
+        agents={[{ ...generalist, name: "UI 磨光师与协作体验设计小队" }]}
+        liveSessions={[{ taskId: "board-live", runId: "board-run", lane: "main" }]}
+        selectedTaskId={selectedTaskId}
+        nowMs={Date.parse(now)}
+        initialView="board"
+        onSelectTask={(task) => setSelectedTaskId(task.id)}
+        onNewTask={() => undefined}
+      />
+    </div>
+  );
 }
 
 function FloorDeskPanel(props: {
@@ -3514,6 +3531,20 @@ const catalog: FixtureSection[] = [
         note: "long titles and owners, selection, waiting, checking and task history",
         width: 1080,
         render: () => <BoardReviewFixture />,
+      },
+      {
+        id: "board-drag",
+        title: "Board · Drag to start",
+        note: "drag a Todo card to the Running column with drop indicator",
+        width: 1080,
+        render: () => <BoardReviewFixture simulateDrag />,
+      },
+      {
+        id: "board-drag-dark",
+        title: "Board · Drag (Dark)",
+        note: "drag a Todo card to the Running column with drop indicator (dark theme)",
+        width: 1080,
+        render: () => <BoardReviewFixture dark simulateDrag />,
       },
       {
         id: "board-narrow",

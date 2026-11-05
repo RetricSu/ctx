@@ -3,9 +3,12 @@ import test from "node:test";
 import { applyTaskStatus, type AgentRun, type TaskRecord, type TaskStatus } from "../../shared/ipc.js";
 import {
   agentRunDurationMs,
+  boardDropActionLabel,
   brickAriaDetail,
   buildTaskFloor,
   buildTaskFloorSections,
+  canDragFloorTask,
+  canMoveTaskToSection,
   countFloorTasks,
   FLOOR_BRICK_MAX_WIDTH_PX,
   FLOOR_BRICK_MIN_WIDTH_PX,
@@ -602,3 +605,49 @@ test("board always provides 5 columns in todo, running, delivery, completed, aba
   );
   assert.ok(populated.every((s) => s.bricks.length === 1));
 });
+
+test("board task moving rules allow todo to start and restrict invalid moves", () => {
+  const todoTask = task("todo", "ready_to_run");
+  const runningTask = task("run", "running");
+  const deliveryTask = task("del", "delivery_review");
+  const completedTask = task("done", "accepted");
+  const abandonedTask = task("drop", "abandoned");
+
+  // Draggable check
+  assert.equal(canDragFloorTask(todoTask), true);
+  assert.equal(canDragFloorTask(runningTask), true);
+  assert.equal(canDragFloorTask(deliveryTask), true);
+  assert.equal(canDragFloorTask(completedTask), false);
+  assert.equal(canDragFloorTask(abandonedTask), false);
+
+  // Todo moves: can move to running (start) and abandoned
+  assert.equal(canMoveTaskToSection(todoTask, "running"), true);
+  assert.equal(canMoveTaskToSection(todoTask, "abandoned"), true);
+  assert.equal(canMoveTaskToSection(todoTask, "todo"), false);
+  assert.equal(canMoveTaskToSection(todoTask, "delivery"), false);
+  assert.equal(canMoveTaskToSection(todoTask, "completed"), false);
+
+  // Running moves: can move to abandoned
+  assert.equal(canMoveTaskToSection(runningTask, "abandoned"), true);
+  assert.equal(canMoveTaskToSection(runningTask, "running"), false);
+  assert.equal(canMoveTaskToSection(runningTask, "todo"), false);
+  assert.equal(canMoveTaskToSection(runningTask, "completed"), false);
+
+  // Delivery moves: can move to completed (accept) and abandoned
+  assert.equal(canMoveTaskToSection(deliveryTask, "completed"), true);
+  assert.equal(canMoveTaskToSection(deliveryTask, "abandoned"), true);
+  assert.equal(canMoveTaskToSection(deliveryTask, "delivery"), false);
+  assert.equal(canMoveTaskToSection(deliveryTask, "running"), false);
+  assert.equal(canMoveTaskToSection(deliveryTask, "todo"), false);
+
+  // Terminal tasks cannot move
+  assert.equal(canMoveTaskToSection(completedTask, "running"), false);
+  assert.equal(canMoveTaskToSection(abandonedTask, "running"), false);
+
+  // Drop action labels
+  assert.equal(boardDropActionLabel(todoTask, "running"), "Drop to start");
+  assert.equal(boardDropActionLabel(todoTask, "abandoned"), "Drop to abandon");
+  assert.equal(boardDropActionLabel(deliveryTask, "completed"), "Drop to accept");
+  assert.equal(boardDropActionLabel(todoTask, "completed"), null);
+});
+
