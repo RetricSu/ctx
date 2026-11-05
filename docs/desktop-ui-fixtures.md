@@ -67,13 +67,26 @@ Each fixture node has `data-fixture="section/id"` (for example
 
 ## Add or change a fixture
 
-Fixtures live in `desktop/renderer/src/fixtures.tsx`. Add a **section** per
-component and a **fixture** per state. Deep links are `#section/id`.
+Fixtures live in `desktop/renderer/src/fixtures/sections/<section>.tsx`.
+Keep each component or related UI area in its own section file, including its
+local mock data and helper components. Add a **fixture** per state. Deep links
+are `#section/id`.
+
+Each file exports `export const section: FixtureSection = { ... }`, with the
+type imported from `../types.js`. Keep section and fixture IDs as literal strings
+so the CLI can list states without launching a browser. Put only data and helpers
+used by multiple sections in `fixtures/shared.tsx`.
+
+`fixtures.tsx` contains the gallery, search, routing, and rendering harness. It
+discovers section files automatically with Vite's `import.meta.glob`; adding a
+section needs no entry-point edit. Existing sections retain the order in
+`fixtures/types.ts` (`SECTION_ORDER`); new sections follow in alphabetical ID
+order unless explicitly added to that list. The CLI uses the same order.
 
 Rules:
 
 - Fixture data must satisfy the real types; `pnpm run typecheck:desktop`
-  covers `fixtures.tsx`.
+  covers the gallery and all section modules.
 - Prefer fixtures for states that are expensive to reach in the real app
   (delivery review variants, failed runs, narrow widths, long output).
 - Fixtures complement tests; they do not replace

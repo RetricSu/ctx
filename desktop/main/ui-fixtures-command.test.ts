@@ -121,3 +121,22 @@ const fixtureIndex: FixtureIndexEntry[] = [];
   assert.equal(parsed.status, 0, parsed.stderr);
   assert.deepEqual(JSON.parse(parsed.stdout), ["delivery/check-failed", "delivery/nested"]);
 });
+
+test("section parser lists only exported fixture states", () => {
+  const section = `
+const mock = { id: "helper", title: "Not a fixture" };
+export const section: FixtureSection = {
+  id: "example",
+  title: "Example",
+  component: "ExamplePanel",
+  files: ["ExamplePanel.tsx"],
+  fixtures: [
+    { id: "ready", title: "Ready", render: () => <X /> },
+    { id: "nested", title: "Nested", render: () => <Y items={[{ id: "data", label: "Data" }]} /> },
+  ],
+};
+`;
+  const parsed = runLib(`const section = ${JSON.stringify(section)};`, "parseFixtureIds(section)");
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.deepEqual(JSON.parse(parsed.stdout), ["example/ready", "example/nested"]);
+});

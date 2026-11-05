@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { spawn, spawnSync } from "node:child_process";
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -25,8 +25,9 @@ export function shotPngPath(fixtureId) {
 }
 
 export function parseFixtureIds(text) {
-  const start = text.indexOf("const catalog: FixtureSection[] = [");
-  const end = text.indexOf("const fixtureIndex");
+  const sectionStart = text.indexOf("export const section: FixtureSection = {");
+  const start = sectionStart >= 0 ? sectionStart : text.indexOf("const catalog: FixtureSection[] = [");
+  const end = sectionStart >= 0 ? text.length : text.indexOf("const fixtureIndex");
   if (start < 0 || end < 0 || end <= start) {
     throw new Error("catalog not found in fixtures.tsx");
   }
@@ -50,6 +51,24 @@ export function parseFixtureIds(text) {
 }
 
 export function loadFixtureIds() {
+  const sectionsDir = path.join(path.dirname(fixturesSourcePath), "fixtures/sections");
+  if (existsSync(sectionsDir)) {
+    const typesPath = path.join(path.dirname(fixturesSourcePath), "fixtures/types.ts");
+    const orderSource = readFileSync(typesPath, "utf8").match(/export const SECTION_ORDER: readonly string\[\] = \[([\s\S]*?)\];/);
+    if (!orderSource) throw new Error("SECTION_ORDER not found in fixtures/types.ts");
+    const order = [...orderSource[1].matchAll(/"([^"]+)"/g)].map((match) => match[1]);
+    const rank = (id) => order.includes(id) ? order.indexOf(id) : order.length;
+    const sections = readdirSync(sectionsDir, { withFileTypes: true })
+      .filter((entry) => entry.isFile() && entry.name.endsWith(".tsx"))
+      .map((entry) => {
+        const ids = parseFixtureIds(readFileSync(path.join(sectionsDir, entry.name), "utf8"));
+        if (!ids.length) throw new Error(`parsed zero fixture ids from fixtures/sections/${entry.name}`);
+        return { id: ids[0].split("/")[0], ids };
+      });
+    const ids = sections.sort((a, b) => rank(a.id) - rank(b.id) || a.id.localeCompare(b.id)).flatMap((section) => section.ids);
+    if (!ids.length) throw new Error("parsed zero fixture ids from fixtures/sections");
+    return ids;
+  }
   if (!existsSync(fixturesSourcePath)) {
     throw new Error(`missing ${path.relative(root, fixturesSourcePath)}`);
   }
