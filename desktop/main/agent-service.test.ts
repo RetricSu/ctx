@@ -458,6 +458,122 @@ test("AgentService createAgent starts with a null avatar and rejects invalid ava
   await assert.rejects(() => service.readAgentAvatar("not-a-hash"), /invalid format/);
 });
 
+test("Agent continuity supports per-Agent enable toggle, manual creation, batch dismissal, and dismissed-entry dedup", async () => {
+  let seq = 0;
+  const store = makeStore();
+  const service = new AgentService(store, { now: () => new Date(NOW), idGenerator: () => `item_${++seq}` });
+  const task = fakeTask();
+  await store.update((state) => { state.tasks[task.id] = task; });
+
+  // Manual creation stores a retained entry directly and rejects project/path facts or duplicates.
+  const manual = await service.createContinuity({
+    agentId: GENERALIST_AGENT_ID,
+    kind: "collaboration_preference",
+    text: "Confirm layout ambiguity before implementing.",
+  });
+  assert.equal(manual.status, "retained");
+  assert.equal(manual.sourceRunId, null);
+  await assert.rejects(
+    () => service.createContinuity({
+      agentId: GENERALIST_AGENT_ID,
+      kind: "collaboration_preference",
+      text: "  confirm layout ambiguity before implementing  ",
+    }),
+    /already retained/,
+  );
+  await assert.rejects(
+    () => service.createContinuity({
+      agentId: GENERALIST_AGENT_ID,
+      kind: "working_pattern",
+      text: "Merge into ~/Desktop/ctx after checking Cargo.toml.",
+    }),
+    /Project-specific facts/,
+  );
+
+  const prepared = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: GENERALIST_AGENT_ID,
+    inventory: OPENCODE_INVENTORY,
+  });
+  assert.deepEqual(prepared.snapshot.continuity, [{ id: manual.id, kind: manual.kind, text: manual.text }]);
+
+  await store.update((state) => {
+    state.agentRuns.run_one = {
+      id: "run_one",
+      taskId: task.id,
+      attempt: 1,
+      lane: "main",
+      agent: prepared.snapshot,
+      runtimeTarget: prepared.runtimeTarget,
+      effectiveAccessMode: prepared.effectiveAccessMode,
+      status: "completed",
+      sessionId: "session",
+      baseHead: task.baseHead,
+      inputFingerprint: "sha256:in",
+      outputFingerprint: "sha256:out",
+      inputArtifactIds: [],
+      outputArtifactIds: [],
+      startedAt: NOW,
+      updatedAt: NOW,
+      completedAt: NOW,
+      issue: null,
+    };
+  });
+
+  const proposed = await service.proposeContinuityCandidates(GENERALIST_AGENT_ID, task.id, "run_one", [
+    { kind: "working_pattern", text: "Keep convenience scripts inline rather than adding helper files." },
+    { kind: "role_lesson", text: "Separate environment restrictions from code regressions in test reports." },
+    { kind: "working_pattern", text: "Check ctx/task-123 before merging." },
+  ]);
+  assert.equal(proposed.length, 2);
+
+  // listContinuity enriches entries with the source task title without mutating Manual entries.
+  const listed = await service.listContinuity(GENERALIST_AGENT_ID);
+  assert.equal(listed.find((entry) => entry.id === proposed[0]!.id)?.sourceTaskTitle, task.title);
+  assert.equal(listed.find((entry) => entry.id === manual.id)?.sourceTaskTitle, undefined);
+
+  // Batch dismissal clears pending candidates while preserving retained lessons, and prevents re-proposing dismissed text.
+  const dismissedCount = await service.dismissContinuityCandidates(GENERALIST_AGENT_ID);
+  assert.equal(dismissedCount, 2);
+  const afterDismiss = await service.listContinuity(GENERALIST_AGENT_ID);
+  assert.equal(afterDismiss.filter((entry) => entry.status === "candidate").length, 0);
+  assert.equal(afterDismiss.filter((entry) => entry.status === "retained").length, 1);
+
+  const reproposed = await service.proposeContinuityCandidates(GENERALIST_AGENT_ID, task.id, "run_one", [
+    { kind: "working_pattern", text: "keep convenience scripts inline rather than adding helper files" },
+  ]);
+  assert.equal(reproposed.length, 0);
+
+  // Disabling continuity omits retained entries from new snapshots and suppresses new candidate proposals non-destructively.
+  const generalist = (await service.listAgents()).find((agent) => agent.id === GENERALIST_AGENT_ID)!;
+  const paused = await service.updateAgent({ ...generalist, continuityEnabled: false });
+  assert.equal(paused.continuityEnabled, false);
+
+  const disabledRun = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: GENERALIST_AGENT_ID,
+    inventory: OPENCODE_INVENTORY,
+  });
+  assert.equal(disabledRun.snapshot.continuityEnabled, false);
+  assert.deepEqual(disabledRun.snapshot.continuity, []);
+  assert.deepEqual(
+    await service.proposeContinuityCandidates(GENERALIST_AGENT_ID, task.id, "run_one", [
+      { kind: "role_lesson", text: "Brand new lesson while paused." },
+    ]),
+    [],
+  );
+
+  // Re-enabling restores the stored retained lessons into future snapshots.
+  await service.updateAgent({ ...paused, continuityEnabled: true });
+  const restoredRun = await service.prepareAgentRun({
+    taskId: task.id,
+    agentId: GENERALIST_AGENT_ID,
+    inventory: OPENCODE_INVENTORY,
+  });
+  assert.equal(restoredRun.snapshot.continuityEnabled, undefined);
+  assert.deepEqual(restoredRun.snapshot.continuity, [{ id: manual.id, kind: manual.kind, text: manual.text }]);
+});
+
 function makeStore(): DesktopStateStore {
   return new DesktopStateStore({
     stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-agent-service-")),

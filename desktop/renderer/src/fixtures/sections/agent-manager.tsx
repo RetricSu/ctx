@@ -1,5 +1,5 @@
 import type { ReactElement } from "react";
-import type { AgentDefinition, AgentSquad, RuntimeTarget } from "../../../../shared/ipc.js";
+import type { AgentContinuityEntry, AgentDefinition, AgentSquad, RuntimeTarget } from "../../../../shared/ipc.js";
 import { AgentManager } from "../../components/AgentManager.js";
 import type { FixtureSection } from "../types.js";
 import { runtimeTarget, generalist, reviewer, noop, builder, qa, teamAgents, FixtureAgent, forge, deliverySquad, composerRosterAgents, makeRuntimeInventory } from "../shared.js";
@@ -28,11 +28,71 @@ const archivedSquad: AgentSquad = {
   status: "archived",
 };
 
+const pausedContinuityGeneralist: AgentDefinition = {
+  ...generalist,
+  continuityEnabled: false,
+};
+
+const learnedRetainedEntries: AgentContinuityEntry[] = [
+  {
+    id: "continuity_1",
+    agentId: generalist.id,
+    kind: "collaboration_preference",
+    text: "Commit and merge to master when asked, but do not push to origin unless explicitly requested.",
+    sourceTaskId: null,
+    sourceRunId: null,
+    status: "retained",
+    createdAt: "2026-11-04T09:00:00.000Z",
+    decidedAt: "2026-11-04T09:00:00.000Z",
+  },
+  {
+    id: "continuity_2",
+    agentId: generalist.id,
+    kind: "working_pattern",
+    text: "Mirror the exact diff shape and commit style of the previous version-bump commit, and verify against it — consistency beats re-deriving conventions.",
+    sourceTaskId: "task_bump",
+    sourceTaskTitle: "Bump desktop release version",
+    sourceRunId: "agent_run_bump",
+    status: "retained",
+    createdAt: "2026-11-03T14:20:00.000Z",
+    decidedAt: "2026-11-03T14:25:00.000Z",
+  },
+];
+
+const learnedCandidateEntries: AgentContinuityEntry[] = [
+  {
+    id: "continuity_3",
+    agentId: generalist.id,
+    kind: "collaboration_preference",
+    text: "When the user's request is ambiguous between 'embed X inside Y' and 'keep X visible next to Y', confirm the intended layout before implementing — the user strongly prefers the embedded interpretation and dislikes narrowed panels.",
+    sourceTaskId: "task_composer",
+    sourceTaskTitle: "Composer 右上角交互调整",
+    sourceRunId: "agent_run_6842baadca5b",
+    status: "candidate",
+    createdAt: "2026-11-05T10:00:00.000Z",
+    decidedAt: null,
+  },
+  {
+    id: "continuity_4",
+    agentId: generalist.id,
+    kind: "role_lesson",
+    text: "When the user asks to preview a worktree document in chat, use show_text inline preview rather than echoing raw text blocks.",
+    sourceTaskId: "task_preview",
+    sourceTaskTitle: "Inline markdown preview",
+    sourceRunId: "agent_run_91ab20cd",
+    status: "candidate",
+    createdAt: "2026-11-05T08:30:00.000Z",
+    decidedAt: null,
+  },
+];
+
 function AgentManagerPanel(props: {
   runtimeDefaults?: RuntimeTarget | null;
   squads?: AgentSquad[];
   agents?: AgentDefinition[];
   startOn?: { kind: "agent" | "squad"; id: string | null };
+  initialContinuity?: Record<string, AgentContinuityEntry[]>;
+  scrollToContinuity?: boolean;
 }): ReactElement {
   const agents = (props.agents ?? teamAgents).map((agent, index) => (
     index === 0 && props.runtimeDefaults !== undefined
@@ -58,6 +118,8 @@ function AgentManagerPanel(props: {
       onArchiveSquad={ignoreAgentWrite}
       onSetDefaultOwner={ignoreAgentWrite}
       {...(props.startOn ? { startOn: props.startOn } : {})}
+      {...(props.initialContinuity ? { initialContinuity: props.initialContinuity } : {})}
+      {...(props.scrollToContinuity ? { scrollToContinuity: true } : {})}
     />
   );
 }
@@ -161,6 +223,49 @@ export const section: FixtureSection = {
       width: 900,
       frame: "agent-manager",
       render: () => <AgentManagerPanel agents={[clearedAvatarAgent, forge, generalist]} squads={[deliverySquad]} />,
+    },
+    {
+      id: "learned-retained",
+      title: "Learned: retained lessons",
+      note: "enabled toggle, segmented counts, task provenance, manual add",
+      width: 900,
+      frame: "agent-manager",
+      render: () => (
+        <AgentManagerPanel
+          agents={[generalist, forge, qa]}
+          scrollToContinuity
+          initialContinuity={{ [generalist.id]: [...learnedRetainedEntries, ...learnedCandidateEntries] }}
+        />
+      ),
+    },
+    {
+      id: "learned-candidates",
+      title: "Learned: pending candidates",
+      note: "full unclipped candidate text, task provenance, batch dismiss",
+      width: 900,
+      frame: "agent-manager",
+      render: () => (
+        <AgentManagerPanel
+          agents={[generalist, forge, qa]}
+          scrollToContinuity
+          initialContinuity={{ [generalist.id]: learnedCandidateEntries }}
+        />
+      ),
+    },
+    {
+      id: "learned-disabled",
+      title: "Learned: disabled · dark",
+      note: "continuity paused per Agent while preserving stored entries",
+      width: 900,
+      frame: "agent-manager",
+      theme: "dark",
+      render: () => (
+        <AgentManagerPanel
+          agents={[pausedContinuityGeneralist, forge, qa]}
+          scrollToContinuity
+          initialContinuity={{ [generalist.id]: [...learnedRetainedEntries, ...learnedCandidateEntries] }}
+        />
+      ),
     },
   ],
 };

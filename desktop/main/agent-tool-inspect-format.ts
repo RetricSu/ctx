@@ -104,6 +104,7 @@ export function formatInspectAgent(
   const descBlock = desc.includes("\n") ? `Description:\n${desc}` : `Description: ${desc}`;
 
   const runtimeLines = formatInspectRuntimeDefaults(agent.runtimeDefaults);
+  const continuityLine = `Learned collaboration: ${agent.continuityEnabled === false ? "disabled" : "enabled"}`;
 
   const instructions = agent.instructions.trim() || "-";
   const outputContract = agent.outputContract.trim() || "-";
@@ -112,6 +113,7 @@ export function formatInspectAgent(
     header,
     descBlock,
     runtimeLines,
+    continuityLine,
     `Instructions:\n${instructions}`,
     `Output contract:\n${outputContract}`,
   ].join("\n\n");

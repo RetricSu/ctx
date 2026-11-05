@@ -1178,8 +1178,20 @@ export function App(): ReactElement {
   const updateAgent = useCallback(async (input: AgentDefinition) => {
     const api = window.ctxDesktop;
     if (!api) return;
-    const { id, name, description, instructions, outputContract, icon, color, workspaceMode, accessCeiling, runtimeDefaults } = input;
-    await api.updateAgent({ id, name, description, instructions, outputContract, icon, color, workspaceMode, accessCeiling, runtimeDefaults });
+    const { id, name, description, instructions, outputContract, icon, color, workspaceMode, accessCeiling, runtimeDefaults, continuityEnabled } = input;
+    await api.updateAgent({
+      id,
+      name,
+      description,
+      instructions,
+      outputContract,
+      icon,
+      color,
+      workspaceMode,
+      accessCeiling,
+      runtimeDefaults,
+      ...(continuityEnabled === undefined ? {} : { continuityEnabled }),
+    });
     await refreshWorkspace();
   }, [refreshWorkspace]);
 

@@ -127,8 +127,10 @@ export const DESKTOP_IPC = {
   setDefaultOwner: "ctx-desktop:roster:set-default",
   listTaskAssignments: "ctx-desktop:squad:list-assignments",
   listAgentContinuity: "ctx-desktop:agent:list-continuity",
+  createAgentContinuity: "ctx-desktop:agent:create-continuity",
   retainAgentContinuity: "ctx-desktop:agent:retain-continuity",
   dismissAgentContinuity: "ctx-desktop:agent:dismiss-continuity",
+  dismissAgentContinuityCandidates: "ctx-desktop:agent:dismiss-continuity-candidates",
   updateAgentContinuity: "ctx-desktop:agent:update-continuity",
   listTaskAgentRuns: "ctx-desktop:workflow:list-task-runs",
   listTaskFloorRuns: "ctx-desktop:workflow:list-floor-runs",
@@ -522,8 +524,10 @@ export interface DesktopApi {
   setDefaultOwner(owner: RosterOwner): Promise<AgentPreferences>;
   listTaskAssignments(taskId: string): Promise<SquadAssignment[]>;
   listAgentContinuity(agentId: string): Promise<AgentContinuityEntry[]>;
+  createAgentContinuity(input: CreateAgentContinuityInput): Promise<AgentContinuityEntry>;
   retainAgentContinuity(id: string): Promise<AgentContinuityEntry>;
   dismissAgentContinuity(id: string): Promise<AgentContinuityEntry>;
+  dismissAgentContinuityCandidates(agentId: string): Promise<number>;
   updateAgentContinuity(input: UpdateAgentContinuityInput): Promise<AgentContinuityEntry>;
   listTaskAgentRuns(taskId: string): Promise<AgentRun[]>;
   listTaskFloorRuns(repoId: string): Promise<FloorRun[]>;
@@ -689,6 +693,8 @@ export interface AgentDefinition {
   workspaceMode: AgentWorkspaceMode;
   accessCeiling: TaskAccessMode;
   runtimeDefaults: RuntimeTarget | null;
+  /** Whether learned collaboration continuity is injected and proposed for this Agent. Missing means true. */
+  continuityEnabled?: boolean;
   /** Custom avatar; missing or null keeps the glyph+color default. Never contains image bytes. */
   avatar?: AgentAvatarRef | null;
   createdAt: string;
@@ -707,6 +713,7 @@ export interface AgentSnapshot {
     kind: AgentContinuityKind;
     text: string;
   }>;
+  continuityEnabled?: boolean;
   capturedAt: string;
 }
 
@@ -815,10 +822,17 @@ export interface AgentContinuityEntry {
   kind: AgentContinuityKind;
   text: string;
   sourceTaskId: string | null;
+  sourceTaskTitle?: string | null;
   sourceRunId: string | null;
   status: AgentContinuityStatus;
   createdAt: string;
   decidedAt: string | null;
+}
+
+export interface CreateAgentContinuityInput {
+  agentId: string;
+  kind: AgentContinuityKind;
+  text: string;
 }
 
 export interface UpdateAgentContinuityInput {
@@ -836,6 +850,7 @@ export interface AgentEditableFields {
   workspaceMode: AgentWorkspaceMode;
   accessCeiling: TaskAccessMode;
   runtimeDefaults: RuntimeTarget | null;
+  continuityEnabled?: boolean;
 }
 
 export type CreateAgentInput = AgentEditableFields;
