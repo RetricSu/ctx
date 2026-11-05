@@ -3020,7 +3020,7 @@ export function App(): ReactElement {
         }
         // Side runs never own task status. Updating their local run record is
         // sufficient and avoids reloading every project, task, Agent, and flow.
-        if (event.agentRun.lane === "side" || event.agentRun.lane === "member" || event.agentRun.lane === "direct") return;
+        if (event.agentRun.lane === "side" || event.agentRun.lane === "member" || event.agentRun.lane === "direct" || event.agentRun.lane === "pair") return;
       }
       if (event.kind === "handoff" && event.taskId === selectedTaskId) setTaskHandoff(event.handoff);
       if (event.kind === "squad-assignment" && event.taskId === selectedTaskId) {

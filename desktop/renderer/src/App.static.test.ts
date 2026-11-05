@@ -273,7 +273,7 @@ test("side chat launch and transfer keep the main conversation responsive", () =
   assert.match(appSource, /await yieldForPaint\(\);[\s\S]*?api\.startSideChat/);
   assert.match(appSource, /setSideChatByTask\(\(current\) => \(\{ \.\.\.current, \[taskId\]: null \}\)\);[\s\S]*?api\.finishSideChat/);
   assert.match(appSource, /if \(isSideEvent \|\| isMemberEvent \|\| isDirectEvent\) startTransition\(append\)/);
-  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct"\) return/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct" \|\| event\.agentRun\.lane === "pair"\) return/);
   assert.match(taskThreadSource, /export const TaskThread = memo\(/);
 });
 
@@ -1149,6 +1149,11 @@ test("running tool cards wire cancellation and preserve abort scope", () => {
 
 test("pair cards keep the watcher's own notes visible", () => {
   assert.match(squadMemberCardSource, /renderPairNotes\(props\)/);
+});
+
+test("pair run updates do not trigger full workspace refresh", () => {
+  assert.match(appSource, /if \(event\.agentRun\.lane === "pair"\) pairRunIdsRef\.current\.add\(event\.agentRun\.id\);/);
+  assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct" \|\| event\.agentRun\.lane === "pair"\) return;/);
 });
 
 test("supervisor switch has clear client toggles, validated IPC, and live status feedback", () => {
