@@ -229,6 +229,7 @@ select:disabled {
   display: block;
   width: 96px;
   height: 32px;
+  margin-left: -9px;
   filter: var(--brand-logo-filter);
   object-fit: cover;
   object-position: center;
