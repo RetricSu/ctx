@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRun, RunEventRecord, TaskRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, extractPairNails, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, extractPairNails, shouldShowAgentWorkingHint, shouldShowTaskHistoryLoading, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("batch hydration matches live merging for shuffled identities, ties, and optimistic messages", () => {
   for (let seed = 1; seed <= 30; seed++) {
@@ -661,6 +661,38 @@ test("working hint stays until the current turn has visible assistant work", () 
     busyAction: null,
     runStatuses: ["needs_permission"],
   }), false);
+});
+
+test("history loading indicator only shows when restoring persisted history for a started task", () => {
+  // Never-started todo task: no history to restore even while orchestration is queried.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "ready_to_run", agentSnapshot: null, conversation: null },
+    agentRunCount: 0,
+    showAgentWorkingHint: false,
+  }), false);
+
+  // First message just sent / task starting: agent working hint owns the thread, not history loading.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "running", agentSnapshot: null, conversation: null },
+    agentRunCount: 1,
+    showAgentWorkingHint: true,
+  }), false);
+
+  // Switching to an existing task with persisted history before events arrive: show history loading.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "delivery_review", agentSnapshot: null, conversation: null },
+    agentRunCount: 0,
+    showAgentWorkingHint: false,
+  }), true);
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "ready_to_run", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    agentRunCount: 0,
+    showAgentWorkingHint: false,
+  }), true);
 });
 
 test("extractPairNails matches asked questions with main lane answers and states", () => {

@@ -25,6 +25,7 @@ import { directForwardTarget, extractDirectLastReply, isDirectReplySent } from "
 import {
   buildMessageTimings,
   shouldShowAgentWorkingHint,
+  shouldShowTaskHistoryLoading,
   splitsAssistantText,
   stripContinuityCandidates,
   extractPairNails,
@@ -139,6 +140,12 @@ export const TaskThread = memo(function TaskThread(props: {
     projectKickoff: props.projectKickoff,
     memoryStage: props.memoryStage,
   });
+  const showHistoryLoading = shouldShowTaskHistoryLoading({
+    historyLoading: props.historyLoading,
+    task: props.task,
+    agentRunCount: props.agentRuns.length,
+    showAgentWorkingHint,
+  });
 
   return (
     <section
@@ -153,7 +160,7 @@ export const TaskThread = memo(function TaskThread(props: {
             <TodoInitialMessage
               key={props.task.id}
               message={initialMessage}
-              disabled={props.busyAction !== null || Boolean(props.historyLoading)}
+              disabled={props.busyAction !== null || showHistoryLoading}
               onSave={props.onEditInitialMessage}
               onEditingChange={(editing) => {
                 setEditingInitialMessage(editing);
@@ -298,7 +305,7 @@ export const TaskThread = memo(function TaskThread(props: {
             ? <div className="message-actions"><button className="button-secondary" type="button" onClick={props.onStartTask}>Back to project</button></div>
             : <div className="message-actions"><button className="button-primary" type="button" onClick={props.onStartTask} disabled={props.busyAction !== null || editingInitialMessage}>{props.busyAction === "run-task" ? "Starting…" : `Start ${runtimeName}`}</button></div>}
         </ThreadMessage>
-      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !props.historyLoading && !showAgentWorkingHint ? (
+      ) : props.task.status === "ready_to_run" && props.canStartTask && props.memoryStage === "idle" && props.candidates.length === 0 && !showHistoryLoading && !showAgentWorkingHint ? (
         <TaskStartNotice
           startMode={props.task.startMode}
           scheduledAt={props.task.scheduledAt}
@@ -311,7 +318,7 @@ export const TaskThread = memo(function TaskThread(props: {
         />
       ) : null}
 
-      {props.historyLoading && props.timeline.length === 0 ? (
+      {showHistoryLoading && props.timeline.length === 0 ? (
         <p className="thread-history-loading" role="status">
           <LoaderCircle className="spin" size={14} aria-hidden="true" />
           Loading conversation history…

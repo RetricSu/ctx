@@ -69,6 +69,20 @@ export function shouldShowAgentWorkingHint(input: {
   return true;
 }
 
+/** True only when persisted conversation history is being restored for a task that already ran. */
+export function shouldShowTaskHistoryLoading(input: {
+  historyLoading?: boolean | undefined;
+  task: Pick<TaskRecord, "status" | "agentSnapshot" | "conversation">;
+  agentRunCount: number;
+  showAgentWorkingHint: boolean;
+}): boolean {
+  if (!input.historyLoading || input.showAgentWorkingHint) return false;
+  return input.task.agentSnapshot !== null
+    || Boolean(input.task.conversation)
+    || input.task.status !== "ready_to_run"
+    || input.agentRunCount > 0;
+}
+
 export function buildMessageTimings(
   timeline: TaskTimelineItem[],
   runs: AgentRun[],

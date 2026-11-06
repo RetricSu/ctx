@@ -2786,7 +2786,22 @@ export function App(): ReactElement {
     }
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
-      void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
+      const task = tasksRef.current.find((item) => item.id === selectedTaskId);
+      const isNeverStartedTodo = Boolean(
+        task
+        && task.status === "ready_to_run"
+        && task.agentSnapshot === null
+        && !task.handedOffFromTaskId,
+      );
+      if (isNeverStartedTodo) {
+        setTaskRunsLoading(false);
+        setTaskHandoff(null);
+      } else {
+        void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
+      }
+    } else {
+      setTaskRunsLoading(false);
+      setTaskHandoff(null);
     }
   }, [activeRepoId, loadCandidates, loadTaskOrchestration, selectedTaskId]);
 
@@ -3041,6 +3056,12 @@ export function App(): ReactElement {
         if (event.agentRun.lane === "direct") directRunIdsRef.current.add(event.agentRun.id);
         if (event.agentRun.lane === "pair") pairRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
+          // A run that is just starting on the currently selected task streams its
+          // events live via onTaskEvent; claiming it upfront avoids a redundant
+          // listRunEvents round-trip and "Loading conversation history…" flash.
+          if (event.agentRun.status === "pending" || event.agentRun.status === "starting") {
+            runHydration.claim(event.taskId, [event.agentRun]);
+          }
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
           if (event.agentRun.lane === "side"
             && startingSideChat?.taskId === event.taskId
@@ -3070,7 +3091,7 @@ export function App(): ReactElement {
       }
       void refreshWorkspace();
     });
-  }, [refreshWorkspace, selectedTaskId, startingSideChat?.taskId]);
+  }, [refreshWorkspace, runHydration, selectedTaskId, startingSideChat?.taskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
