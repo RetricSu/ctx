@@ -664,34 +664,39 @@ test("working hint stays until the current turn has visible assistant work", () 
 });
 
 test("history loading indicator only shows when restoring persisted history for a started task", () => {
-  // Never-started todo task: no history to restore even while orchestration is queried.
+  // Never-started todo task: no history to restore.
   assert.equal(shouldShowTaskHistoryLoading({
     historyLoading: true,
     task: { status: "ready_to_run", agentSnapshot: null, conversation: null },
-    agentRunCount: 0,
-    showAgentWorkingHint: false,
+    timelineLength: 0,
   }), false);
 
-  // First message just sent / task starting: agent working hint owns the thread, not history loading.
+  // Unstarted todo task that was abandoned on the board: still no started history.
   assert.equal(shouldShowTaskHistoryLoading({
     historyLoading: true,
-    task: { status: "running", agentSnapshot: null, conversation: null },
-    agentRunCount: 1,
-    showAgentWorkingHint: true,
+    task: { status: "abandoned", agentSnapshot: null, conversation: null },
+    timelineLength: 0,
   }), false);
 
-  // Switching to an existing task with persisted history before events arrive: show history loading.
+  // Switching to an existing running task that already started: shows history loading until timeline hydrates.
   assert.equal(shouldShowTaskHistoryLoading({
     historyLoading: true,
-    task: { status: "delivery_review", agentSnapshot: null, conversation: null },
-    agentRunCount: 0,
-    showAgentWorkingHint: false,
+    task: { status: "running", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    timelineLength: 0,
   }), true);
+
+  // Once timeline is hydrated (or for live events), history loading indicator drops.
   assert.equal(shouldShowTaskHistoryLoading({
     historyLoading: true,
-    task: { status: "ready_to_run", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
-    agentRunCount: 0,
-    showAgentWorkingHint: false,
+    task: { status: "running", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    timelineLength: 5,
+  }), false);
+
+  // Switching to an existing completed/review task with persisted history before events arrive: show history loading.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "delivery_review", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    timelineLength: 0,
   }), true);
 });
 

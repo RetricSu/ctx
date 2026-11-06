@@ -143,8 +143,7 @@ export const TaskThread = memo(function TaskThread(props: {
   const showHistoryLoading = shouldShowTaskHistoryLoading({
     historyLoading: props.historyLoading,
     task: props.task,
-    agentRunCount: props.agentRuns.length,
-    showAgentWorkingHint,
+    timelineLength: props.timeline.length,
   });
 
   return (
@@ -318,7 +317,7 @@ export const TaskThread = memo(function TaskThread(props: {
         />
       ) : null}
 
-      {showHistoryLoading && props.timeline.length === 0 ? (
+      {showHistoryLoading ? (
         <p className="thread-history-loading" role="status">
           <LoaderCircle className="spin" size={14} aria-hidden="true" />
           Loading conversation history…

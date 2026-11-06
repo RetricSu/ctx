@@ -1,5 +1,5 @@
 import { mergeToolDetail } from "../../shared/tool-detail.js";
-import { isFollowupSource, isTaskLabel, type AgentMention, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
+import { hasTaskStarted, isFollowupSource, isTaskLabel, type AgentMention, type AgentRun, type ImageAttachmentMetadata, type RunEventRecord, type RuntimeError, type TaskPermissionRequest, type TaskQuestionRequest, type TaskRecord, type TaskRunEvent, type TaskStatus } from "../../shared/ipc.js";
 
 export interface MessageTiming {
   startedAt: string;
@@ -69,18 +69,19 @@ export function shouldShowAgentWorkingHint(input: {
   return true;
 }
 
-/** True only when persisted conversation history is being restored for a task that already ran. */
+/**
+ * True when the task thread should show the history restoration progress indicator.
+ * Only shown when restoring persisted history for a task that has actually started before.
+ * Never shown on unstarted tasks (even if abandoned or queued), nor during live working
+ * turns where history is already restored.
+ */
 export function shouldShowTaskHistoryLoading(input: {
   historyLoading?: boolean | undefined;
   task: Pick<TaskRecord, "status" | "agentSnapshot" | "conversation">;
-  agentRunCount: number;
-  showAgentWorkingHint: boolean;
+  timelineLength: number;
 }): boolean {
-  if (!input.historyLoading || input.showAgentWorkingHint) return false;
-  return input.task.agentSnapshot !== null
-    || Boolean(input.task.conversation)
-    || input.task.status !== "ready_to_run"
-    || input.agentRunCount > 0;
+  if (!input.historyLoading || input.timelineLength > 0) return false;
+  return hasTaskStarted(input.task);
 }
 
 export function buildMessageTimings(

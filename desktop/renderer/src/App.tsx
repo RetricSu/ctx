@@ -1275,6 +1275,10 @@ export function App(): ReactElement {
       setAgentRuns(runs);
       setTaskHandoff(handoff);
       setAssignments(nextAssignments);
+    } catch (error) {
+      if (requestId === taskOrchestrationRequestRef.current && selectedTaskIdRef.current === taskId) {
+        setNotice(errorMessage(error));
+      }
     } finally {
       if (requestId === taskOrchestrationRequestRef.current) setTaskRunsLoading(false);
     }
@@ -2788,17 +2792,25 @@ export function App(): ReactElement {
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
       const task = tasksRef.current.find((item) => item.id === selectedTaskId);
-      const isNeverStartedTodo = Boolean(
-        task
-        && task.status === "ready_to_run"
-        && task.agentSnapshot === null
-        && !task.handedOffFromTaskId,
-      );
-      if (isNeverStartedTodo) {
+      const started = task ? hasTaskStarted(task) : false;
+      if (!started) {
         setTaskRunsLoading(false);
-        setTaskHandoff(null);
+        // An unstarted task with a handoff source only loads the handoff artifact, never runs.
+        if (task?.handedOffFromTaskId) {
+          const api = window.ctxDesktop;
+          const currentRequestId = taskOrchestrationRequestRef.current;
+          if (api) {
+            void api.getTaskHandoff(selectedTaskId).then((handoff) => {
+              if (currentRequestId === taskOrchestrationRequestRef.current && selectedTaskIdRef.current === selectedTaskId) {
+                setTaskHandoff(handoff);
+              }
+            }).catch(() => undefined);
+          }
+        } else {
+          setTaskHandoff(null);
+        }
       } else {
-        void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
+        void loadTaskOrchestration(selectedTaskId);
       }
     } else {
       setTaskRunsLoading(false);
