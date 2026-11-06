@@ -69,6 +69,7 @@ import {
   hasLiveMainSession,
   hasLiveRun,
   hasLiveSideSession,
+  hasTaskStarted,
   isAgentRunInProgress,
   isDeskTaskId,
   isInboxProject,
