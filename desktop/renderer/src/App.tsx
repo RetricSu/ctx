@@ -1271,7 +1271,7 @@ export function App(): ReactElement {
         api.getTaskHandoff(taskId),
         api.listTaskAssignments(taskId),
       ]);
-      if (requestId !== taskOrchestrationRequestRef.current) return;
+      if (requestId !== taskOrchestrationRequestRef.current || selectedTaskIdRef.current !== taskId) return;
       setAgentRuns(runs);
       setTaskHandoff(handoff);
       setAssignments(nextAssignments);
@@ -2784,6 +2784,7 @@ export function App(): ReactElement {
       setFileTreeOpen(false);
       setChangesReviewOpen(false);
     }
+    taskOrchestrationRequestRef.current += 1;
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
       const task = tasksRef.current.find((item) => item.id === selectedTaskId);
@@ -3056,12 +3057,6 @@ export function App(): ReactElement {
         if (event.agentRun.lane === "direct") directRunIdsRef.current.add(event.agentRun.id);
         if (event.agentRun.lane === "pair") pairRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
-          // A run that is just starting on the currently selected task streams its
-          // events live via onTaskEvent; claiming it upfront avoids a redundant
-          // listRunEvents round-trip and "Loading conversation history…" flash.
-          if (event.agentRun.status === "pending" || event.agentRun.status === "starting") {
-            runHydration.claim(event.taskId, [event.agentRun]);
-          }
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
           if (event.agentRun.lane === "side"
             && startingSideChat?.taskId === event.taskId
@@ -3091,7 +3086,7 @@ export function App(): ReactElement {
       }
       void refreshWorkspace();
     });
-  }, [refreshWorkspace, runHydration, selectedTaskId, startingSideChat?.taskId]);
+  }, [refreshWorkspace, selectedTaskId, startingSideChat?.taskId]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
