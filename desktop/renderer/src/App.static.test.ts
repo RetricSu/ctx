@@ -553,9 +553,14 @@ test("Todo exposes manual and one-shot scheduled start modes", () => {
   assert.match(conversationSource, /formatRelativeScheduledAt/);
 });
 
+test("loadTaskOrchestration guards against superseded tasks and race conditions", () => {
+  assert.match(appSource, /if \(requestId !== taskOrchestrationRequestRef\.current \|\| selectedTaskIdRef\.current !== taskId\) return;/);
+  assert.match(appSource, /taskOrchestrationRequestRef\.current \+= 1;/);
+});
+
 test("queued tasks get a human Start even without kickoff candidates", () => {
   // The never-started Start card is reserved for ready_to_run; needs_attention with history must not get it.
-  assert.match(taskThreadSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !props\.historyLoading && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
+  assert.match(taskThreadSource, /props\.task\.status === "ready_to_run" && props\.canStartTask && props\.memoryStage === "idle" && props\.candidates\.length === 0 && !showHistoryLoading && !showAgentWorkingHint \?\s*\(\s*<TaskStartNotice/);
   assert.match(taskThreadSource, /startMode=\{props\.task\.startMode\}/);
   assert.match(taskThreadSource, /scheduledAt=\{props\.task\.scheduledAt\}/);
   assert.doesNotMatch(appSource, /\) : props\.canStartTask && props\.memoryStage/);

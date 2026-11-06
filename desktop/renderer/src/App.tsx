@@ -69,6 +69,7 @@ import {
   hasLiveMainSession,
   hasLiveRun,
   hasLiveSideSession,
+  hasTaskStarted,
   isAgentRunInProgress,
   isDeskTaskId,
   isInboxProject,
@@ -1271,10 +1272,14 @@ export function App(): ReactElement {
         api.getTaskHandoff(taskId),
         api.listTaskAssignments(taskId),
       ]);
-      if (requestId !== taskOrchestrationRequestRef.current) return;
+      if (requestId !== taskOrchestrationRequestRef.current || selectedTaskIdRef.current !== taskId) return;
       setAgentRuns(runs);
       setTaskHandoff(handoff);
       setAssignments(nextAssignments);
+    } catch (error) {
+      if (requestId === taskOrchestrationRequestRef.current && selectedTaskIdRef.current === taskId) {
+        setNotice(errorMessage(error));
+      }
     } finally {
       if (requestId === taskOrchestrationRequestRef.current) setTaskRunsLoading(false);
     }
@@ -2784,9 +2789,33 @@ export function App(): ReactElement {
       setFileTreeOpen(false);
       setChangesReviewOpen(false);
     }
+    taskOrchestrationRequestRef.current += 1;
     if (selectedTaskId) {
       void loadCandidates(selectedTaskId);
-      void loadTaskOrchestration(selectedTaskId).catch((error) => setNotice(errorMessage(error)));
+      const task = tasksRef.current.find((item) => item.id === selectedTaskId);
+      const started = task ? hasTaskStarted(task) : false;
+      if (!started) {
+        setTaskRunsLoading(false);
+        // An unstarted task with a handoff source only loads the handoff artifact, never runs.
+        if (task?.handedOffFromTaskId) {
+          const api = window.ctxDesktop;
+          const currentRequestId = taskOrchestrationRequestRef.current;
+          if (api) {
+            void api.getTaskHandoff(selectedTaskId).then((handoff) => {
+              if (currentRequestId === taskOrchestrationRequestRef.current && selectedTaskIdRef.current === selectedTaskId) {
+                setTaskHandoff(handoff);
+              }
+            }).catch(() => undefined);
+          }
+        } else {
+          setTaskHandoff(null);
+        }
+      } else {
+        void loadTaskOrchestration(selectedTaskId);
+      }
+    } else {
+      setTaskRunsLoading(false);
+      setTaskHandoff(null);
     }
   }, [activeRepoId, loadCandidates, loadTaskOrchestration, selectedTaskId]);
 

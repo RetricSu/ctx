@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRun, RunEventRecord, TaskRecord, TaskRunEvent } from "../../shared/ipc.js";
-import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, extractPairNails, shouldShowAgentWorkingHint, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
+import { appendLocalMessage, appendRunEvent, appendRunEventRecords, buildMessageTimings, extractPairNails, shouldShowAgentWorkingHint, shouldShowTaskHistoryLoading, splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 test("batch hydration matches live merging for shuffled identities, ties, and optimistic messages", () => {
   for (let seed = 1; seed <= 30; seed++) {
@@ -661,6 +661,43 @@ test("working hint stays until the current turn has visible assistant work", () 
     busyAction: null,
     runStatuses: ["needs_permission"],
   }), false);
+});
+
+test("history loading indicator only shows when restoring persisted history for a started task", () => {
+  // Never-started todo task: no history to restore.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "ready_to_run", agentSnapshot: null, conversation: null },
+    timelineLength: 0,
+  }), false);
+
+  // Unstarted todo task that was abandoned on the board: still no started history.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "abandoned", agentSnapshot: null, conversation: null },
+    timelineLength: 0,
+  }), false);
+
+  // Switching to an existing running task that already started: shows history loading until timeline hydrates.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "running", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    timelineLength: 0,
+  }), true);
+
+  // Once timeline is hydrated (or for live events), history loading indicator drops.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "running", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    timelineLength: 5,
+  }), false);
+
+  // Switching to an existing completed/review task with persisted history before events arrive: show history loading.
+  assert.equal(shouldShowTaskHistoryLoading({
+    historyLoading: true,
+    task: { status: "delivery_review", agentSnapshot: {} as TaskRecord["agentSnapshot"], conversation: null },
+    timelineLength: 0,
+  }), true);
 });
 
 test("extractPairNails matches asked questions with main lane answers and states", () => {

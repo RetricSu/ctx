@@ -671,6 +671,11 @@ export function canChangeTaskRuntime(status: TaskStatus): boolean {
   return canChangeTaskAccessMode(status);
 }
 
+/** True only when a task has actually started at least once and may have persisted execution history. */
+export function hasTaskStarted(task: { agentSnapshot?: unknown | null; conversation?: unknown | null }): boolean {
+  return task.agentSnapshot !== null && task.agentSnapshot !== undefined || Boolean(task.conversation);
+}
+
 /** Human or agent can delete unstarted queued tasks on the board. */
 export function canDeleteTask(task: { status: TaskStatus; agentSnapshot?: unknown | null }): boolean {
   return task.status === "ready_to_run" && (task.agentSnapshot === null || task.agentSnapshot === undefined);
