@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent, ReactElement } from "react";
 import QRCode from "qrcode";
 import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, LoaderCircle, Moon, Phone, Plus, Radio, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
@@ -137,6 +137,24 @@ export function Sidebar(props: SidebarProps): ReactElement {
     const taskIds = reminders.map((r) => r.id.startsWith("task:") ? r.id.slice("task:".length) : r.id);
     void window.ctxDesktop?.markRemindersSeen?.(taskIds).catch(() => undefined);
   };
+
+  const markTaskReminderSeen = useCallback((taskId: string) => {
+    const taskReminderId = `task:${taskId}`;
+    setSeenReminderIds((current) => {
+      if (current.includes(taskReminderId)) return current;
+      const next = [...current, taskReminderId];
+      persistSeenReminderIds(next);
+      return next;
+    });
+    void window.ctxDesktop?.markRemindersSeen?.([taskId]).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (!props.selectedTaskId) return;
+    const taskReminderId = `task:${props.selectedTaskId}`;
+    if (!reminderIds.includes(taskReminderId) || seenReminderIds.includes(taskReminderId)) return;
+    markTaskReminderSeen(props.selectedTaskId);
+  }, [props.selectedTaskId, reminderIds, seenReminderIds, markTaskReminderSeen]);
 
   const projectsReorderable = typeof props.onReorderProjects === "function";
 
@@ -425,7 +443,10 @@ export function Sidebar(props: SidebarProps): ReactElement {
                           type="button"
                           aria-label={`${task.title}, ${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
                           title={`${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? ` · ${taskHandoffLabel(task)}` : ""}`}
-                          onClick={() => props.onSelectTask(task)}
+                          onClick={() => {
+                            markTaskReminderSeen(task.id);
+                            props.onSelectTask(task);
+                          }}
                         >
                           {task.label ? (
                             <span className="task-link-main">

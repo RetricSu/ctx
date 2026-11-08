@@ -77,6 +77,8 @@ test("workspace refreshes and run hydration are coalesced instead of running per
 test("opening reminders marks the current reminders seen", () => {
   assert.match(sharedRemindersSource, /ctx-desktop:seen-reminders/);
   assert.match(sidebarSource, /markCurrentRemindersSeen/);
+  assert.match(sidebarSource, /markTaskReminderSeen/);
+  assert.match(sidebarSource, /props\.selectedTaskId/);
   assert.match(sidebarSource, /unseenCount > 0 \? <i aria-hidden="true" \/> : null/);
   assert.match(sidebarSource, /if \(event\.currentTarget\.open\) markCurrentRemindersSeen\(\)/);
 });
@@ -424,6 +426,7 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(appSource, /onSendDeliveryFeedback=\{\(message\) => void sendDeliveryFeedback\(selectedTask\.id, message\)\}/);
   assert.match(appSource, /<NotificationToast/);
   assert.match(appSource, /title=\{acceptanceFailure\.taskTitle\}/);
+  assert.match(appSource, /setAcceptanceFailure\(\(current\) => current\?\.taskId === task\.id \? null : current\)/);
   assert.match(deliveryCheckSource, /read_check_log/);
   assert.match(workflowRailSource, /deliveryCheckFeedback/);
 });
@@ -1126,6 +1129,8 @@ test("in-app notifications are specific and task-jumpable without OS notificatio
   // Question on non-selected task creates jumpable toast with preview and Open task
   assert.match(appSource, /questionNotice \? \(/);
   assert.match(appSource, /openTaskFromNotice\(target\.taskId\)/);
+  assert.match(appSource, /setQuestionNotice\(\(current\) => current\?\.taskId === task\.id \? null : current\)/);
+  assert.match(appSource, /setAcceptanceFailure\(\(current\) => current\?\.taskId === taskId \? null : current\)/);
   assert.match(remindersSource, /kind: "task"/);
   assert.match(remindersSource, /kind: "runtime"/);
   assert.match(remindersSource, /kind: "context"/);
