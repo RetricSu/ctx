@@ -1094,6 +1094,7 @@ export function App(): ReactElement {
     setFloorOpen(false);
     setDeskPanelOpen(false);
     setQuestionNotice((current) => current?.taskId === task.id ? null : current);
+    setAcceptanceFailure((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
   }, []);
 
@@ -2587,6 +2588,8 @@ export function App(): ReactElement {
       setNotice("That task is no longer available.");
       return;
     }
+    setQuestionNotice((current) => current?.taskId === taskId ? null : current);
+    setAcceptanceFailure((current) => current?.taskId === taskId ? null : current);
     // Reminders and question toasts should land on the conversation. Only the
     // acceptance-failure toast opens Agent controls, where the check UI lives.
     if (selectedTaskId === task.id) {
@@ -2824,6 +2827,12 @@ export function App(): ReactElement {
     const scroller = scrollRef.current;
     if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
   }, [activeRepoId, selectedTaskId]);
+
+  useEffect(() => {
+    if (!selectedTaskId) return;
+    setQuestionNotice((current) => current?.taskId === selectedTaskId ? null : current);
+    setAcceptanceFailure((current) => current?.taskId === selectedTaskId ? null : current);
+  }, [selectedTaskId]);
 
   useEffect(() => {
     if (!floorOpen || !deskPanelOpen) return;
