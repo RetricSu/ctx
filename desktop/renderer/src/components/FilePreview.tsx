@@ -1,9 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import { diffWords, structuredPatch } from "diff";
-import { File, Image, LoaderCircle, X } from "lucide-react";
+import { File, Globe, Image, LoaderCircle, X } from "lucide-react";
 import type { FileTreeStatus, ProjectFilePreview } from "../../../shared/ipc.js";
 import { highlightCode, highlightFile, highlightLines } from "../syntax-highlighting.js";
+
+export function isHtmlPreviewable(filePath: string): boolean {
+  const ext = filePath.split(".").at(-1)?.toLowerCase();
+  return ext === "html" || ext === "htm" || ext === "xhtml";
+}
 
 export interface FileDiffLine {
   type: "context" | "add" | "del" | "note";
@@ -159,6 +164,15 @@ export function FilePreview(props: {
   );
   const lines = diff?.lines ?? [];
 
+  const isHtml = isHtmlPreviewable(props.name);
+  const [userMode, setUserMode] = useState<"code" | "preview" | null>(null);
+
+  useEffect(() => {
+    setUserMode(null);
+  }, [props.path]);
+
+  const mode: "code" | "preview" = userMode ?? (isHtml && !sides ? "preview" : "code");
+
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") props.onClose();
@@ -188,7 +202,7 @@ export function FilePreview(props: {
         <header className="file-preview-header">
           <div className="file-preview-title">
             <span className="file-preview-icon" aria-hidden="true">
-              {preview?.kind === "image" ? <Image size={16} /> : <File size={16} />}
+              {preview?.kind === "image" ? <Image size={16} /> : isHtml ? <Globe size={16} /> : <File size={16} />}
             </span>
             <div>
               <h2 id={titleId} title={props.path}>{props.name}</h2>
@@ -196,6 +210,28 @@ export function FilePreview(props: {
             </div>
           </div>
           <div className="file-preview-header-meta">
+            {isHtml ? (
+              <div className="segmented compact" role="tablist" aria-label="Preview mode">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === "code"}
+                  className={mode === "code" ? "is-active" : ""}
+                  onClick={() => setUserMode("code")}
+                >
+                  {sides ? "Diff" : "Code"}
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={mode === "preview"}
+                  className={mode === "preview" ? "is-active" : ""}
+                  onClick={() => setUserMode("preview")}
+                >
+                  Preview
+                </button>
+              </div>
+            ) : null}
             {status && status !== "clean" ? <StatusPill status={status} /> : null}
             {preview && (preview.additions || preview.deletions) ? (
               <span className="file-preview-counts">
@@ -223,7 +259,9 @@ export function FilePreview(props: {
             <p className="file-preview-empty">No files to show.</p>
           ) : null}
           {!props.loading && !props.error && preview ? (
-            sides ? (
+            isHtml && mode === "preview" ? (
+              <HtmlPane preview={preview} />
+            ) : sides ? (
               diff?.truncated ? (
                 <>
                   <p className="file-preview-banner">
@@ -249,6 +287,28 @@ export function FilePreview(props: {
         </div>
         </div>
       </section>
+    </div>
+  );
+}
+
+function HtmlPane(props: { preview: ProjectFilePreview }): ReactElement {
+  const { preview } = props;
+  const content = preview.status === "deleted" ? preview.original : preview.content;
+  if (!content) {
+    return (
+      <p className="file-preview-empty">
+        {preview.status === "deleted" ? "Deleted from the worktree." : "This HTML file is empty."}
+      </p>
+    );
+  }
+  return (
+    <div className="file-preview-html-pane">
+      <iframe
+        className="file-preview-iframe"
+        title={`${preview.name} preview`}
+        sandbox="allow-scripts allow-forms"
+        srcDoc={content}
+      />
     </div>
   );
 }

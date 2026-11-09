@@ -189,5 +189,103 @@ export const section: FixtureSection = {
         />
       ),
     },
+    {
+      id: "html-preview",
+      title: "HTML preview",
+      note: "clean HTML file renders in sandboxed iframe with Code/Preview tabs",
+      frame: "file-preview",
+      render: () => (
+        <FilePreviewFixture
+          name="index.html"
+          path="public/index.html"
+          preview={makeFilePreview({
+            name: "index.html",
+            path: "public/index.html",
+            status: "clean",
+            content: `<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 32px; color: #1c1d1f; }
+    h1 { font-size: 24px; margin-bottom: 8px; color: #111; }
+    p { font-size: 14px; line-height: 1.6; color: #555; }
+    .card { background: #f6f7f9; border-radius: 12px; padding: 20px; border: 1px solid #e1e4e8; margin-top: 16px; }
+    .btn { display: inline-block; padding: 8px 16px; background: #111; color: #fff; border-radius: 8px; text-decoration: none; font-size: 13px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Frontend Project Preview</h1>
+  <p>Direct HTML rendering inside ctx Desktop using a sandboxed frame.</p>
+  <div class="card">
+    <strong>Component Demo</strong>
+    <p>Supports modern HTML, inline CSS, SVG, and interactive JavaScript.</p>
+    <a href="#" class="btn">Explore Project</a>
+  </div>
+</body>
+</html>`,
+          })}
+        />
+      ),
+    },
+    {
+      id: "html-preview-dark",
+      title: "HTML preview · dark",
+      note: "dark theme dialog with sandboxed HTML canvas",
+      frame: "file-preview",
+      theme: "dark",
+      render: () => (
+        <FilePreviewFixture
+          name="index.html"
+          path="public/index.html"
+          preview={makeFilePreview({
+            name: "index.html",
+            path: "public/index.html",
+            status: "clean",
+            content: `<!DOCTYPE html>
+<html>
+<head>
+  <style>
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; padding: 32px; color: #1c1d1f; }
+    h1 { font-size: 24px; margin-bottom: 8px; color: #111; }
+    p { font-size: 14px; line-height: 1.6; color: #555; }
+    .card { background: #f6f7f9; border-radius: 12px; padding: 20px; border: 1px solid #e1e4e8; margin-top: 16px; }
+    .btn { display: inline-block; padding: 8px 16px; background: #111; color: #fff; border-radius: 8px; text-decoration: none; font-size: 13px; margin-top: 12px; }
+  </style>
+</head>
+<body>
+  <h1>Frontend Project Preview</h1>
+  <p>Direct HTML rendering inside ctx Desktop using a sandboxed frame.</p>
+  <div class="card">
+    <strong>Component Demo</strong>
+    <p>Supports modern HTML, inline CSS, SVG, and interactive JavaScript.</p>
+    <a href="#" class="btn">Explore Project</a>
+  </div>
+</body>
+</html>`,
+          })}
+        />
+      ),
+    },
+    {
+      id: "html-diff",
+      title: "HTML with changes",
+      note: "modified HTML file starts in diff view with option to switch to Preview",
+      frame: "file-preview",
+      render: () => (
+        <FilePreviewFixture
+          name="index.html"
+          path="public/index.html"
+          preview={makeFilePreview({
+            name: "index.html",
+            path: "public/index.html",
+            status: "modified",
+            additions: 2,
+            deletions: 1,
+            original: "<h1>Frontend Project</h1>\n<p>Old subtitle</p>\n",
+            content: "<h1>Frontend Project</h1>\n<p>Direct HTML rendering inside ctx Desktop</p>\n<div class=\"badge\">New</div>\n",
+          })}
+        />
+      ),
+    },
   ],
 };

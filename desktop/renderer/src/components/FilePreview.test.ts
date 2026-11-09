@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { ProjectFilePreview } from "../../../shared/ipc.js";
-import { buildFileDiff, buildFileDiffHunks, buildFullFileDiff, diffSides, diffVisibleSegments, fullDiffContext, MAX_HIGHLIGHT_CHARS, shouldHighlightText } from "./FilePreview.js";
+import { buildFileDiff, buildFileDiffHunks, buildFullFileDiff, diffSides, diffVisibleSegments, fullDiffContext, isHtmlPreviewable, MAX_HIGHLIGHT_CHARS, shouldHighlightText } from "./FilePreview.js";
 import type { FileDiffLine } from "./FilePreview.js";
 import { highlightCode, highlightFile, highlightLines, languageForFile, splitHighlightedLines } from "../syntax-highlighting.js";
 
@@ -154,3 +154,14 @@ test("highlightCode returns highlighted snippet or null for unsupported file", (
   assert.match(highlightCode("app.ts", "const x = 1;") ?? "", /hljs-keyword/);
   assert.equal(highlightCode("plain.txt", "hello"), null);
 });
+
+test("isHtmlPreviewable recognizes HTML extensions", () => {
+  assert.equal(isHtmlPreviewable("index.html"), true);
+  assert.equal(isHtmlPreviewable("nested/path/page.htm"), true);
+  assert.equal(isHtmlPreviewable("DOC.XHTML"), true);
+  assert.equal(isHtmlPreviewable("index.ts"), false);
+  assert.equal(isHtmlPreviewable("style.css"), false);
+  assert.equal(isHtmlPreviewable("image.svg"), false);
+  assert.equal(isHtmlPreviewable("README.md"), false);
+});
+
