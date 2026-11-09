@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeSidebarProjects, moveProjectId } from "./project-list.js";
+import { mergeSidebarProjects, moveProjectId, projectAttentionLabel } from "./project-list.js";
 
 test("first load keeps the incoming project order", () => {
   const next = [
@@ -78,3 +78,52 @@ test("moveProjectId returns null for no-op and invalid drops", () => {
   assert.equal(moveProjectId(["a", "b"], "missing", "a", "before"), null);
   assert.equal(moveProjectId(["a", "b"], "a", "missing", "before"), null);
 });
+
+test("projectAttentionLabel returns null when project has no attention tasks and clean ctx", () => {
+  const project = { ctxStatus: null };
+  const tasks = [
+    { status: "ready_to_run" },
+    { status: "running" },
+    { status: "checking" },
+    { status: "accepted" },
+    { status: "abandoned" },
+  ];
+  assert.equal(projectAttentionLabel(project, tasks), null);
+  assert.equal(projectAttentionLabel(project, []), null);
+});
+
+test("projectAttentionLabel flags single and multiple delivery_review tasks", () => {
+  const project = { ctxStatus: null };
+  assert.equal(
+    projectAttentionLabel(project, [{ status: "delivery_review" }, { status: "running" }]),
+    "1 task ready for delivery review",
+  );
+  assert.equal(
+    projectAttentionLabel(project, [
+      { status: "delivery_review" },
+      { status: "delivery_review" },
+      { status: "ready_to_run" },
+    ]),
+    "2 tasks ready for delivery review",
+  );
+});
+
+test("projectAttentionLabel flags other attention tasks and ctx status", () => {
+  assert.equal(
+    projectAttentionLabel({ ctxStatus: null }, [{ status: "needs_attention" }]),
+    "1 task needs attention",
+  );
+  assert.equal(
+    projectAttentionLabel({ ctxStatus: null }, [{ status: "needs_permission" }, { status: "needs_input" }]),
+    "2 tasks need attention",
+  );
+  assert.equal(
+    projectAttentionLabel({ ctxStatus: "needs_attention" }, []),
+    "ctx needs attention",
+  );
+  assert.equal(
+    projectAttentionLabel({ ctxStatus: "needs_attention" }, [{ status: "delivery_review" }]),
+    "1 task ready for delivery review · ctx needs attention",
+  );
+});
+

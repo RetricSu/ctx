@@ -374,6 +374,25 @@ export const section: FixtureSection = {
       ),
     },
     { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
+    {
+      id: "project-attention",
+      title: "Sidebar projects · pending review",
+      note: "inactive project displays attention dot when it contains tasks in delivery review",
+      width: 230,
+      frame: "sidebar",
+      render: () => (
+        <AgentDockFixture
+          openDock={false}
+          narrowSidebar
+          projects={multiSidebarProjects}
+          selectedTaskId={null}
+          tasks={[
+            makeTask("running"),
+            { ...makeTask("delivery_review"), id: "task-icam-1", repoId: "repo-icam", title: "Review icam changes" },
+          ]}
+        />
+      ),
+    },
     { id: "project-drag", title: "Project drag reorder", note: "drop indicator while dragging a project row", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} narrowSidebar projects={multiSidebarProjects} selectedTaskId={null} simulateProjectDrag={{ dragIndex: 4, targetIndex: 1 }} /> },
     { id: "project-add-menu", title: "Project add menu", note: "menu on plus icon with new and open options", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openAddProjectMenu narrowSidebar /> },
     { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },
