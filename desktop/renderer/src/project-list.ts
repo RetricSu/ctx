@@ -41,3 +41,36 @@ export function moveProjectId(
   remaining.splice(index, 0, dragId);
   return remaining.every((id, currentIndex) => id === ids[currentIndex]) ? null : remaining;
 }
+
+/**
+ * Summary label for the project row's attention indicator.
+ * Returns null when neither Context nor any project task needs attention.
+ */
+export function projectAttentionLabel(
+  project: { ctxStatus?: string | null },
+  tasks: readonly { status: string }[],
+): string | null {
+  const reviewCount = tasks.filter((task) => task.status === "delivery_review").length;
+  const otherAttentionCount = tasks.filter(
+    (task) =>
+      task.status !== "delivery_review" &&
+      (task.status === "needs_attention" ||
+        task.status === "needs_permission" ||
+        task.status === "needs_input"),
+  ).length;
+  const ctxNeedsAttention = project.ctxStatus === "needs_attention";
+
+  const parts: string[] = [];
+  if (reviewCount > 0) {
+    parts.push(reviewCount === 1 ? "1 task ready for delivery review" : `${reviewCount} tasks ready for delivery review`);
+  }
+  if (otherAttentionCount > 0) {
+    parts.push(otherAttentionCount === 1 ? "1 task needs attention" : `${otherAttentionCount} tasks need attention`);
+  }
+  if (ctxNeedsAttention) {
+    parts.push("ctx needs attention");
+  }
+
+  return parts.length > 0 ? parts.join(" · ") : null;
+}
+
