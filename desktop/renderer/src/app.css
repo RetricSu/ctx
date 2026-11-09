@@ -378,10 +378,9 @@ button.project-row {
 }
 
 .project-row-main {
-  display: grid;
+  display: flex;
   min-width: 0;
   height: var(--control-md);
-  grid-template-columns: 16px minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-3);
   border: 0;
@@ -390,6 +389,10 @@ button.project-row {
   color: inherit;
   cursor: pointer;
   text-align: left;
+}
+
+.project-row-main > .lucide {
+  flex: 0 0 auto;
 }
 
 .project-row-actions {
@@ -849,6 +852,10 @@ button.project-row {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.project-attention {
+  margin-left: -2px;
 }
 
 .project-attention,
