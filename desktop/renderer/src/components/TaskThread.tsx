@@ -511,6 +511,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     const item = props.timeline[itemIndex]!;
     insertDueMembers(item.createdAt);
     if (item.kind === "local") {
+      if (item.queued) continue;
       inPairAnswerTurn = false;
       flushText();
       flushTools();

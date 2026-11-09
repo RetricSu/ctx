@@ -506,7 +506,7 @@ function QueuedFollowupRow(props: {
         <button
           className="composer-queued-steer"
           type="button"
-          disabled={props.busy}
+          disabled={props.busy || props.queued.messageId.startsWith("local-")}
           title="Send now, interrupting the current turn"
           onClick={props.onSteer}
         >

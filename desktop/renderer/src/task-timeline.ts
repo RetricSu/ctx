@@ -8,7 +8,7 @@ export interface MessageTiming {
 }
 
 export type TaskTimelineItem =
-  | { id: string; kind: "local"; taskId: string; text: string; attachments?: ImageAttachmentMetadata[]; sequence?: number | undefined; createdAt: string; updatedAt: string }
+  | { id: string; kind: "local"; taskId: string; text: string; attachments?: ImageAttachmentMetadata[]; queued?: boolean; sequence?: number | undefined; createdAt: string; updatedAt: string }
   | { id: string; kind: "run"; taskId: string; event: TaskRunEvent; sequence?: number | undefined; createdAt: string; updatedAt: string };
 
 const CONTINUES_ASSISTANT_TEXT = new Set<TaskRunEvent["kind"]>([
@@ -155,7 +155,7 @@ export function appendLocalMessage(
   taskId: string,
   text: string,
   id: string,
-  options?: { occurredAt?: string; attachments?: ImageAttachmentMetadata[] },
+  options?: { occurredAt?: string; attachments?: ImageAttachmentMetadata[]; queued?: boolean },
 ): TaskTimelineItem[] {
   const occurredAt = options?.occurredAt ?? new Date().toISOString();
   return sortTimeline([...current, {
@@ -164,6 +164,7 @@ export function appendLocalMessage(
     taskId,
     text,
     ...(options?.attachments?.length ? { attachments: options.attachments } : {}),
+    ...(options?.queued ? { queued: true } : {}),
     createdAt: occurredAt,
     updatedAt: occurredAt,
   }]);
@@ -649,6 +650,7 @@ export function extractPairNails(
 
   for (const item of mainTimeline) {
     if (item.kind === "local") {
+      if (item.queued) continue;
       if (currentExchange) {
         currentExchange.isFinished = true;
         currentExchange = null;
