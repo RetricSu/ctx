@@ -111,7 +111,10 @@ test("task timeline coalesces tool lifecycle updates by call id", () => {
 test("task timeline replaces an optimistic local follow-up with the matching run event", () => {
   let timeline = appendLocalMessage([], "task-1", "See this screenshot", "local-1", {
     attachments: [{ name: "shot.png", mimeType: "image/png", size: 2048 }],
+    queued: true,
   });
+  assert.equal(timeline[0]?.kind === "local" && timeline[0].queued, true);
+
   timeline = appendRunEvent(timeline, {
     taskId: "task-1",
     kind: "followup",

@@ -148,6 +148,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
     ))?.id ?? null;
     for (const item of items) {
       if (item.kind === "local") {
+        if (item.queued) continue;
         flushText();
         flushTools();
         rendered.push(

@@ -615,7 +615,9 @@ export function App(): ReactElement {
   }, [selectedTask, sideTimeline, sideRuns]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
   const queuedFollowups = useMemo(() => selectedTimeline.flatMap((item) => (
-    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
+    item.kind === "local" && item.queued
+      ? [{ messageId: item.id, message: item.text, attachments: item.attachments ?? [] }]
+      : item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
       : []
   )), [selectedTimeline]);
@@ -658,7 +660,9 @@ export function App(): ReactElement {
   const deskWorking = Boolean(deskLiveRun && isAgentRunInProgress(deskLiveRun.status))
     || taskBusyAction(taskBusyActions, deskId) === "desk-send";
   const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
-    item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
+    item.kind === "local" && item.queued
+      ? [{ messageId: item.id, message: item.text, attachments: item.attachments ?? [] }]
+      : item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
       ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
       : []
   )), [deskTimeline]);
@@ -1754,8 +1758,10 @@ export function App(): ReactElement {
     setComposerImageAttachments([]);
     setComposerFileAttachments([]);
     retainComposerPreviews(pendingAttachments);
+    const willQueue = pendingMentions.length === 0 && Boolean(canStopTask || queuedFollowups.length > 0 || (selectedTask && ["running", "checking"].includes(selectedTask.status)));
     setTaskTimeline((current) => appendLocalMessage(current, selectedTask.id, text, localId, {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
+      queued: willQueue,
     }));
     try {
       if (attachments.length > 0) await yieldForPaint();
@@ -1793,8 +1799,10 @@ export function App(): ReactElement {
     setComposerImageAttachments([]);
     setComposerFileAttachments([]);
     retainComposerPreviews(pendingAttachments);
+    const willQueue = Boolean(deskWorking || canStopDesk || deskQueuedFollowups.length > 0);
     setTaskTimeline((current) => appendLocalMessage(current, taskId, text, localId, {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
+      queued: willQueue,
     }));
     setDeskPanelOpen(true);
     beginTaskAction(taskId, "desk-send");
@@ -2112,6 +2120,7 @@ export function App(): ReactElement {
   }, [beginTaskAction, endTaskAction]);
 
   const interruptQueuedFollowup = useCallback(async (messageId: string) => {
+    if (messageId.startsWith("local-")) return;
     const api = window.ctxDesktop;
     if (!api) return;
     if (floorOpen) {
@@ -2144,6 +2153,10 @@ export function App(): ReactElement {
   }, [activeRepoId, beginTaskAction, endTaskAction, floorOpen, selectedTask]);
 
   const discardQueuedFollowup = useCallback(async (messageId: string): Promise<boolean> => {
+    if (messageId.startsWith("local-")) {
+      setTaskTimeline((current) => current.filter((item) => item.id !== messageId));
+      return true;
+    }
     const api = window.ctxDesktop;
     if (!api) return false;
     if (floorOpen) {
