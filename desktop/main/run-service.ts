@@ -771,16 +771,39 @@ export class TaskRunService {
     const run = await this.workflowService.getAgentRun(input.runId);
     if (run.lane !== "side") throw new Error("Only a side chat can be resumed.");
     const message = input.message.trim() || SIDE_CHAT_DEFAULT_FOLLOWUP;
-    const active = this.activeRun(run.taskId);
-    if (active) {
-      // The session is still live: a follow-up on the same side chat just queues.
-      if (active.runId === run.id && active.lane === "side") {
-        await this.sendFollowup({ taskId: run.taskId, message });
-        return this.workflowService.getAgentRun(run.id);
-      }
-      if (active.lane === "side") throw new Error("Finish or stop the current side chat before resuming another one.");
-      if (!active.sessionIdle) throw new Error("Wait for the active Agent to become idle before resuming a side chat.");
-      await this.completeAndReleaseActive(active, []);
+    const liveSide = this.live(run.taskId, "side");
+    const live = liveSide?.runId === run.id ? liveSide : this.liveByRunId(run.id);
+    if (live) {
+      const followup: QueuedFollowup = {
+        id: `followup_${randomBytes(6).toString("hex")}`,
+        message,
+        attachments: [],
+        source: "followup",
+      };
+      live.pendingFollowups.push(followup);
+      await this.recordAndEmit(live, {
+        taskId: run.taskId,
+        kind: "followup",
+        messageId: followup.id,
+        message,
+        attachments: [],
+        status: "queued",
+        source: "followup",
+      });
+      if (live.sessionIdle && !live.idleHandling) await this.dispatchNextFollowup(live);
+      return this.workflowService.getAgentRun(run.id);
+    }
+    if (this.live(run.taskId, "member")) {
+      throw new Error("Wait for the assigned squad member to finish before resuming a side chat.");
+    }
+    const currentSide = this.live(run.taskId, "side");
+    if (currentSide && currentSide.runId !== run.id) {
+      throw new Error("Finish or stop the current side chat before resuming another one.");
+    }
+    const liveMain = this.liveMain(run.taskId);
+    if (liveMain) {
+      if (!liveMain.sessionIdle) throw new Error("Wait for the active Agent to become idle before resuming a side chat.");
+      await this.completeAndReleaseActive(liveMain, []);
     }
     if (run.status === "stale") throw new Error("This side chat inspected an older worktree snapshot. Start a new side chat instead.");
     if (run.status === "completed") throw new Error("This side chat was already sent to the main Agent. Start a new side chat instead.");
@@ -894,7 +917,8 @@ export class TaskRunService {
     const stored = await this.sideChatSummary(run.id);
     if (stored) return stored;
     if (run.status === "completed") throw new Error("The completed side chat has no summary to send.");
-    const active = this.activeRun(run.taskId);
+    const liveSide = this.live(run.taskId, "side");
+    const active = liveSide?.runId === run.id ? liveSide : this.liveByRunId(run.id);
     if (!active || active.runId !== run.id || active.lane !== "side") {
       // The session is gone (app restart, ended chat, or a failed run) but the
       // recorded transcript may still hold advice worth sending to main.
@@ -4049,6 +4073,7 @@ ${message}`;
   }
 
   private sessionRuntimeDiffers(active: ActiveRun, task: TaskRecord): boolean {
+    if (active.lane !== "main") return false;
     const desired = task.runtimeTarget;
     if (!desired) return false;
     return !this.canReuseConversation(active.target, desired);
