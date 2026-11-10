@@ -1826,6 +1826,8 @@ export interface DeliveryReview {
   impacts: DeliveryImpactCard[];
   ctxDiagnostics: CtxDiagnosticCard[];
   worktreeFingerprint: string;
+  /** Absent on older reviews, which require an explicit refresh after Git state changes. */
+  contentFingerprint?: string;
   snapshotStable: boolean;
   resolutions: DeliveryResolution[];
   provisionalDecision: ProvisionalDecision | null;
