@@ -240,6 +240,16 @@ function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory 
   };
 }
 
+function fakeMultiRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
+  return {
+    inspectAll: async () => ({ runtimes: [
+      { id: "opencode", label: "OpenCode", installed: true, compatible: true, expectedVersion: "1.18.32", binaryPath: "/fake/opencode", version: "1.18.32", issue: null, profiles: [{ id: "", label: "Default", isDefault: true }] },
+      { id: "codex", label: "Codex", installed: true, compatible: true, expectedVersion: "1.0.0", binaryPath: "/fake/codex", version: "1.0.0", issue: null, profiles: [{ id: "", label: "Default", isDefault: true }] },
+    ] }),
+    createService: () => create() as unknown as AgentRuntimeService,
+  };
+}
+
 function fakeCodexRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     inspectAll: async () => ({ runtimes: [{
@@ -2365,6 +2375,37 @@ test("side chat resumes after app shutdown by rejoining the persisted provider s
   assert.equal(summary, "## Advice\n\n- Preserve the useful conclusion with evidence.");
   const events = await runService.listRunEvents(run.id);
   assert.ok(events.some((event) => event.kind === "followup" && event.payload.message === "Anything else?"));
+});
+
+test("side chat resume delivers follow-up to the side chat when task has a different runtimeTarget", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({
+    repoId: preflight.repoId,
+    title: "Task with custom runtime",
+    checkCommand: "",
+    runtimeTarget: { runtimeId: "codex", profileId: null, model: null, reasoningEffort: null },
+  });
+  const sideAgent = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeMultiRuntimeFactory(() => sideAgent));
+
+  const run = await runService.startSideChat({ taskId: task.id, agentId: "agent_reviewer", message: "Review this plan" });
+  assert.equal(run.lane, "side");
+
+  sideAgent.emit({ kind: "text", sessionId: "session-run", text: "Here is the review." });
+  sideAgent.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(async () => (await runService.listTaskAgentRuns(task.id)).some((candidate) => candidate.id === run.id && candidate.status === "idle"));
+
+  const resumed = await runService.resumeSideChat({ runId: run.id, message: "What about grokbot?" });
+  assert.equal(resumed.id, run.id);
+  assert.equal(resumed.lane, "side");
+  assert.equal(sideAgent.prompts.at(-1)?.prompt, "What about grokbot?");
+
+  const runs = await runService.listTaskAgentRuns(task.id);
+  assert.equal(runs.filter((r) => r.lane === "main").length, 0);
+  assert.equal(runs.find((r) => r.id === run.id)?.status, "running");
 });
 
 test("side chat resume reseeds a fresh session from the transcript when rejoin fails", async () => {
