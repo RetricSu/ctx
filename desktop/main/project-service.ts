@@ -158,6 +158,7 @@ export interface CapturedDeliverySnapshot {
   impacts: DeliveryImpactCard[];
   ctxDiagnostics: CtxDiagnosticCard[];
   worktreeFingerprint: string;
+  contentFingerprint?: string;
   snapshotStable: boolean;
   capturedAt: string;
 }
@@ -1765,6 +1766,7 @@ export class ProjectService {
       impacts: snapshot.ctx.impacts,
       ctxDiagnostics: snapshot.ctx.diagnostics,
       worktreeFingerprint: snapshot.fingerprint,
+      contentFingerprint: snapshot.contentFingerprint,
       snapshotStable: snapshot.stable,
       capturedAt: this.isoNow(),
     };
@@ -1831,6 +1833,7 @@ export class ProjectService {
       impacts: snapshot.impacts,
       ctxDiagnostics: snapshot.ctxDiagnostics,
       worktreeFingerprint: snapshot.worktreeFingerprint,
+      ...(snapshot.contentFingerprint ? { contentFingerprint: snapshot.contentFingerprint } : {}),
       snapshotStable: snapshot.snapshotStable,
       resolutions: previous?.resolutions ?? [],
       provisionalDecision,
@@ -1969,14 +1972,25 @@ export class ProjectService {
     options: { onCheckEvent?: (event: DeliveryCheckEvent) => void; signal?: AbortSignal; skipCheck?: boolean; skipMerge?: boolean },
   ): Promise<DeliveryReceipt> {
     const state = await this.loadState();
-    const task = state.tasks[taskId];
+    let task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
     if (task.status !== "delivery_review") {
       throw new Error(`Task must be in delivery_review before accepting delivery; found ${task.status}.`);
     }
-    const review = state.deliveryReviews[taskId];
+    let review = state.deliveryReviews[taskId];
     if (!review) throw new Error("Run delivery review before accepting delivery.");
-    const currentFingerprint = await computeWorktreeFingerprint(task.worktreePath, task.baseHead);
+    let currentFingerprint = await computeWorktreeFingerprint(task.worktreePath, task.baseHead);
+    if (currentFingerprint !== review.worktreeFingerprint && review.contentFingerprint && review.snapshotStable) {
+      const snapshot = await this.captureDeliverySnapshot(taskId);
+      if (snapshot.snapshotStable && snapshot.contentFingerprint === review.contentFingerprint) {
+        // A commit or staging changed Git bookkeeping, but the reviewed bytes
+        // are identical. Refresh evidence and re-evaluate Context blockers.
+        review = await this.assembleDeliveryReview(taskId, snapshot, review.check);
+        task = await this.requireTask(taskId);
+        state.tasks[taskId] = task;
+        currentFingerprint = snapshot.worktreeFingerprint;
+      }
+    }
     const fingerprintBlocker = currentFingerprint === review.worktreeFingerprint
       ? []
       : ["Worktree changed after the last delivery review. Run delivery review again."];

@@ -11,6 +11,7 @@ import type { CandidateDraft, DeliveryCheckEvent } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
 import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
 import { runtimeProcessEnvironment } from "./runtime-binary.js";
+import { computeDeliveryContentFingerprint } from "./project-helpers.js";
 import { DesktopStateStore, reviewCheckLogPath } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 
@@ -2062,6 +2063,75 @@ test("concurrent acceptDelivery does not fail with diffText error when another t
   assert.equal(receiptB.finalDecision, "accepted");
   assert.equal((await service.getTask(readyA.id)).status, "accepted");
   assert.equal((await service.getTask(readyB.id)).status, "accepted");
+});
+
+test("delivery content fingerprints normalize renames and retain file type, mode, deletion and binary boundaries", async () => {
+  const repo = makeRepo();
+  const base = git(repo, "rev-parse", "HEAD").trim();
+  fs.renameSync(path.join(repo, "README.md"), path.join(repo, "renamed.md"));
+  writeFileSync(path.join(repo, "new.bin"), Buffer.from([0, 255, 1]));
+  const reviewed = await computeDeliveryContentFingerprint(repo, base);
+  git(repo, "add", ".");
+  assert.equal(await computeDeliveryContentFingerprint(repo, base), reviewed);
+
+  writeFileSync(path.join(repo, "new.bin"), Buffer.from([0, 255, 2]));
+  assert.notEqual(await computeDeliveryContentFingerprint(repo, base), reviewed);
+  writeFileSync(path.join(repo, "new.bin"), Buffer.from([0, 255, 1]));
+  fs.chmodSync(path.join(repo, "renamed.md"), 0o755);
+  assert.notEqual(await computeDeliveryContentFingerprint(repo, base), reviewed);
+  fs.chmodSync(path.join(repo, "renamed.md"), 0o644);
+  fs.unlinkSync(path.join(repo, "renamed.md"));
+  assert.notEqual(await computeDeliveryContentFingerprint(repo, base), reviewed);
+
+  fs.symlinkSync("new.bin", path.join(repo, "renamed.md"));
+  const link = await computeDeliveryContentFingerprint(repo, base);
+  fs.unlinkSync(path.join(repo, "renamed.md"));
+  writeFileSync(path.join(repo, "renamed.md"), "new.bin");
+  assert.notEqual(await computeDeliveryContentFingerprint(repo, base), link);
+});
+
+for (const action of ["stage", "commit", "amend"] as const) {
+  test(`delivery acceptance continues after ${action} without changing reviewed content`, async () => {
+    const repo = makeRepo();
+    const service = makeService();
+    const preflight = await service.selectRepository(repo);
+    const task = await service.createTask({ repoId: preflight.repoId, title: "Commit reviewed work", checkCommand: "printf checked" });
+    const ready = await service.confirmCtxInit(task.id);
+    writeFileSync(path.join(ready.worktreePath, "README.md"), "# updated\n");
+    writeFileSync(path.join(ready.worktreePath, "new.bin"), Buffer.from([0, 255, 1]));
+    const review = await service.runDeliveryReview(ready.id);
+    await service.recordProvisionalDecision(ready.id, "deliver");
+
+    git(ready.worktreePath, "add", ".");
+    if (action !== "stage") {
+      git(ready.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit",
+        ...(action === "amend" ? ["--amend"] : []), "-m", "Reviewed work");
+    }
+
+    const receipt = await service.acceptDelivery(ready.id);
+    assert.equal(receipt.finalDecision, "accepted");
+    assert.equal(receipt.checkExitCode, 0);
+    assert.equal(receipt.provisionalDecision, "deliver");
+    assert.notEqual(receipt.worktreeFingerprint, review.worktreeFingerprint);
+    assert.equal(receipt.changedFiles.find((file) => file.path === "new.bin")?.tracked, true);
+    assert.equal((await service.getTask(ready.id)).status, "accepted");
+  });
+}
+
+test("delivery acceptance rejects content edited and committed after review", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Changed commit", checkCommand: "printf ok" });
+  const ready = await service.confirmCtxInit(task.id);
+  writeFileSync(path.join(ready.worktreePath, "README.md"), "# reviewed\n");
+  await service.runDeliveryReview(ready.id);
+  writeFileSync(path.join(ready.worktreePath, "README.md"), "# unreviewed\n");
+  git(ready.worktreePath, "add", ".");
+  git(ready.worktreePath, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "Unreviewed edit");
+
+  await assert.rejects(() => service.acceptDelivery(ready.id, { skipCheck: true }), /changed after the last delivery review/i);
+  assert.equal((await service.getTask(ready.id)).status, "delivery_review");
 });
 
 test("delivery acceptance rejects changes made after the reviewed worktree fingerprint", async () => {

@@ -1,6 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
-import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, readlink, rename, rm, stat, writeFile } from "node:fs/promises";
 import fs from "node:fs";
 import path from "node:path";
 import { promisify } from "node:util";
@@ -447,6 +447,7 @@ export async function collectDeliverySnapshot(
   diffText: string;
   ctx: { impacts: DeliveryImpactCard[]; diagnostics: CtxDiagnosticCard[] };
   fingerprint: string;
+  contentFingerprint: string;
   stable: boolean;
 }> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -455,9 +456,10 @@ export async function collectDeliverySnapshot(
     const diffStat = await git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error));
     const diffText = await collectExactDiffText(worktreePath, baseHead, changedFiles);
     const ctx = await deliveryCtxState(worktreePath, allowMissingCtx);
+    const contentFingerprint = await computeDeliveryContentFingerprint(worktreePath, baseHead);
     const after = await computeWorktreeFingerprint(worktreePath, baseHead);
     if (before === after) {
-      return { changedFiles, diffStat, diffText, ctx, fingerprint: after, stable: true };
+      return { changedFiles, diffStat, diffText, ctx, fingerprint: after, contentFingerprint, stable: true };
     }
     if (attempt === 0) await new Promise((resolve) => setTimeout(resolve, 75));
   }
@@ -473,6 +475,7 @@ export async function collectDeliverySnapshot(
     ),
     ctx: await deliveryCtxState(worktreePath, allowMissingCtx),
     fingerprint,
+    contentFingerprint: await computeDeliveryContentFingerprint(worktreePath, baseHead),
     stable: false,
   };
 }
@@ -602,6 +605,30 @@ export function deliveryAcceptBlockers(
   const blockingImpacts = impacts.filter((impact) => impact.policy === "blocking");
   if (blockingImpacts.length > 0) blockers.push(`${blockingImpacts.length} blocking ctx impact(s) unresolved.`);
   return blockers;
+}
+
+// Compare delivered bytes and file modes independently of staging/commit state.
+// In particular, adding a previously untracked file must not change this hash.
+export async function computeDeliveryContentFingerprint(worktreePath: string, baseHead: string): Promise<string> {
+  const changed = await git(worktreePath, ["diff", "--name-only", "--no-renames", "-z", baseHead, "--"]);
+  const untracked = await git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  const paths = [...new Set(`${changed}\0${untracked}`.split("\0").filter(Boolean))].sort();
+  const hash = createHash("sha256");
+  hash.update(`base\0${baseHead}\0`);
+  for (const repoPath of paths) {
+    const absolute = path.join(worktreePath, repoPath);
+    const entry = await lstat(absolute).catch((error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return null;
+      throw error;
+    });
+    const kind = !entry ? "deleted" : entry.isSymbolicLink() ? "symlink" : entry.isFile() ? "file" : "other";
+    const contents = entry?.isSymbolicLink() ? await readlink(absolute)
+      : entry?.isFile() ? await readFile(absolute)
+      : entry?.isDirectory() ? await computeWorktreeFingerprint(absolute, (await git(absolute, ["rev-parse", "HEAD"])).trim()) : "";
+    const digest = createHash("sha256").update(contents).digest("hex");
+    hash.update(JSON.stringify([repoPath, kind, entry ? entry.mode & 0o111 : 0, digest]));
+  }
+  return `sha256:${hash.digest("hex")}`;
 }
 
 export async function computeWorktreeFingerprint(worktreePath: string, baseHead: string): Promise<string> {
