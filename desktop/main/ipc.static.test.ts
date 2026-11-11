@@ -69,7 +69,7 @@ test("queued task schedule changes stay behind validated IPC", () => {
 
 test("first-message edits require a trusted sender and validated text before the queued-task guard", () => {
   const handler = ipcSource.slice(ipcSource.indexOf("ipcMain.handle(DESKTOP_IPC.setTaskInitialMessage"));
-  assert.match(handler, /^ipcMain\.handle\(DESKTOP_IPC\.setTaskInitialMessage, async \(event, input: unknown\) => \{\s*assertTrustedSender\(event\);\s*const parsed = assertSetTaskInitialMessageInput\(input\);\s*return projectService\.setTaskInitialMessage\(parsed\.taskId, parsed\.initialMessage\);/);
+  assert.match(handler, /^ipcMain\.handle\(DESKTOP_IPC\.setTaskInitialMessage, async \(event, input: unknown\) => \{\s*assertTrustedSender\(event\);\s*const parsed = assertSetTaskInitialMessageInput\(input\);\s*await runService\.pauseTaskFollowups\(parsed\.taskId\);\s*return projectService\.setTaskInitialMessage\(parsed\.taskId, parsed\.initialMessage\);/);
   assert.match(ipcSource, /function assertSetTaskInitialMessageInput[\s\S]*?assertString\(input\.taskId, "taskId"\);\s*assertString\(input\.initialMessage, "initialMessage"\);/);
   assert.match(preloadSource, /setTaskInitialMessage: \(input: SetTaskInitialMessageInput\) => ipcRenderer\.invoke\(DESKTOP_IPC\.setTaskInitialMessage, input\)/);
 });

@@ -1,3 +1,4 @@
+import type { ManagerFollowup, UpdateManagerFollowupInput, FollowupPolicy } from "./manager-followups.js";
 export const EXPECTED_OPENCODE_VERSION = "1.18.32";
 
 export const MAX_IMAGE_ATTACHMENTS = 4;
@@ -101,6 +102,9 @@ export const DESKTOP_IPC = {
   revealProject: "ctx-desktop:project:reveal",
   removeProject: "ctx-desktop:project:remove",
   updateProjectAcceptCheck: "ctx-desktop:project:update-accept-check",
+  listManagerFollowups: "ctx-desktop:manager-followups:list",
+  updateManagerFollowup: "ctx-desktop:manager-followups:update",
+  managerFollowupsEvent: "ctx-desktop:manager-followups:event",
   updateProjectSupervisorMode: "ctx-desktop:project:update-supervisor-mode",
   listTasks: "ctx-desktop:task:list",
   createTask: "ctx-desktop:task:create",
@@ -216,7 +220,7 @@ export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh";
  * adapter owns decoding and classification; consumers should not inspect the
  * provider's raw payload again.
  */
-export type RuntimeErrorCategory = "provider" | "transport" | "auth" | "protocol" | "tool" | "unknown";
+export type RuntimeErrorCategory = "provider" | "transport" | "auth" | "protocol" | "tool" | "rate_limit" | "unknown";
 
 export interface RuntimeError {
   runtimeId: RuntimeId;
@@ -499,6 +503,9 @@ export interface DesktopApi {
   removeProject(repoId: string): Promise<void>;
   updateProjectAcceptCheck(input: UpdateProjectAcceptCheckInput): Promise<SavedProject>;
   updateProjectSupervisorMode(input: UpdateProjectSupervisorModeInput): Promise<SavedProject>;
+  listManagerFollowups(repoId: string): Promise<ManagerFollowup[]>;
+  updateManagerFollowup(input: UpdateManagerFollowupInput): Promise<ManagerFollowup>;
+  onManagerFollowupsEvent(listener: (items: ManagerFollowup[]) => void): () => void;
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
@@ -937,6 +944,7 @@ export interface SavedProject extends ProjectPreflight {
   acceptCheck: string;
   /** Maximum runtime for the acceptance check. */
   acceptCheckTimeoutMs: number;
+  managerFollowupMigrationNotice?: string;
   managerSupervisorMode?: ManagerSupervisorMode;
   managerSupervisorMaxConcurrent?: number;
   managerSupervisorTargetRunId?: string | null;
@@ -1743,6 +1751,8 @@ export interface ManagerDeskSendInput {
   discard?: boolean;
   source?: FollowupSource;
   actionClass?: SupervisorActionClass;
+  /** Main-process only. Never accepted from renderer. */
+  followupPolicy?: FollowupPolicy;
 }
 
 export interface TaskPermissionResponseInput {

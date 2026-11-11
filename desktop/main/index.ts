@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeImage, powerSaveBlocker, screen, session, Tray } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, powerMonitor, powerSaveBlocker, screen, session, Tray } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { DESKTOP_IPC } from "../shared/ipc.js";
@@ -350,6 +350,7 @@ app.whenReady().then(async () => {
     usageService: usage,
   });
   await runService.recoverAfterRestart();
+  powerMonitor.on("resume", () => { void runService?.wakeManagerFollowups().catch(console.error); });
   const workerSpeechProvider = new TransformersJsSpeechProvider({
     workerPath: path.join(import.meta.dirname, "speech-worker.js"),
     cacheDir: path.join(app.getPath("userData"), "speech-models"),

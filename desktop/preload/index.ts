@@ -1,3 +1,4 @@
+import type { ManagerFollowup, UpdateManagerFollowupInput } from "../shared/manager-followups.js";
 import { contextBridge, ipcRenderer } from "electron";
 import {
   type AnswerMemoryInterviewInput,
@@ -133,6 +134,13 @@ const api: DesktopApi = Object.freeze({
   revealProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.revealProject, repoId),
   removeProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.removeProject, repoId),
   updateProjectAcceptCheck: (input: UpdateProjectAcceptCheckInput) => ipcRenderer.invoke(DESKTOP_IPC.updateProjectAcceptCheck, input),
+  listManagerFollowups: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listManagerFollowups, repoId),
+  updateManagerFollowup: (input: UpdateManagerFollowupInput) => ipcRenderer.invoke(DESKTOP_IPC.updateManagerFollowup, input),
+  onManagerFollowupsEvent: (listener: (items: ManagerFollowup[]) => void) => {
+    const wrapped = (_event: Electron.IpcRendererEvent, items: ManagerFollowup[]) => listener(items);
+    ipcRenderer.on(DESKTOP_IPC.managerFollowupsEvent, wrapped);
+    return () => ipcRenderer.removeListener(DESKTOP_IPC.managerFollowupsEvent, wrapped);
+  },
   updateProjectSupervisorMode: (input: UpdateProjectSupervisorModeInput) => ipcRenderer.invoke(DESKTOP_IPC.updateProjectSupervisorMode, input),
   listTasks: () => ipcRenderer.invoke(DESKTOP_IPC.listTasks),
   createTask: (input: CreateTaskInput) => ipcRenderer.invoke(DESKTOP_IPC.createTask, input),

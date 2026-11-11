@@ -1,3 +1,5 @@
+import { managerFollowupTools } from "./manager-followup-tools.js";
+import type { FollowupPolicy, ManagerFollowup, CreateManagerFollowupInput, UpdateManagerFollowupInput } from "../shared/manager-followups.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -278,6 +280,8 @@ interface ActiveRun {
     request: TaskPermissionRequest;
     previousTaskStatus?: TaskStatus;
   }>;
+  currentHumanMessage?: { id: string; text: string } | undefined;
+  currentFollowupPolicy?: FollowupPolicy | undefined;
   currentTurnSource?: FollowupSource | undefined;
   currentTurnActionClass?: SupervisorActionClass | undefined;
   /** Main lane only: offset into outputText already scanned for @mentions. */
@@ -292,6 +296,7 @@ interface HandoffSummaryRequest {
 }
 
 interface QueuedFollowup {
+  followupPolicy?: FollowupPolicy | undefined;
   id: string;
   message: string;
   attachments: ImageAttachmentInput[];
@@ -375,17 +380,33 @@ export class TaskRunService {
     this.screenshotBackend = options.screenshotBackend ?? electronScreenshotBackend;
     this.nowMs = options.nowMs ?? (() => Date.now());
     this.supervisor = new BoardSupervisor({
-      projectService: this.projectService,
+      store,
+      nowMs: this.nowMs,
       runner: {
+        lastTaskActivity: async (taskId) => {
+          const main = (await this.workflowService.listTaskAgentRuns(taskId)).filter((r) => r.lane === "main").at(-1);
+          if (!main) return null;
+          const records = await this.eventStore.list(main.id);
+          return records.filter((r) => r.kind === "text" || r.kind === "tool").at(-1)?.createdAt ?? main.startedAt;
+        },
+        checkGeminiUsage: async () => {
+          if (!this.usageService) return { summary: "未配置额度读取，继续观察任务终态。", maybeAvailable: false };
+          const usage = await this.usageService.refreshProvider("gemini");
+          return {
+            summary: `Gemini 额度来源：${usage.source ?? "不可用"}，状态：${usage.status}。${usage.source === "local" ? "本地重读不能证明恢复。" : "额度读数不能证明原运行会话可安全续跑。"}`,
+            maybeAvailable: usage.status === "ready" && !usage.stale && usage.source !== null && usage.source !== "local"
+              && usage.windows.length > 0 && usage.windows.every((window) => window.usedPercent !== null && window.usedPercent < 100),
+          };
+        },
         isDeskBusy: (repoId) => this.isDeskBusy(repoId),
         sendSupervisorDesk: (input) => this.sendManagerDesk({
           repoId: input.repoId,
           message: input.message,
           source: "manager-supervisor",
           actionClass: input.actionClass,
+          followupPolicy: input.policy,
           ...(input.targetRunId ? { runId: input.targetRunId } : {}),
         }),
-        listTaskAgentRuns: (taskId) => this.workflowService.listTaskAgentRuns(taskId),
       },
     });
     this.workflowService.subscribe((event) => {
@@ -413,8 +434,38 @@ export class TaskRunService {
     this.supervisor.notifyRepoChanged(repoId);
   }
 
-  getSupervisorState(repoId: string) {
-    return this.supervisor.getState(repoId);
+  listManagerFollowups(repoId?: string) { return this.supervisor.list(repoId); }
+  subscribeManagerFollowups(listener: (items: ManagerFollowup[]) => void) { return this.supervisor.subscribe(listener); }
+  async updateManagerFollowup(input: UpdateManagerFollowupInput) {
+    const record = (await this.supervisor.list()).find((r) => r.id === input.id);
+    if (record) this.invalidateManagerInstruction(record.repoId);
+    return this.supervisor.update(input);
+  }
+  private invalidateManagerInstruction(repoId: string): void {
+    const live = this.liveMain(deskTaskId(repoId));
+    if (live) live.currentHumanMessage = undefined;
+  }
+  async pauseTaskFollowups(taskId: string): Promise<void> {
+    const task = await this.projectService.getTask(taskId);
+    const managed = (await this.supervisor.list(task.repoId)).some((r) => ["active", "paused"].includes(r.state) && r.tasks.some((t) => t.taskId === taskId));
+    if (!managed) return;
+    this.invalidateManagerInstruction(task.repoId);
+    await this.supervisor.suspend(task.repoId, task.id);
+  }
+  wakeManagerFollowups() { return this.supervisor.wake(); }
+  private humanFollowupSource(active: ActiveRun): ManagerFollowup["source"] {
+    if (!isDeskTaskId(active.taskId) || !active.currentHumanMessage || active.currentTurnSource === "manager-supervisor") throw new Error("A current human Manager message is required; background turns cannot grant authority.");
+    return { runId: active.runId, messageId: active.currentHumanMessage.id, text: active.currentHumanMessage.text };
+  }
+  private async createManagerFollowup(context: ToolContext, input: CreateManagerFollowupInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const source = this.humanFollowupSource(active);
+    return JSON.stringify(await this.supervisor.create(await this.repoIdForRun(active.taskId), input, source, active.target, () => active.currentHumanMessage?.id === source.messageId));
+  }
+  private async updateManagerFollowupFromTool(context: ToolContext, input: UpdateManagerFollowupInput): Promise<string> {
+    const active = this.activeForTool(context);
+    const source = this.humanFollowupSource(active);
+    return JSON.stringify(await this.supervisor.update(input, await this.repoIdForRun(active.taskId), source, active.target, () => active.currentHumanMessage?.id === source.messageId));
   }
 
   async reconcileSupervisor(repoId: string): Promise<void> {
@@ -433,7 +484,6 @@ export class TaskRunService {
       const repoId = repoIdFromDeskTaskId(event.taskId);
       if (!repoId) return;
       if (["idle", "failed", "stopped", "needs_attention"].includes(event.agentRun.status)) {
-        this.supervisor.notifyDeskStatus(repoId, event.agentRun);
         void this.supervisor.reconcile(repoId);
       }
       return;
@@ -1496,6 +1546,30 @@ export class TaskRunService {
     }
     const liveMain = this.liveMain(task.id);
     const wakeIdle = Boolean(liveMain?.sessionIdle && !liveMain.idleHandling && !liveMain.sendingFollowup);
+    if (active.currentFollowupPolicy) {
+      await this.supervisor.assertAuthorized(active.currentFollowupPolicy, task.id, "message_task_owner");
+      // No queued background commands and no fresh fallback. The existing idle owner is the entire execution surface.
+      if (!liveMain?.sessionIdle || liveMain.idleHandling || liveMain.sendingFollowup || !liveMain.sessionId
+        || this.sessionRuntimeDiffers(liveMain, task) || this.sessionAccessModeDiffers(liveMain, task)) throw new Error("Original owner session is unavailable or busy; review before continuing. No replacement session was created.");
+      const policy = active.currentFollowupPolicy;
+      const messageId = `manager_${policy.actionId}`;
+      await this.recordAndEmit(liveMain, { taskId: task.id, kind: "followup", messageId, message: input.message, attachments: [], status: "queued", source: "manager-intervention" });
+      await this.supervisor.assertAuthorized(policy, task.id, "message_task_owner");
+      if (!this.isCurrentActive(liveMain) || !liveMain.sessionIdle || liveMain.pendingFollowups.length) throw new Error("Owner session changed before dispatch.");
+      liveMain.sessionIdle = false;
+      try {
+        await this.workflowService.updateAgentRun(liveMain.runId, { status: "running", issue: null, completedAt: null });
+        await this.supervisor.assertAuthorized(policy, task.id, "message_task_owner", true);
+        if (!this.isCurrentActive(liveMain) || liveMain.stopping) throw new Error("Owner session stopped before dispatch.");
+        await liveMain.service.prompt(liveMain.sessionId, ownerFollowupPromptText({ message: input.message, source: "manager-intervention" }), undefined, liveMain.target.model ?? undefined);
+        await this.recordAndEmit(liveMain, { taskId: task.id, kind: "followup", messageId, message: input.message, attachments: [], status: "sent", source: "manager-intervention" });
+        await this.supervisor.result(policy, `已向 ${task.title} 的原会话发送一次修正`);
+      } catch (e) {
+        await this.supervisor.finishTurn(policy, errorMessage(e));
+        throw e;
+      }
+      return JSON.stringify({ taskId: task.id, status: "sent" });
+    }
     await this.sendFollowup({
       taskId: task.id,
       message: input.message,
@@ -1664,6 +1738,7 @@ export class TaskRunService {
       throw new Error("Stop or finish the active Agent Run before retrying.");
     }
     const task = await this.projectService.getTask(previous.taskId);
+    await this.pauseTaskFollowups(task.id);
     if (task.status === "accepted" || task.status === "abandoned") {
       throw new Error(`Task is ${task.status} and cannot be retried.`);
     }
@@ -1810,18 +1885,18 @@ export class TaskRunService {
     for (const task of tasks) this.scheduleTask(task);
   }
 
-  async runTask(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
+  async runTask(taskId: string, attachments: ImageAttachmentInput[] = [], beforeStart?: () => Promise<void>): Promise<TaskRunResult> {
     const inFlight = this.startingTaskPromises.get(taskId);
     if (inFlight) return inFlight;
     this.clearScheduledTask(taskId);
-    const request = this.startTaskRun(taskId, attachments).finally(() => {
+    const request = this.startTaskRun(taskId, attachments, beforeStart).finally(() => {
       if (this.startingTaskPromises.get(taskId) === request) this.startingTaskPromises.delete(taskId);
     });
     this.startingTaskPromises.set(taskId, request);
     return request;
   }
 
-  private async startTaskRun(taskId: string, attachments: ImageAttachmentInput[] = []): Promise<TaskRunResult> {
+  private async startTaskRun(taskId: string, attachments: ImageAttachmentInput[] = [], beforeStart?: () => Promise<void>): Promise<TaskRunResult> {
     const existing = this.liveMain(taskId);
     const task = await this.projectService.getTask(taskId);
     if (task.status === "accepted" || task.status === "abandoned") throw new Error(`Task is ${task.status} and cannot be started again.`);
@@ -1831,6 +1906,7 @@ export class TaskRunService {
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
       throw new Error(`Task must be ready_to_run or needs_attention before starting an agent; found ${task.status}.`);
     }
+    await beforeStart?.();
     const currentTask = task.status === "ready_to_run" && typeof this.projectService.rebaseTaskWorktree === "function"
       ? await this.projectService.rebaseTaskWorktree(taskId)
       : task;
@@ -1844,11 +1920,12 @@ export class TaskRunService {
     const result = await this.executeAgentRun(
       run,
       prepared,
-      "Complete this task within the Agent contract above.",
+      ["Initial human task request:", currentTask.initialMessage ?? currentTask.title, "", "Complete this task within the Agent contract above."].join("\n"),
       null,
       null,
       null,
       [...pendingInitial, ...attachments],
+      beforeStart,
     );
     await this.projectService.setTaskPendingInitialAttachments(taskId, []);
     await this.persistTaskConversation(run, result.sessionId);
@@ -1909,6 +1986,9 @@ export class TaskRunService {
       if (attachments.length > 0) throw new Error("Direct @ messages cannot include image attachments.");
       await this.sendMentionFollowup(input.taskId, message, mentions);
       return;
+    }
+    if (input.source !== "manager-intervention") {
+      await this.pauseTaskFollowups(input.taskId);
     }
     const followup: QueuedFollowup = {
       id: `followup_${randomBytes(6).toString("hex")}`,
@@ -2075,7 +2155,17 @@ export class TaskRunService {
       throw new Error("The queued follow-up could not be discarded.");
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
+    if (input.source !== "manager-supervisor") {
+      const current = this.liveMain(deskId);
+      if (current) current.currentHumanMessage = undefined;
+      await this.supervisor.suspend(repoId);
+    }
+    else {
+      if (!input.followupPolicy || !input.runId) throw new Error("A persisted follow-up and bound Manager session are required.");
+      await this.supervisor.assertAuthorized(input.followupPolicy, input.followupPolicy.taskId, "inspect_task");
+    }
     const live = this.liveMain(deskId);
+    if (input.source === "manager-supervisor" && live && (live.runId !== input.runId || this.isDeskBusy(repoId))) throw new Error("Manager conversation is busy or a different conversation is selected.");
     const targetRunId = input.runId ?? (live ? live.runId : null);
     // A follow-up targets the selected conversation. When a different run is
     // selected, or when switching Agent runtimes, the live one is released
@@ -2096,18 +2186,19 @@ export class TaskRunService {
           live.target = resolveInventoryRuntimeTarget(input.runtimeTarget, await this.runtimeFactory.inspectAll());
           await this.workflowService.updateAgentRun(live.runId, { runtimeTarget: live.target });
         }
-        return this.sendDeskFollowup(live, message, attachments, input.source, input.actionClass);
+        return this.sendDeskFollowup(live, message, attachments, input.source, input.actionClass, input.followupPolicy);
       }
       const run = await this.workflowService.getAgentRun(targetRunId).catch(() => null);
       if (run) {
         if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
         if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
-        return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null, input.source, input.actionClass);
+        return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null, input.source, input.actionClass, input.followupPolicy);
       }
       if (input.source !== "manager-supervisor") {
         throw new Error(`The selected Manager conversation ${targetRunId} could not be found.`);
       }
     }
+    if (input.source === "manager-supervisor") throw new Error("Bound Manager session is missing; rebind explicitly before continuing.");
     const inventory = await this.runtimeFactory.inspectAll();
     const prepared = await this.agentService.prepareDeskRun({
       repoId,
@@ -2137,14 +2228,17 @@ export class TaskRunService {
     attachments: ImageAttachmentInput[],
     source?: FollowupSource,
     actionClass?: SupervisorActionClass,
+    followupPolicy?: FollowupPolicy,
   ): Promise<AgentRun> {
     if (!active.sessionId) throw new Error("Agent session is not ready.");
+    if (followupPolicy && (!active.sessionIdle || active.pendingFollowups.length || active.sendingFollowup)) throw new Error("Manager is busy; background actions are not queued.");
     const followup: QueuedFollowup = {
       id: `followup_${randomBytes(6).toString("hex")}`,
       message,
       attachments,
       ...(source !== undefined ? { source } : {}),
       ...(actionClass !== undefined ? { actionClass } : {}),
+      ...(followupPolicy ? { followupPolicy } : {}),
     };
     active.pendingFollowups.push(followup);
     await this.recordAndEmit(active, {
@@ -2161,6 +2255,8 @@ export class TaskRunService {
   }
 
   async releaseManagerDesk(repoId: string): Promise<AgentRun | null> {
+    this.invalidateManagerInstruction(repoId);
+    await this.supervisor.suspend(repoId);
     const deskId = deskTaskId(repoId);
     const actives = this.livesForTask(deskId);
     if (actives.length === 0) {
@@ -2185,6 +2281,8 @@ export class TaskRunService {
   }
 
   async stopManagerDesk(repoId: string): Promise<AgentRun | null> {
+    this.invalidateManagerInstruction(repoId);
+    await this.supervisor.suspend(repoId);
     const deskId = deskTaskId(repoId);
     const actives = this.livesForTask(deskId);
     if (actives.length === 0) {
@@ -2216,6 +2314,7 @@ export class TaskRunService {
     if (active && runtimeChanged && !active.sessionIdle) {
       throw new Error("Wait for the Agent to finish this turn before switching runtimes.");
     }
+    await this.pauseTaskFollowups(input.taskId);
     const updated = await this.projectService.setTaskRuntimeSelection(input.taskId, input.runtimeSelection);
     if (active && !runtimeChanged) active.target = nextTarget;
     return updated;
@@ -2374,6 +2473,7 @@ export class TaskRunService {
   }
 
   async stopTask(taskId: string): Promise<TaskRecord> {
+    await this.pauseTaskFollowups(taskId);
     await this.dockPair(taskId, "Task was stopped.");
     const actives = this.livesForTask(taskId);
     // Idempotent: no live session means the process is already gone.
@@ -2628,15 +2728,11 @@ export class TaskRunService {
   async recoverAfterRestart(): Promise<void> {
     await this.workflowService.recoverInterruptedRuns();
     await this.recoverScheduledTasks();
-    const projects = await this.projectService.listProjects().catch(() => []);
-    for (const project of projects) {
-      if (project.managerSupervisorMode === "review_and_continue") {
-        void this.supervisor.reconcile(project.repoId);
-      }
-    }
+    await this.supervisor.recover();
   }
 
   async shutdown(): Promise<void> {
+    this.supervisor.stop();
     for (const timer of this.scheduledTimers.values()) clearTimeout(timer);
     this.scheduledTimers.clear();
     const actives = [...this.activeRuns.values()];
@@ -2709,6 +2805,7 @@ export class TaskRunService {
     repositorySnapshot: CapturedDeliverySnapshot | null,
     visibleFollowup: QueuedFollowup | null = null,
     initialAttachments: ImageAttachmentInput[] = [],
+    beforeStart?: () => Promise<void>,
   ): Promise<TaskRunResult> {
     if (run.lane === "member") {
       if (run.agent.workspaceMode === "read_write" && this.writableMemberLive(run.taskId)) {
@@ -2773,6 +2870,7 @@ export class TaskRunService {
     try {
       await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
       await this.attachToolSession(active);
+      await beforeStart?.();
       await service.start({
         cwd: prepared.task.worktreePath,
         accessMode: run.effectiveAccessMode,
@@ -2780,6 +2878,7 @@ export class TaskRunService {
         target: run.runtimeTarget,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
+      await beforeStart?.();
       const sessionId = await service.createSession(prepared.task.title.split(/\r?\n/, 1)[0]?.slice(0, 120) || "ctx task");
       active.sessionId = sessionId;
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
@@ -2809,6 +2908,7 @@ export class TaskRunService {
         });
       }
       this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments.length > 0);
+      await beforeStart?.();
       await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments);
       return { task, sessionId, runId: run.id, agentId: run.agent.agentId };
     } catch (error) {
@@ -2878,6 +2978,8 @@ export class TaskRunService {
       active.sessionId = sessionId;
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       await this.recordAndEmit(active, { taskId: run.taskId, kind: "status", status: "running", message: `${run.agent.name} started with ${runtimeLabel(run.runtimeTarget)}.` });
+      active.currentHumanMessage = !visibleFollowup.source || visibleFollowup.source === "followup" ? { id: visibleFollowup.id, text: visibleFollowup.message } : undefined;
+      active.currentFollowupPolicy = visibleFollowup.followupPolicy;
       active.currentTurnSource = visibleFollowup.source ?? "followup";
       active.currentTurnActionClass = visibleFollowup.actionClass;
       await this.recordAndEmit(active, {
@@ -2910,6 +3012,7 @@ export class TaskRunService {
     runtimeOverride?: RuntimeTarget | null,
     source?: FollowupSource,
     actionClass?: SupervisorActionClass,
+    followupPolicy?: FollowupPolicy,
   ): Promise<AgentRun> {
     const deskId = run.taskId;
     this.assertLaneFree(deskId, "main");
@@ -2983,6 +3086,7 @@ export class TaskRunService {
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
       const rejoined = !switchedRuntime && await this.tryResumeSession(service, run.sessionId, target);
+      if (!rejoined && source === "manager-supervisor") throw new Error("Original Manager session cannot resume; no replacement session was created.");
       if (!rejoined && !switchedRuntime) {
         continuityBrief = await this.transcriptExcerpt(run.id);
       }
@@ -2999,18 +3103,22 @@ export class TaskRunService {
             ? `Switched from ${runtimeIdLabel(previousTarget.runtimeId)} to ${runtimeLabel(target)}.`
             : `Restarted the Manager conversation with ${runtimeLabel(target)} from the recorded transcript.`,
       });
+      const messageId = `followup_${randomBytes(6).toString("hex")}`;
+      active.currentHumanMessage = !source || source === "followup" ? { id: messageId, text: message } : undefined;
+      active.currentFollowupPolicy = followupPolicy;
       active.currentTurnSource = source ?? "followup";
       active.currentTurnActionClass = actionClass;
       await this.recordAndEmit(active, {
         taskId: deskId,
         kind: "followup",
-        messageId: `followup_${randomBytes(6).toString("hex")}`,
+        messageId,
         message,
         attachments: await this.attachmentMetadata(attachments),
         status: "sent",
         source: source ?? "followup",
       });
       if (rejoined) {
+        if (followupPolicy) await this.supervisor.assertAuthorized(followupPolicy, followupPolicy.taskId, "inspect_task");
         this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
         await service.prompt(sessionId, message, undefined, active.target.model ?? undefined, attachments);
       } else {
@@ -3208,8 +3316,6 @@ export class TaskRunService {
         await this.recordAndEmit(active, { ...identity, kind: "idle", sessionId: event.sessionId });
         if (await this.dispatchNextFollowup(active)) return;
         if (isDeskTaskId(active.taskId)) {
-          active.currentTurnSource = undefined;
-          active.currentTurnActionClass = undefined;
           await this.completeDeskIdle(active);
           return;
         }
@@ -3249,6 +3355,10 @@ export class TaskRunService {
         if (!active.stopping) await this.failActiveRun(active, error);
       } finally {
         active.idleHandling = false;
+        if (isDeskTaskId(active.taskId)) {
+          const repoId = repoIdFromDeskTaskId(active.taskId);
+          if (repoId) this.supervisor.notifyRepoChanged(repoId);
+        }
       }
       return;
     }
@@ -3269,7 +3379,7 @@ export class TaskRunService {
       // A live server that reports a provider/channel failure can be retried on
       // the same session; a crashed runtime cannot.
       if (event.kind === "error") {
-        if (await this.retryOrFailActiveRun(active, failure)) return;
+        if (event.runtimeError?.category !== "rate_limit" && await this.retryOrFailActiveRun(active, failure)) return;
       }
       await this.failActiveRun(active, failure, event.kind === "error" ? event.runtimeError : undefined);
       return;
@@ -3319,7 +3429,7 @@ export class TaskRunService {
   /** True when a transport/provider failure was scheduled for a bounded automatic
    *  reconnect; false means the caller must fail the run. */
   private async retryOrFailActiveRun(active: ActiveRun, message: string): Promise<boolean> {
-    if (active.stopping || !this.isCurrentActive(active)) return false;
+    if (active.stopping || active.currentFollowupPolicy || !this.isCurrentActive(active)) return false;
     if (!isTransportFailure(message)) return false;
     const state = active.reconnect;
     const turn = state?.turnPrompt;
@@ -3382,6 +3492,9 @@ export class TaskRunService {
 
   private async completeDeskIdle(active: ActiveRun): Promise<void> {
     if (!this.isCurrentActive(active) || active.stopping) return;
+    if (active.currentFollowupPolicy) await this.supervisor.finishTurn(active.currentFollowupPolicy, active.currentTurnText?.trim() ? `Manager 未执行自动动作，给出的说明：${active.currentTurnText.trim().slice(0, 1200)}` : undefined);
+    active.currentFollowupPolicy = undefined;
+    active.currentHumanMessage = undefined;
     active.currentTurnSource = undefined;
     active.currentTurnActionClass = undefined;
     if (await this.dispatchNextFollowup(active)) return;
@@ -3551,6 +3664,8 @@ export class TaskRunService {
         this.pairDeliveredThisTurn.delete(active.taskId);
       }
     }
+    active.currentHumanMessage = isDeskTaskId(active.taskId) && (!followup.source || followup.source === "followup") ? { id: followup.id, text: followup.message } : undefined;
+    active.currentFollowupPolicy = followup.followupPolicy;
     active.currentTurnSource = followup.source ?? "followup";
     active.currentTurnActionClass = followup.actionClass;
     try {
@@ -3578,6 +3693,7 @@ export class TaskRunService {
       const userPrompt = ownerFollowupPromptText(followup);
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, followup.id);
+      if (followup.followupPolicy) await this.supervisor.assertAuthorized(followup.followupPolicy, followup.followupPolicy.taskId, "inspect_task");
       this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
       await active.service.prompt(
         active.sessionId,
@@ -4468,6 +4584,7 @@ ${message}`;
   }
 
   private async failActiveRun(active: ActiveRun, error: unknown, runtimeError = runtimeErrorFromUnknown(error)): Promise<void> {
+    if (active.currentFollowupPolicy) await this.supervisor.finishTurn(active.currentFollowupPolicy, errorMessage(error));
     if (!this.isCurrentActive(active) || active.stopping) return;
     active.stopping = true;
     const message = runtimeError?.message ?? errorMessage(error);
@@ -4484,6 +4601,11 @@ ${message}`;
     if (active.lane === "member") {
       await this.closeMemberAssignment(active.taskId, active.runId, "failed", message);
       await this.handleMemberAssignmentFailure(active.taskId, message, active.agentId);
+      return;
+    }
+    if (active.lane === "main" && (runtimeError?.category === "rate_limit" || /429|rate.?limit|resource.?exhausted|quota.*exhaust/i.test(message))) {
+      await this.projectService.setTaskStatus(active.taskId, "needs_attention", message);
+      await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "needs_attention", message });
       return;
     }
     if (active.lane === "main") {
@@ -4572,6 +4694,11 @@ ${message}`;
         deleteClaimTool((input, ctx) => this.executeDeleteClaim(ctx, input)),
       ]),
       ...(desk ? [
+        ...managerFollowupTools({
+          create: (input, ctx) => this.createManagerFollowup(ctx, input),
+          update: (input, ctx) => this.updateManagerFollowupFromTool(ctx, input),
+          list: async (ctx) => JSON.stringify(await this.supervisor.list(await this.repoIdForRun(ctx.taskId))),
+        }),
         readTaskTranscriptTool((input, ctx) => this.executeReadTaskTranscript(ctx, input)),
         messageTaskOwnerTool((input, ctx) => this.executeMessageTaskOwner(ctx, input)),
         mentionTaskAgentTool((input, ctx) => this.executeMentionTaskAgent(ctx, input)),
@@ -4606,13 +4733,18 @@ ${message}`;
       context,
       tools,
       approve: (request) => this.approveToolCall(active, request),
-      authorize: (toolName) => this.authorizeToolCall(active, toolName),
+      authorize: (toolName, args) => this.authorizeToolCall(active, toolName, args),
       ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
     });
   }
 
-  private authorizeToolCall(active: ActiveRun, toolName: string): { allowed: boolean; reason?: string } {
-    if (active.currentTurnSource === "manager-supervisor") {
+  private async authorizeToolCall(active: ActiveRun, toolName: string, args: unknown): Promise<{ allowed: boolean; reason?: string }> {
+    if (isDeskTaskId(active.taskId) && !active.currentHumanMessage && !active.currentFollowupPolicy) return { allowed: false, reason: "The Manager turn has ended; wait for a new human message or authorized follow-up." };
+    if (active.currentFollowupPolicy || active.currentTurnSource === "manager-supervisor") {
+      const p = active.currentFollowupPolicy;
+      if (!p) return { allowed: false, reason: "Missing persistent follow-up policy." };
+      try { await this.supervisor.assertAuthorized(p, (args as { taskId?: string })?.taskId ?? "", toolName); }
+      catch (e) { return { allowed: false, reason: errorMessage(e) }; }
       const actionClass = active.currentTurnActionClass;
       if (!actionClass) {
         return { allowed: false, reason: `Tool "${toolName}" is not permitted during a Manager Supervisor turn without an action class.` };
@@ -5145,7 +5277,10 @@ ${message}`;
     if (task.status !== "ready_to_run" && task.status !== "needs_attention") {
       throw new Error(`Task must be ready_to_run or needs_attention before starting; found ${task.status}.`);
     }
-    await this.runTask(task.id);
+    if (active.currentFollowupPolicy) await this.supervisor.assertAuthorized(active.currentFollowupPolicy, task.id, "start_task");
+    const policy = active.currentFollowupPolicy;
+    await this.runTask(task.id, [], policy ? () => this.supervisor.assertAuthorized(policy, task.id, "start_task", true) : undefined);
+    if (active.currentFollowupPolicy) await this.supervisor.result(active.currentFollowupPolicy, `已启动 ${task.title}`);
     this.supervisor.notifyRepoChanged(task.repoId);
     await this.recordAndEmit(active, {
       taskId: active.taskId,
@@ -5201,25 +5336,11 @@ ${message}`;
   }
 
   private async executeSetSupervisorMode(context: ToolContext, input: SetSupervisorModeToolInput): Promise<string> {
-    const active = this.activeForTool(context);
-    const repoId = await this.repoIdForRun(active.taskId);
-    // Same validated write as the UI toggle's IPC path: mode enum, known repo,
-    // maxConcurrent clamped to 1-16, binding cleared when mode is off. Enabling
-    // binds supervision to this desk conversation so it survives desk recycling
-    // and restarts instead of opening a blank one.
-    const targetRunId = input.mode === "review_and_continue" ? active.runId : null;
-    const project = await this.projectService.updateProjectSupervisorMode(repoId, input.mode, input.maxConcurrent, targetRunId);
-    this.supervisor.notifyRepoChanged(repoId);
-    const state = input.mode === "review_and_continue"
-      ? `enabled (review_and_continue, max ${project.managerSupervisorMaxConcurrent ?? 1} concurrent)`
-      : "disabled";
-    await this.recordAndEmit(active, {
-      taskId: active.taskId,
-      kind: "status",
-      status: "running",
-      message: `Manager Supervisor ${state} for this project.`,
-    });
-    return `Manager Supervisor is now ${state} for project "${project.name}". It uses the same validated setting as the UI toggle and does not change this task.`;
+    const repoId = await this.repoIdForRun(this.activeForTool(context).taskId);
+    if (input.mode !== "off") throw new Error("Use create_manager_followup with explicit task scope and current human instruction. Legacy supervision no longer starts automatic actions.");
+    await this.supervisor.suspend(repoId);
+    await this.projectService.updateProjectSupervisorMode(repoId, "off");
+    return "Follow-ups paused; no new automatic actions will be dispatched.";
   }
 
   private async executeAbortToolCall(context: ToolContext, input: AbortToolCallToolInput): Promise<string> {

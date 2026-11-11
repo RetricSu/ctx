@@ -6,60 +6,56 @@ import path from "node:path";
 import test from "node:test";
 import { initializeProject } from "../../src/core.js";
 import { deskTaskId, type OpenCodeModelRef, type RuntimeTarget } from "../shared/ipc.js";
+import type { ManagerFollowup } from "../shared/manager-followups.js";
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
 import { TaskRunService } from "./run-service.js";
-
 class FakeOpenCodeRun {
   starts: StartOptions[] = [];
-  prompts: Array<{ sessionId: string; prompt: string; system?: string }> = [];
+  prompts: Array<{
+    sessionId: string;
+    prompt: string;
+    system?: string;
+  }> = [];
   sessions: string[] = [];
   resumes: string[] = [];
   promptHook: ((sessionId: string, prompt: string) => void | Promise<void>) | null = null;
   resumeSession?: (sessionId: string) => Promise<void>;
   private listeners = new Set<(event: OpenCodeServiceEvent) => void>();
   private sessionCount = 0;
-
   subscribe(listener: (event: OpenCodeServiceEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
   }
-
   async start(options: StartOptions): Promise<void> {
     this.starts.push(options);
   }
-
   async createSession(): Promise<string> {
     this.sessionCount += 1;
     const sessionId = `session-${this.sessionCount}`;
     this.sessions.push(sessionId);
     return sessionId;
   }
-
   async prompt(sessionId: string, prompt: string, system?: string, _model?: OpenCodeModelRef): Promise<void> {
     this.prompts.push({ sessionId, prompt, ...(system ? { system } : {}) });
     await this.promptHook?.(sessionId, prompt);
   }
-
   async abort(): Promise<boolean> {
     return true;
   }
-
-  async stop(): Promise<void> {}
-
+  async stop(): Promise<void> { }
   emit(event: OpenCodeServiceEvent): void {
-    for (const listener of this.listeners) listener(event);
+    for (const listener of this.listeners)
+      listener(event);
   }
 }
-
 const DEFAULT_TARGET: RuntimeTarget = {
   runtimeId: "opencode",
   profileId: null,
   model: null,
   reasoningEffort: null,
 };
-
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-repo-"));
   git(repo, "init");
@@ -69,7 +65,6 @@ function makeRepo(): string {
   git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "init");
   return repo;
 }
-
 function git(repo: string, ...args: string[]): string {
   return execFileSync("git", args, {
     cwd: repo,
@@ -77,7 +72,6 @@ function git(repo: string, ...args: string[]): string {
     stdio: ["ignore", "pipe", "pipe"],
   });
 }
-
 function deterministicIds(): () => string {
   let index = 0;
   return () => {
@@ -85,7 +79,6 @@ function deterministicIds(): () => string {
     return `sup${index}`;
   };
 }
-
 // Integration waits here poll real git-backed state; on a loaded machine a
 // delivery review or worktree creation can take tens of seconds. The budget
 // only bounds failure reporting — passing runs return as soon as the
@@ -93,12 +86,12 @@ function deterministicIds(): () => string {
 async function waitFor(predicate: () => boolean | Promise<boolean>, timeoutMs = 60000): Promise<void> {
   const start = Date.now();
   while (Date.now() - start < timeoutMs) {
-    if (await predicate()) return;
+    if (await predicate())
+      return;
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
   assert.fail("condition was not met within timeout");
 }
-
 function fakeRuntimeDescriptor(id: RuntimeTarget["runtimeId"], label: string) {
   return {
     id,
@@ -112,7 +105,6 @@ function fakeRuntimeDescriptor(id: RuntimeTarget["runtimeId"], label: string) {
     profiles: [{ id: "", label: "Default", isDefault: true }],
   };
 }
-
 function fakeRuntimeFactory(creator: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     async inspectAll() {
@@ -123,500 +115,231 @@ function fakeRuntimeFactory(creator: () => FakeOpenCodeRun): AgentRuntimeFactory
     },
   };
 }
-
-test("supervisor off means zero Manager calls", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-off-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
+async function setupFollowup() {
+  const repo = makeRepo(), stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-manager-followup-"));
+  const project = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await project.selectRepository(repo);
   const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // Create a task and run it
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Construction task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const workerService = services[0]!;
-  workerService.emit({ kind: "idle", sessionId: workerService.sessions[0]! });
-
-  // Task enters delivery_review
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  // Mode is off by default: no desk service or prompts are created
-  assert.equal(services.length, 1);
-  const deskRuns = await runService.listTaskAgentRuns(deskTaskId(preflight.repoId));
-  assert.equal(deskRuns.length, 0);
-
-  await runService.shutdown();
-});
-
-test("supervisor delivery review: Manager accepts delivery", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-accept-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // Create and run task
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Feature work", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[0]!;
-  worker.emit({ kind: "text", sessionId: worker.sessions[0]!, text: "done code", delta: "done code" });
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  // Supervisor should wake Manager desk
-  await waitFor(() => services.length >= 2 && services[1]!.prompts.length >= 1);
-  const manager = services[1]!;
-  assert.match(manager.prompts[0]!.prompt, /\[Manager Supervisor\]/);
-  assert.match(manager.prompts[0]!.prompt, /entered delivery_review/);
-
-  // Manager inspects and accepts the task
-  const deskTools = manager.starts[0]!.toolSession!;
-  const acceptResult = await deskTools.invoke("accept_task", { taskId: task.id });
-  assert.match(acceptResult, /Accepted delivery/);
-  assert.equal((await projectService.getTask(task.id)).status, "accepted");
-
-  // Manager goes idle
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-  await waitFor(async () => (await runService.listTaskAgentRuns(deskTaskId(preflight.repoId))).at(-1)?.status === "idle");
-
-  await runService.shutdown();
-});
-
-test("supervisor delivery review: Manager intervenes on failed delivery", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-intervene-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Buggy task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[0]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  await waitFor(() => services.length >= 2 && services[1]!.prompts.length >= 1);
-  const manager = services[1]!;
-
-  // Manager sends message_task_owner intervention
-  const deskTools = manager.starts[0]!.toolSession!;
-  const msgResult = await deskTools.invoke("message_task_owner", {
-    taskId: task.id,
-    message: "Fix the edge case.",
-    reason: "Missing tests.",
-  });
-  assert.match(msgResult, /"status":"sent"/);
-
-  // Worker receives the intervention
-  await waitFor(() => worker.prompts.some((p) => p.prompt.includes("[Intervention from Manager]")));
-  assert.ok(worker.prompts.some((p) => p.prompt.includes("Reason: Missing tests.")));
-
-  await runService.shutdown();
-});
-
-test("accepted task leads to starting next Todo after desk-idle reconcile", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-next-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // Create Task 1 (will run and deliver) and Task 2 (queued Todo)
-  const task1 = await projectService.createTask({ repoId: preflight.repoId, title: "Task 1", checkCommand: "" });
-  const task2 = await projectService.createTask({ repoId: preflight.repoId, title: "Task 2 Todo", checkCommand: "" });
-
-  // Run Task 1
-  await runService.runTask(task1.id);
-  const worker1 = services[0]!;
-  worker1.emit({ kind: "idle", sessionId: worker1.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task1.id)).status === "delivery_review");
-
-  // Manager desk woken for delivery
-  await waitFor(() => services.length >= 2);
-  const manager = services[1]!;
-  await waitFor(() => manager.prompts.length >= 1);
-
-  // Manager accepts delivery
-  await manager.starts[0]!.toolSession!.invoke("accept_task", { taskId: task1.id });
-  assert.equal((await projectService.getTask(task1.id)).status, "accepted");
-
-  // Manager goes idle -> triggers next reconcile
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-
-  // Reconcile should now pick Task 2 (oldest Todo) and prompt Manager to start it
-  await waitFor(() => manager.prompts.length >= 2);
-  assert.match(manager.prompts[1]!.prompt, /Task "Task 2 Todo"/);
-  assert.match(manager.prompts[1]!.prompt, /oldest manual Todo and one slot is free/);
-
-  // Manager calls start_task
-  await manager.starts[0]!.toolSession!.invoke("start_task", { taskId: task2.id });
-  await waitFor(async () => (await projectService.getTask(task2.id)).status === "running");
-
-  await runService.shutdown();
-});
-
-test("fast redelivery creates a new revision and is handled immediately", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-fast-redelivery-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Fast task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker1 = services[0]!;
-  worker1.emit({ kind: "idle", sessionId: worker1.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  await waitFor(() => services.length >= 2);
-  const manager = services[1]!;
-  await waitFor(() => manager.prompts.length >= 1);
-
-  // Manager sends intervention to fix something
-  await manager.starts[0]!.toolSession!.invoke("message_task_owner", { taskId: task.id, message: "Redo" });
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-
-  // Worker works and finishes quickly (new idle -> new delivery_review revision)
-  await waitFor(() => worker1.prompts.length >= 2);
-  worker1.emit({ kind: "text", sessionId: worker1.sessions[0]!, text: "done fix", delta: "done fix" });
-  worker1.emit({ kind: "idle", sessionId: worker1.sessions[0]! });
-
-  // Manager should immediately receive the new delivery prompt (prompt count increases to 2)
-  await waitFor(() => manager.prompts.length >= 2);
-  assert.match(manager.prompts[1]!.prompt, /entered delivery_review at revision/);
-
-  await runService.shutdown();
-});
-
-test("busy human desk is not interrupted by supervisor", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-human-busy-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // User talks to Manager desk first
-  await runService.sendManagerDesk({
-    repoId: preflight.repoId,
-    message: "Human conversation in progress",
-    runtimeTarget: DEFAULT_TARGET,
-  });
+  const factory = fakeRuntimeFactory(() => { const s = new FakeOpenCodeRun(); services.push(s); return s; });
+  const runs = new TaskRunService(project, factory);
+  const a = await project.createTask({ repoId: preflight.repoId, title: "A", checkCommand: "" });
+  const b = await project.createTask({ repoId: preflight.repoId, title: "B", checkCommand: "" });
+  const desk = await runs.sendManagerDesk({ repoId: preflight.repoId, message: "盯住 A/B，按优先级启动已授权任务；失败先排查，验收找我。", runtimeTarget: DEFAULT_TARGET });
   const manager = services[0]!;
-  assert.equal(manager.prompts.length, 1);
-  // Manager is NOT idle yet (human turn in progress)
-
-  // Meanwhile, a task enters delivery_review
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Background task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[1]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  // Manager desk is busy with human: supervisor must NOT interrupt or send prompt
-  assert.equal(manager.prompts.length, 1);
-
-  // Now Manager finishes the human turn and becomes idle
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-
-  // Once idle, supervisor steps in and prompts Manager for the delivery review
-  await waitFor(() => manager.prompts.length >= 2);
-  assert.match(manager.prompts[1]!.prompt, /\[Manager Supervisor\]/);
-
-  await runService.shutdown();
+  const tools = manager.starts[0]!.toolSession!;
+  const create = async (taskIds = [a.id, b.id].join(",")) => JSON.parse(await tools.invoke("create_manager_followup", { goal: "推进 A/B", taskIds, constraints: "原会话内修正；不自动验收", stopCondition: "完成或需要授权与产品决定", startTasks: true, repairTasks: true })) as ManagerFollowup;
+  const idle = () => manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+  return { project, runs, preflight, a, b, desk, manager, tools, create, idle, services, factory, stateRoot };
+}
+test("human entrustment -> durable scope -> event wake -> existing start tool -> result -> human delivery review", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.project.setTaskInitialMessage(x.a.id, "Full human request: write the exact alpha proof file.");
+    const r = await x.create();
+    assert.deepEqual(r.tasks.map((t) => t.taskId), [x.a.id, x.b.id]);
+    assert.equal(x.manager.prompts.length, 1);
+    x.idle();
+    await waitFor(() => x.manager.prompts.length === 2);
+    await x.tools.invoke("inspect_task", { taskId: x.a.id });
+    await x.tools.invoke("start_task", { taskId: x.a.id });
+    assert.equal((await x.project.getTask(x.a.id)).status, "running");
+    assert.equal((await x.runs.listManagerFollowups())[0]!.tasks[0]!.action!.status, "succeeded");
+    const worker = x.services[1]!;
+    assert.match(worker.prompts[0]!.prompt, /Full human request: write the exact alpha proof file/);
+    worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
+    await waitFor(async () => (await x.project.getTask(x.a.id)).status === "delivery_review");
+    await x.runs.reconcileSupervisor(x.preflight.repoId);
+    assert.equal((await x.runs.listManagerFollowups())[0]!.tasks[0]!.state, "needs_human");
+    assert.equal((await x.project.getTask(x.a.id)).status, "delivery_review");
+  }
+  finally {
+    await x.runs.shutdown();
+  }
 });
-
-test("disallowed auto-approved tools are deterministically rejected during supervisor turns", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-gate-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[0]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  // Supervisor wakes Manager desk with actionClass: "delivery"
-  await waitFor(() => services.length >= 2 && services[1]!.prompts.length >= 1);
-  const manager = services[1]!;
-  const deskTools = manager.starts[0]!.toolSession!;
-
-  // In a delivery turn, start_task is disallowed (even though it's normally auto-approved)
-  await assert.rejects(
-    deskTools.invoke("start_task", { taskId: task.id }),
-    /Tool "start_task" is not permitted during a Manager Supervisor delivery turn/,
-  );
-
-  // inspect_floor is also disallowed in a narrow delivery turn
-  await assert.rejects(
-    deskTools.invoke("inspect_floor", {}),
-    /Tool "inspect_floor" is not permitted during a Manager Supervisor delivery turn/,
-  );
-
-  // But inspect_task IS allowed
-  const inspectResult = await deskTools.invoke("inspect_task", { taskId: task.id });
-  assert.match(inspectResult, /Review task/);
-
-  await runService.shutdown();
+test("background tools cannot operate another task, accept delivery, create authority or mutate Context", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.create();
+    x.idle();
+    await waitFor(() => x.manager.prompts.length === 2);
+    for (const [name, args] of [["inspect_task", { taskId: x.b.id }], ["start_task", { taskId: x.b.id }], ["accept_task", { taskId: x.a.id }], ["create_task", { title: "unauthorized" }], ["create_manager_followup", {}], ["update_manager_followup", {}], ["set_supervisor_mode", { mode: "review_and_continue" }]] as const)
+      await assert.rejects(x.tools.invoke(name, args));
+    assert.equal((await x.project.listTasks()).length, 2);
+  }
+  finally {
+    await x.runs.shutdown();
+  }
 });
-
-test("no-tool or provider-failure cases do not infinite-loop", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-no-loop-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "No-op task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[0]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  await waitFor(() => services.length >= 2 && services[1]!.prompts.length >= 1);
-  const manager = services[1]!;
-
-  // Manager replies with plain text without calling any tools, then goes idle
-  manager.emit({ kind: "text", sessionId: manager.sessions[0]!, text: "I looked at it but did nothing.", delta: "I looked at it but did nothing." });
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-
-  // Wait a short while to ensure no further prompts are sent
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(manager.prompts.length, 1);
-
-  await runService.shutdown();
+test("pause/cancel and newer human instructions revoke a dispatched tool before execution", async () => {
+  for (const mode of ["pause", "cancel", "human"] as const) {
+    const x = await setupFollowup();
+    try {
+      const r = await x.create();
+      x.idle();
+      await waitFor(() => x.manager.prompts.length === 2);
+      if (mode === "human")
+        await x.runs.sendManagerDesk({ repoId: x.preflight.repoId, message: "先别启动任何任务，权限收窄为只观察。" });
+      else
+        await x.runs.updateManagerFollowup({ id: r.id, operation: mode });
+      await assert.rejects(x.tools.invoke("start_task", { taskId: x.a.id }));
+      assert.equal((await x.project.getTask(x.a.id)).status, "ready_to_run");
+      assert.equal(x.services.length, 1);
+    }
+    finally {
+      await x.runs.shutdown();
+    }
+  }
 });
-
-test("supervisor targets explicitly bound desk conversation and sends observation prompt", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-bound-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // Create an initial desk conversation
-  const firstDeskRun = await runService.sendManagerDesk({
-    repoId: preflight.repoId,
-    message: "Initial context discussion about architecture",
-    runtimeTarget: DEFAULT_TARGET,
-  });
-  const manager = services[0]!;
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-
-  // Bind supervisor to this conversation
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue", 1, firstDeskRun.id);
-
-  // Create a delivery_review task
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Review task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[1]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  // Reconcile wakes Manager in the SAME desk run
-  await waitFor(() => manager.prompts.length >= 2);
-  assert.match(manager.prompts[1]!.prompt, /Project supervision is active for this conversation/);
-  assert.match(manager.prompts[1]!.prompt, /Default to silent execution without conversational fluff/);
-
-  await runService.shutdown();
+test("no tool result and failed Manager turn become a concrete human request, no idle loop", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.create(x.a.id);
+    x.idle();
+    await waitFor(() => x.manager.prompts.length === 2);
+    x.idle();
+    await waitFor(async () => (await x.runs.listManagerFollowups())[0]!.tasks[0]!.state === "needs_human");
+    for (let i = 0; i < 5; i++)
+      await x.runs.reconcileSupervisor(x.preflight.repoId);
+    assert.equal(x.manager.prompts.length, 2);
+  }
+  finally {
+    await x.runs.shutdown();
+  }
 });
-
-test("Manager enables supervisor mode via set_supervisor_mode and supervision starts", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-enable-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // Human asks the Manager desk to take over the board. Mode is off by default.
-  const deskRun = await runService.sendManagerDesk({
-    repoId: preflight.repoId,
-    message: "Watch the board for me.",
-    runtimeTarget: DEFAULT_TARGET,
-  });
-  const manager = services[0]!;
-  await waitFor(() => Boolean(manager.starts[0]?.toolSession));
-  const deskTools = manager.starts[0]!.toolSession!;
-  assert.ok(deskTools.ownsTool("set_supervisor_mode"));
-
-  // Invalid input is rejected before any write.
-  await assert.rejects(deskTools.invoke("set_supervisor_mode", { mode: "on" }), /mode must be/);
-  await assert.rejects(deskTools.invoke("set_supervisor_mode", {}), /mode must be/);
-  await assert.rejects(deskTools.invoke("set_supervisor_mode", { mode: "review_and_continue", maxConcurrent: 0 }), /maxConcurrent must be >= 1/);
-
-  const enabled = await deskTools.invoke("set_supervisor_mode", { mode: "review_and_continue", maxConcurrent: 2 });
-  assert.match(enabled, /Manager Supervisor is now enabled \(review_and_continue, max 2 concurrent\)/);
-  const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
-  assert.equal(project?.managerSupervisorMode, "review_and_continue");
-  assert.equal(project?.managerSupervisorMaxConcurrent, 2);
-  // Enabling binds supervision to this desk conversation, so the UI toggle
-  // highlights it and restarts resume it instead of opening a blank one.
-  assert.equal(project?.managerSupervisorTargetRunId, deskRun.id);
-
-  // A delivered task is picked up by the supervisor once the desk goes idle.
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Watched task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[1]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-  await waitFor(() => manager.prompts.length >= 2);
-  assert.match(manager.prompts[1]!.prompt, /\[Manager Supervisor\]/);
-  assert.match(manager.prompts[1]!.prompt, /entered delivery_review/);
-
-  await runService.shutdown();
+test("Gemini failure waits without a worker slot; B is advanced and pause stops due checks", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.project.getStateStore().update((s) => { s.tasks[x.a.id]!.status = "needs_attention"; s.tasks[x.a.id]!.issue = "Gemini 429 quota exhausted"; });
+    const r = await x.create();
+    x.idle();
+    await waitFor(() => x.manager.prompts.length === 2);
+    const items = await x.runs.listManagerFollowups();
+    assert.equal(items[0]!.tasks[0]!.state, "waiting");
+    assert.ok(items[0]!.tasks[0]!.nextCheckAt);
+    await x.tools.invoke("start_task", { taskId: x.b.id });
+    assert.equal(x.services.length, 2);
+    await x.runs.updateManagerFollowup({ id: r.id, operation: "pause" });
+    await x.runs.reconcileSupervisor(x.preflight.repoId);
+    assert.equal((await x.runs.listManagerFollowups())[0]!.state, "paused");
+  }
+  finally {
+    await x.runs.shutdown();
+  }
 });
-
-test("Manager disables supervisor mode via set_supervisor_mode and no automated turn is dispatched", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-disable-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
-  const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  // Human desk conversation keeps the Manager busy.
-  await runService.sendManagerDesk({
-    repoId: preflight.repoId,
-    message: "Stop watching the board.",
-    runtimeTarget: DEFAULT_TARGET,
-  });
-  const manager = services[0]!;
-  await waitFor(() => Boolean(manager.starts[0]?.toolSession));
-
-  // A task delivers while the desk is busy: the supervisor must wait, not interrupt.
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Late delivery", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[1]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-  assert.equal(manager.prompts.length, 1);
-
-  // The Manager turns supervision off mid-conversation.
-  const disabled = await manager.starts[0]!.toolSession!.invoke("set_supervisor_mode", { mode: "off" });
-  assert.match(disabled, /Manager Supervisor is now disabled/);
-  const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
-  assert.equal(project?.managerSupervisorMode, "off");
-  assert.equal(project?.managerSupervisorTargetRunId ?? null, null);
-
-  // Desk goes idle: the pending delivery must NOT wake a supervisor turn.
-  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
-  await new Promise((resolve) => setTimeout(resolve, 300));
-  assert.equal(manager.prompts.length, 1);
-
-  await runService.shutdown();
+test("owner follow-up never creates a fresh execution session after a failed run", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.runs.runTask(x.a.id);
+    const worker = x.services[1]!;
+    worker.emit({ kind: "error", sessionId: worker.sessions[0]!, message: "build failed" });
+    await waitFor(async () => (await x.runs.listTaskAgentRuns(x.a.id)).some((r) => r.status === "failed"));
+    await x.project.setTaskStatus(x.a.id, "needs_attention", "Owner session failed; review the build failure.");
+    await x.create(x.a.id);
+    x.idle();
+    await waitFor(() => x.manager.prompts.length === 2);
+    await assert.rejects(x.tools.invoke("message_task_owner", { taskId: x.a.id, message: "Inspect the build error" }), /session.*unavailable|session.*busy/);
+    assert.equal(x.services.length, 2);
+    assert.equal(worker.sessions.length, 1);
+  }
+  finally {
+    await x.runs.shutdown();
+  }
 });
-
-test("set_supervisor_mode is deterministically rejected during supervisor turns", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-supervisor-tool-gate-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  await projectService.updateProjectSupervisorMode(preflight.repoId, "review_and_continue");
-
+test("restart with unavailable original Manager session fails closed, zero fresh sessions", async () => {
+  const x = await setupFollowup();
+  await x.create(x.a.id);
+  await x.runs.shutdown();
   const services: FakeOpenCodeRun[] = [];
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
-    const service = new FakeOpenCodeRun();
-    services.push(service);
-    return service;
-  }));
-
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Gate task", checkCommand: "" });
-  await runService.runTask(task.id);
-  const worker = services[0]!;
-  worker.emit({ kind: "idle", sessionId: worker.sessions[0]! });
-  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
-
-  // Supervisor wakes the Manager desk with actionClass: "delivery".
-  await waitFor(() => services.length >= 2 && services[1]!.prompts.length >= 1);
-  const manager = services[1]!;
-  const deskTools = manager.starts[0]!.toolSession!;
-
-  // The supervisor switch itself is outside the delivery allowlist.
-  await assert.rejects(
-    deskTools.invoke("set_supervisor_mode", { mode: "off" }),
-    /Tool "set_supervisor_mode" is not permitted during a Manager Supervisor delivery turn/,
-  );
-
-  // The rejected call must not have mutated the setting.
-  const project = (await projectService.listProjects()).find((item) => item.repoId === preflight.repoId);
-  assert.equal(project?.managerSupervisorMode, "review_and_continue");
-
-  await runService.shutdown();
+  const factory = fakeRuntimeFactory(() => { const s = new FakeOpenCodeRun(); s.resumeSession = async () => { throw new Error("session unavailable"); }; services.push(s); return s; });
+  factory.supportsConversationResume = () => true;
+  const restarted = new TaskRunService(new ProjectService({ stateRoot: x.stateRoot }), factory);
+  try {
+    await restarted.recoverAfterRestart();
+    await waitFor(async () => (await restarted.listManagerFollowups())[0]!.tasks[0]!.state === "needs_human");
+    assert.equal(services.length, 1);
+    assert.equal(services[0]!.sessions.length, 0);
+    assert.equal(services[0]!.prompts.length, 0);
+  }
+  finally {
+    await restarted.shutdown();
+  }
+});
+test("legacy supervisor settings alone cannot grant auto-start or automatic acceptance", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.project.updateProjectSupervisorMode(x.preflight.repoId, "review_and_continue");
+    x.idle();
+    await x.runs.reconcileSupervisor(x.preflight.repoId);
+    assert.equal(x.manager.prompts.length, 1);
+    assert.equal(x.services.length, 1);
+  }
+  finally {
+    await x.runs.shutdown();
+  }
+});
+test("cancel during runtime preparation prevents actual session creation and prompt", async () => {
+  const x = await setupFollowup();
+  let entered!: () => void, release!: () => void;
+  const ready = new Promise<void>((r) => entered = r), gate = new Promise<void>((r) => release = r);
+  try {
+    const r = await x.create(x.a.id);
+    x.idle();
+    await waitFor(() => x.manager.prompts.length === 2);
+    const original = x.factory.inspectAll.bind(x.factory);
+    x.factory.inspectAll = async () => { entered(); await gate; return original(); };
+    const start = x.tools.invoke("start_task", { taskId: x.a.id });
+    await ready;
+    await x.runs.updateManagerFollowup({ id: r.id, operation: "cancel" });
+    release();
+    await assert.rejects(start);
+    assert.ok(x.services.slice(1).every((s) => s.sessions.length === 0 && s.prompts.length === 0));
+  }
+  finally {
+    release?.();
+    await x.runs.shutdown();
+  }
+});
+test("a clear authorized correction uses the existing idle owner, records its result, and never creates a session",async()=>{
+  const x=await setupFollowup();
+  try{
+    await x.runs.runTask(x.a.id);const owner=x.services[1]!;owner.emit({kind:"idle",sessionId:owner.sessions[0]!});
+    await waitFor(async()=>(await x.project.getTask(x.a.id)).status==="delivery_review");
+    await x.project.setTaskStatus(x.a.id,"needs_attention","A clear correction is required in the existing session.");
+    await x.create(x.a.id);x.idle();await waitFor(()=>x.manager.prompts.length===2);
+    await x.tools.invoke("message_task_owner",{taskId:x.a.id,message:"Apply the already authorized correction and recheck."});
+    assert.equal(owner.sessions.length,1);assert.equal(owner.prompts.length,2);assert.match(owner.prompts[1]!.prompt,/Intervention from Manager/);assert.match(owner.prompts[1]!.prompt,/not a user order/);assert.equal(x.services.length,2);
+    assert.equal((await x.runs.listManagerFollowups())[0]!.tasks[0]!.action!.status,"succeeded");
+    assert.equal((await x.project.getTask(x.a.id)).status,"running");
+  }finally{await x.runs.shutdown();}
+});
+test("a structured terminal rate-limit event becomes durable observation rather than false delivery or prompt replay",async()=>{
+  const x=await setupFollowup();
+  try{
+    await x.runs.runTask(x.a.id);const owner=x.services[1]!;
+    owner.emit({kind:"error",sessionId:owner.sessions[0]!,message:"Gemini 429 quota exhausted",runtimeError:{runtimeId:"opencode",category:"rate_limit",message:"Gemini 429 quota exhausted",retryable:false}});
+    await waitFor(async()=>(await x.project.getTask(x.a.id)).status==="needs_attention");
+    await x.create();x.idle();await waitFor(()=>x.manager.prompts.length===2);
+    const r=(await x.runs.listManagerFollowups())[0]!;assert.equal(r.tasks[0]!.state,"waiting");assert.ok(r.tasks[0]!.nextCheckAt);assert.equal(owner.prompts.length,1);
+    await x.tools.invoke("start_task",{taskId:x.b.id});assert.equal((await x.project.getTask(x.b.id)).status,"running");
+  }finally{await x.runs.shutdown();}
+});
+test("a completed automatic turn cannot fall back to unrestricted tools on the shared desk session",async()=>{
+  const x=await setupFollowup();
+  try{
+    await x.create(x.a.id);x.idle();await waitFor(()=>x.manager.prompts.length===2);x.idle();
+    await waitFor(async()=>(await x.runs.listTaskAgentRuns(deskTaskId(x.preflight.repoId))).at(-1)?.status==="idle");
+    await assert.rejects(x.tools.invoke("create_task",{title:"leaked authority"}),/turn has ended|no longer authorized/);
+    assert.equal((await x.project.listTasks()).length,2);
+  }finally{await x.runs.shutdown();}
+});
+test("a newer Desktop pause revokes the old human turn's ability to resume or recreate authority",async()=>{
+  const x=await setupFollowup();
+  try{
+    const r=await x.create(x.a.id);
+    await x.runs.updateManagerFollowup({id:r.id,operation:"pause"});
+    await assert.rejects(x.tools.invoke("update_manager_followup",{id:r.id,operation:"resume"}),/turn has ended|current human/);
+    await x.runs.updateManagerFollowup({id:r.id,operation:"cancel"});
+    await assert.rejects(x.create(x.a.id),/turn has ended|current human/);
+    assert.equal((await x.runs.listManagerFollowups())[0]!.state,"cancelled");
+  }finally{await x.runs.shutdown();}
 });
