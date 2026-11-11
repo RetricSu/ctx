@@ -1,8 +1,9 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { ManagerFollowups } from "../../components/ManagerFollowups.js";
+import { TaskFloor } from "../../components/TaskFloor.js";
 import type { ManagerFollowup, FollowupState } from "../../../../shared/manager-followups.js";
 import type { FixtureSection } from "../types.js";
-import { makeTask, noop } from "../shared.js";
+import { generalist, makeTask, noop } from "../shared.js";
 const time = "2026-11-11T10:00:00Z";
 const tasks = [
   { ...makeTask("needs_attention"), id: "a", title: "A · 整理 Gemini 接入的真实运行证据" },
@@ -18,13 +19,25 @@ const record: ManagerFollowup = {
     { taskId: "c", boundaryKey: "c-boundary", state: "needs_human", incidentId: "c-incident", attempts: 1, checks: 0, expiresAt: "2026-11-12T10:00:00Z", nextCheckAt: null, lastRevision: "c-rev", lastAction: "09:52 检查完成，交付已就绪", nextStep: "需要你验收。打开任务查看检查结果与交付 diff。", action: null },
   ],
 };
-function Fixture({ state = "active", empty = false, detail = false }: {
+function Fixture({ state = "active", empty = false, detail = false, composing = false, fail = false, noTasks = false, board = false }: {
   state?: FollowupState;
   empty?: boolean;
   detail?: boolean;
+  composing?: boolean;
+  fail?: boolean;
+  noTasks?: boolean;
+  board?: boolean;
 }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [received, setReceived] = useState("");
+  useLayoutEffect(() => {
+    if (composing) containerRef.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click();
+  }, [composing]);
   const [items, setItems] = useState<ManagerFollowup[]>(empty ? [] : [{ ...record, state, notice: state === "paused" ? "已暂停，不再派发新动作。已有执行结果保留。" : state === "cancelled" ? "已取消，待发动作已撤销。" : record.notice, ...(detail ? { tasks: [{ ...record.tasks[2]!, lastAction: "Manager 会话恢复失败", nextStep: "原会话无法恢复。查看原运行记录，重新绑定 Manager 后再决定继续或取消。", action: { followupId: record.id, taskId: "c", revision: 1, actionId: "action-demo", taskRevision: "c-rev", kind: "attention", status: "failed", runId: "run-demo", result: "原 session 不可用；未创建替代会话，未发送续跑 prompt。" } }] } : {}) }]);
-  return <ManagerFollowups items={items} tasks={tasks} onSelectTask={noop} onOpenManager={noop} onUpdate={async (input) => { setItems((current) => current.map((r) => r.id === input.id ? { ...r, revision: r.revision + 1, state: input.operation === "pause" || input.operation === "update" ? "paused" : input.operation === "cancel" ? "cancelled" : "active", notice: input.operation === "cancel" ? "已取消，不再派发新动作。" : "安排已更新。", constraints: input.constraints ?? r.constraints } : r)); }}/>;
+  return <div ref={containerRef} className={board ? "floor-workspace" : undefined} style={board ? { height: 720 } : undefined}><ManagerFollowups items={items} tasks={noTasks ? [] : tasks} onSelectTask={noop} onEntrust={async (message) => {
+    if (fail) throw new Error("Manager 连接失败，请重试。");
+    setReceived(message);
+  }} onUpdate={async (input) => { setItems((current) => current.map((r) => r.id === input.id ? { ...r, revision: r.revision + 1, state: input.operation === "pause" || input.operation === "update" ? "paused" : input.operation === "cancel" ? "cancelled" : "active", notice: input.operation === "cancel" ? "已取消，不再派发新动作。" : "安排已更新。", constraints: input.constraints ?? r.constraints } : r)); }}/>{received ? <details><summary>已发送的消息（fixture）</summary><pre>{received}</pre></details> : null}{board ? <TaskFloor tasks={tasks} runs={[]} agents={[generalist]} liveSessions={[]} selectedTaskId={null} nowMs={Date.parse(time)} initialView="board" onSelectTask={noop} onNewTask={noop}/> : null}</div>;
 }
 export const section: FixtureSection = {
   id: "manager-followups",
@@ -32,6 +45,13 @@ export const section: FixtureSection = {
   component: "ManagerFollowups",
   files: ["ManagerFollowups.tsx", "app.css"], fixtures: [
     { id: "empty", title: "一次托付入口", width: 760, render: () => <Fixture empty/> },
+    { id: "entrust", title: "填写托付要求与任务范围", width: 760, render: () => <Fixture empty composing/> },
+    { id: "entrust-dark", title: "填写托付 · dark", width: 760, theme: "dark", render: () => <Fixture empty composing/> },
+    { id: "entrust-narrow", title: "窄屏填写托付", width: 420, render: () => <Fixture empty composing/> },
+    { id: "entrust-retry", title: "发送失败保留托付草稿", width: 760, render: () => <Fixture empty composing fail/> },
+    { id: "entrust-no-tasks", title: "没有可托付任务", width: 760, render: () => <Fixture empty composing noTasks/> },
+    { id: "board-entrust", title: "看板中填写托付", width: 1100, render: () => <Fixture empty composing board/> },
+    { id: "board-entrust-dark", title: "看板中填写托付 · dark", width: 1100, theme: "dark", render: () => <Fixture empty composing board/> },
     { id: "mixed", title: "推进、等待与需要你", width: 760, render: () => <Fixture /> },
     { id: "mixed-dark", title: "推进、等待与需要你 · dark", width: 760, theme: "dark", render: () => <Fixture /> },
     { id: "narrow", title: "窄屏托管概览", width: 420, render: () => <Fixture /> },
