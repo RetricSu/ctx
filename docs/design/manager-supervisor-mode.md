@@ -1,5 +1,7 @@
 # Manager Supervisor Mode — rebase 后的设计
 
+> 历史方案：已由 [Manager 持久跟进](manager-project-followups.md) 替换。当前 Supervisor 不自动验收，旧开关只保留停用兼容入口；执行范围来自明确托付并在每次动作前重验。以下保留作实现演变记录。
+
 - 状态：实现前设计；不是 accepted ctx claim
 - 基线：`e72f0cc`
 - 范围：ctx Desktop；不修改、也不让 `ctx` deterministic core 调用 LLM

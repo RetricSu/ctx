@@ -1,3 +1,4 @@
+import { assertManagerFollowup, type ManagerFollowup } from "../shared/manager-followups.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -28,7 +29,7 @@ import type {
 import { isDeskTaskId, isRosterOwner, MANAGER_AGENT_ID } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
-export const DESKTOP_STATE_SCHEMA_VERSION = 7;
+export const DESKTOP_STATE_SCHEMA_VERSION = 9;
 export const GENERALIST_AGENT_ID = "agent_generalist";
 export { MANAGER_AGENT_ID };
 const COLD_TASK_STATUSES = new Set(["accepted", "abandoned"]);
@@ -45,6 +46,7 @@ export interface ProjectRecord {
   acceptCheck?: string;
   /** Project-level acceptance check timeout. Missing records use the application default. */
   acceptCheckTimeoutMs?: number;
+  managerFollowupMigrationNotice?: string;
   managerSupervisorMode?: ManagerSupervisorMode;
   managerSupervisorMaxConcurrent?: number;
   managerSupervisorTargetRunId?: string | null;
@@ -52,8 +54,9 @@ export interface ProjectRecord {
   sidebarOrder?: number;
 }
 
-export interface DesktopStateV7 {
-  schemaVersion: 7;
+export interface DesktopStateV9 {
+  schemaVersion: 9;
+  managerFollowups: Record<string, ManagerFollowup>;
   repos: Record<string, ProjectRecord>;
   tasks: Record<string, TaskRecord>;
   candidates: Record<string, CandidateRecord>;
@@ -69,10 +72,11 @@ export interface DesktopStateV7 {
   preferences: AgentPreferences;
 }
 
-/** @deprecated Use DesktopStateV7. Kept as aliases so existing service imports compile during the bump. */
-export type DesktopStateV6 = DesktopStateV7;
-export type DesktopStateV5 = DesktopStateV7;
-export type DesktopStateV4 = DesktopStateV7;
+/** @deprecated Use DesktopStateV9. Kept as aliases so existing service imports compile during the bump. */
+export type DesktopStateV7 = DesktopStateV9;
+export type DesktopStateV6 = DesktopStateV9;
+export type DesktopStateV5 = DesktopStateV9;
+export type DesktopStateV4 = DesktopStateV9;
 
 export interface DesktopStateStoreOptions {
   stateRoot: string;
@@ -88,6 +92,13 @@ export class DesktopStateStore {
   private readonly writeFileImpl: typeof writeFile;
   private readonly renameImpl: typeof rename;
   private readonly baselines = new WeakMap<object, DesktopStateV4>();
+  private readonly changeListeners = new Set<(repoIds: string[], followupsChanged: boolean) => void>();
+
+  subscribeChanges(listener: (repoIds: string[], followupsChanged: boolean) => void): () => void {
+    this.changeListeners.add(listener);
+    return () => this.changeListeners.delete(listener);
+  }
+
   private tail: Promise<void> = Promise.resolve();
   private cached: DesktopStateV4 | null = null;
 
@@ -216,7 +227,19 @@ export class DesktopStateStore {
     try {
       await this.writeFileImpl(temporary, `${JSON.stringify(persisted, null, 2)}\n`, "utf8");
       await this.renameImpl(temporary, this.statePath);
+      const before = this.cached;
       this.cached = persisted;
+      const repoIds = new Set<string>();
+      for (const id of new Set([...Object.keys(before?.tasks ?? {}), ...Object.keys(persisted.tasks)])) {
+        if (!isDeepStrictEqual(before?.tasks[id], persisted.tasks[id])) {
+          const repoId = persisted.tasks[id]?.repoId ?? before?.tasks[id]?.repoId;
+          if (repoId) repoIds.add(repoId);
+        }
+      }
+      const followupsChanged = !isDeepStrictEqual(before?.managerFollowups, persisted.managerFollowups);
+      if (repoIds.size || followupsChanged) queueMicrotask(() => {
+        for (const listener of this.changeListeners) listener([...repoIds], followupsChanged);
+      });
     } catch (error) {
       this.cached = null;
       await rm(temporary, { force: true }).catch(() => undefined);
@@ -383,6 +406,7 @@ export function seedAgentRoster(now: string): Record<string, AgentDefinition> {
 export function emptyDesktopState(now: string): DesktopStateV4 {
   return {
     schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
+    managerFollowups: {},
     repos: {},
     tasks: {},
     candidates: {},
@@ -403,6 +427,24 @@ export function emptyDesktopState(now: string): DesktopStateV4 {
 }
 
 export function migrateDesktopState(value: unknown, now: string): DesktopStateV4 {
+  if (isRecord(value) && (value.schemaVersion === 7 || value.schemaVersion === 8)) {
+    const cloned = structuredClone(value);
+    cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
+    cloned.managerFollowups = {};
+    // Keep historical capacity data readable, but never inherit its execution authority.
+    cloned.legacyCapacityRecovery = value.capacityRecoveries ?? {};
+    const recoveries = isRecord(value.capacityRecoveries) ? value.capacityRecoveries : {};
+    const policies = isRecord(value.capacityRecoveryPolicies) ? value.capacityRecoveryPolicies : {};
+    for (const [id, repo] of Object.entries(cloned.repos as Record<string, Record<string, unknown>>)) {
+      const policy = policies[id];
+      const hadCapacityWait = Object.values(recoveries).some((r) => isRecord(r) && r.repoId === id && ["claiming", "waiting", "resuming"].includes(String(r.state)));
+      if (repo.managerSupervisorMode === "review_and_continue" || hadCapacityWait || (isRecord(policy) && policy.enabled === true)) {
+        repo.managerSupervisorMode = "off";
+        repo.managerFollowupMigrationNotice = "旧监督/容量托管已停用，未继承为新授权。请向 Manager 明确交代任务范围后开始跟进。";
+      }
+    }
+    return cloned as unknown as DesktopStateV4;
+  }
   if (isRecord(value) && value.schemaVersion === 6) return migrateDesktopStateV6(value);
   if (isRecord(value) && value.schemaVersion === 5) return migrateDesktopStateV5(value);
   if (isRecord(value) && value.schemaVersion === 4) return migrateDesktopStateV5(migrateDesktopStateV4(value));
@@ -530,6 +572,7 @@ function migrateDesktopStateV4(value: Record<string, unknown>): Record<string, u
 function migrateDesktopStateV5(value: Record<string, unknown>): DesktopStateV4 {
   const cloned = structuredClone(value);
   stripLegacyAgentFields(cloned);
+  cloned.managerFollowups ??= {};
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -537,6 +580,7 @@ function migrateDesktopStateV5(value: Record<string, unknown>): DesktopStateV4 {
 function migrateDesktopStateV6(value: Record<string, unknown>): DesktopStateV4 {
   const cloned = structuredClone(value);
   stripLegacyAgentFields(cloned);
+  cloned.managerFollowups ??= {};
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -546,6 +590,7 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
     throw new Error("Invalid desktop state schema.");
   }
   for (const key of [
+    "managerFollowups",
     "repos",
     "tasks",
     "candidates",
@@ -566,6 +611,10 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
   }
   if (!isRecord(value.preferences) || typeof value.preferences.defaultAgentId !== "string" || !isRosterOwner(value.preferences.defaultOwner)) {
     throw new Error("Invalid desktop Agent preferences.");
+  }
+  for (const [id, record] of Object.entries(value.managerFollowups as Record<string, unknown>)) {
+    assertManagerFollowup(record);
+    if (record.id !== id || !isRuntimeTarget(record.target)) throw new Error("Manager follow-up id or runtime target is invalid.");
   }
   const agents = value.agents as Record<string, unknown>;
   const squads = value.agentSquads as Record<string, unknown>;
@@ -655,6 +704,8 @@ function sortDesktopState(state: DesktopStateV4): DesktopStateV4 {
     );
   return {
     schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
+    managerFollowups: sort(state.managerFollowups),
+    ...("legacyCapacityRecovery" in state ? { legacyCapacityRecovery: state.legacyCapacityRecovery } : {}),
     repos: sort(state.repos),
     tasks: sort(state.tasks),
     candidates: sort(state.candidates),

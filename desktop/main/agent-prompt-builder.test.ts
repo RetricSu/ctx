@@ -287,10 +287,10 @@ test("desk prompt positions Manager around project outcomes rather than board na
   assert.match(prompt.system, /read_task_transcript/);
   assert.match(prompt.system, /message_task_owner/);
   assert.match(prompt.system, /mention_task_agent/);
-  assert.match(prompt.system, /manager-supervisor turn is a narrow action authorized/);
+  assert.match(prompt.system, /manager-supervisor turn carries a persisted follow-up/);
   assert.match(prompt.system, /You do not own construction work/);
   assert.match(prompt.system, /Do not write code/);
-  assert.match(prompt.system, /deterministic accept_task path/);
+  assert.match(prompt.system, /Only the human may authorize Context verification and final delivery acceptance/);
   assert.match(prompt.system, /do not treat every question, idea, or discussion as a task/i);
   assert.match(prompt.system, /ask the user before calling create_task/i);
   assert.match(prompt.system, /default construction owner/);

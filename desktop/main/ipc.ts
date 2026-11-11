@@ -1,3 +1,4 @@
+import { parseFollowupUpdate } from "../shared/manager-followups.js";
 import { affectsTrayPreview } from "../shared/tray-events.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { stat } from "node:fs/promises";
@@ -117,6 +118,17 @@ export function registerDesktopIpc(
         || !affectsTrayPreview(event, traySelections.get(window.webContents.id) ?? null))) continue;
       window.webContents.send(DESKTOP_IPC.taskEvent, event);
     }
+  });
+  const unsubscribeManagerFollowups = runService.subscribeManagerFollowups((items) => {
+    for (const window of BrowserWindow.getAllWindows()) window.webContents.send(DESKTOP_IPC.managerFollowupsEvent, items);
+  });
+  ipcMain.handle(DESKTOP_IPC.listManagerFollowups, async (event, repoId: unknown) => {
+    assertTrustedSender(event); assertString(repoId, "repoId");
+    return runService.listManagerFollowups(repoId);
+  });
+  ipcMain.handle(DESKTOP_IPC.updateManagerFollowup, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    return runService.updateManagerFollowup(parseFollowupUpdate(input));
   });
   const unsubscribeWorkflowEvents = runService.subscribeWorkflow((event) => {
     for (const window of BrowserWindow.getAllWindows()) {
@@ -470,6 +482,8 @@ export function registerDesktopIpc(
     const targetRunId = parsed.targetRunId !== undefined
       ? (parsed.targetRunId === null ? null : (assertString(parsed.targetRunId, "targetRunId"), parsed.targetRunId as string))
       : undefined;
+    if (parsed.mode !== "off") throw new Error("Use the Manager conversation to entrust explicit tasks. Legacy supervision is disabled.");
+    for (const r of await runService.listManagerFollowups(parsed.repoId)) if (r.state === "active") await runService.updateManagerFollowup({ id: r.id, operation: "pause" });
     const updated = await projectService.updateProjectSupervisorMode(parsed.repoId, parsed.mode, maxConcurrent, targetRunId);
     runService.notifyRepoChanged(parsed.repoId);
     return updated;
@@ -501,12 +515,14 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.setTaskInitialMessage, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertSetTaskInitialMessageInput(input);
+    await runService.pauseTaskFollowups(parsed.taskId);
     return projectService.setTaskInitialMessage(parsed.taskId, parsed.initialMessage);
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskOwner, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertUpdateTaskOwnerInput(input);
+    await runService.pauseTaskFollowups(parsed.taskId);
     await runService.dockPair(parsed.taskId, "Task owner changed.");
     return projectService.setTaskOwner(parsed.taskId, parsed.owner);
   });
@@ -731,6 +747,7 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.updateTaskAccessMode, async (event, input: unknown) => {
     assertTrustedSender(event);
     const parsed = assertUpdateTaskAccessModeInput(input);
+    await runService.pauseTaskFollowups(parsed.taskId);
     return projectService.setTaskAccessMode(parsed.taskId, parsed.accessMode);
   });
 
@@ -1056,6 +1073,7 @@ export function registerDesktopIpc(
 
   return () => {
     unsubscribeRunEvents();
+    unsubscribeManagerFollowups();
     unsubscribeWorkflowEvents();
     unsubscribeLiveSessions();
     unsubscribeSpeechStreamEvents();
@@ -1560,7 +1578,7 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
     throw new Error("Follow-up input must be an object.");
   }
   const input = value as Record<string, unknown>;
-  if (input.source === "manager-supervisor") {
+  if (input.source === "manager-supervisor" || input.followupPolicy !== undefined) {
     throw new Error("Internal supervisor source cannot be sent from renderer.");
   }
   assertString(input.taskId, "taskId");
@@ -1622,7 +1640,7 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
     throw new Error("Desk input must be an object.");
   }
   const input = value as Record<string, unknown>;
-  if (input.source === "manager-supervisor") {
+  if (input.source === "manager-supervisor" || input.followupPolicy !== undefined) {
     throw new Error("Internal supervisor source cannot be sent from renderer.");
   }
   assertString(input.repoId, "repoId");

@@ -1,3 +1,5 @@
+import { ManagerFollowups } from "./components/ManagerFollowups.js";
+import type { ManagerFollowup } from "../../shared/manager-followups.js";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
@@ -34,7 +36,6 @@ import type {
   ImageAttachmentMimeType,
   LiveAgentSession,
   LiveSessionSnapshot,
-  ManagerSupervisorMode,
   MemoryInterview,
   ProjectContextSnapshot,
   RuntimeId,
@@ -246,6 +247,8 @@ export function App(): ReactElement {
   }, [appSettings.theme]);
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
+  const [managerFollowups, setManagerFollowups] = useState<ManagerFollowup[]>([]);
+  const [followupsLoading, setFollowupsLoading] = useState(false);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
   const [gitInitTarget, setGitInitTarget] = useState<string | null>(null);
@@ -1572,37 +1575,18 @@ export function App(): ReactElement {
     }
   }, [activeProject, loadProjectCandidates, refreshProjectById, refreshWorkspace]);
 
-  const handleToggleSupervisor = useCallback(async (targetRunId?: string | null) => {
+  useEffect(() => {
     const api = window.ctxDesktop;
-    if (!api || !activeProject) return;
-    const isCurrentlyActive = activeProject.managerSupervisorMode === "review_and_continue";
-    let nextMode: ManagerSupervisorMode;
-    let nextRunId: string | null | undefined = targetRunId;
-
-    if (targetRunId !== undefined) {
-      if (isCurrentlyActive && activeProject.managerSupervisorTargetRunId === targetRunId) {
-        nextMode = "off";
-        nextRunId = null;
-      } else {
-        nextMode = "review_and_continue";
-        nextRunId = targetRunId;
-      }
-    } else {
-      nextMode = isCurrentlyActive ? "off" : "review_and_continue";
-      nextRunId = nextMode === "off" ? null : (deskTargetRunId ?? activeProject.managerSupervisorTargetRunId ?? null);
-    }
-
-    try {
-      const updated = await api.updateProjectSupervisorMode({
-        repoId: activeProject.repoId,
-        mode: nextMode,
-        targetRunId: nextRunId,
-      });
-      setProjects((current) => current.map((p) => p.repoId === updated.repoId ? updated : p));
-    } catch (error) {
-      setNotice(errorMessage(error));
-    }
-  }, [activeProject, deskTargetRunId]);
+    const repoId = activeProject?.repoId;
+    setManagerFollowups([]);
+    if (!api || !repoId) return;
+    let disposed = false;
+    let received = false;
+    setFollowupsLoading(true);
+    const unsubscribe = api.onManagerFollowupsEvent((items) => { received = true; setManagerFollowups(items.filter((r) => r.repoId === repoId)); setFollowupsLoading(false); });
+    void api.listManagerFollowups(repoId).then((items) => { if (!disposed && !received) setManagerFollowups(items); }).catch((e) => { if (!disposed) setNotice(errorMessage(e)); }).finally(() => { if (!disposed) setFollowupsLoading(false); });
+    return () => { disposed = true; unsubscribe(); };
+  }, [activeProject?.repoId]);
 
   const startTask = useCallback(async (
     task: TaskRecord,
@@ -3625,6 +3609,9 @@ export function App(): ReactElement {
           </div>
         ) : floorOpen ? (
           <div className="floor-workspace">
+              <ManagerFollowups items={managerFollowups} tasks={projectTasks} loading={followupsLoading} migrationNotice={activeProject.managerFollowupMigrationNotice}
+                onUpdate={(input) => window.ctxDesktop!.updateManagerFollowup(input)}
+                onSelectTask={selectTask} onOpenManager={() => { setFloorOpen(true); setDeskPanelOpen(true); }} />
               <TaskFloor
                 tasks={projectTasks}
                 runs={floorRuns}
@@ -3633,8 +3620,6 @@ export function App(): ReactElement {
                 liveSessions={liveSessions}
                 selectedTaskId={selectedTaskId}
                 nowMs={floorNowMs}
-                supervisorMode={activeProject?.managerSupervisorMode ?? "off"}
-                onToggleSupervisor={handleToggleSupervisor}
                 onSelectTask={selectTask}
                 onMoveTask={handleMoveFloorTask}
                 onNewTask={startProjectTask}
@@ -3736,6 +3721,10 @@ export function App(): ReactElement {
               onOpenSideChatRun={() => undefined}
             />
           ) : (
+            <>
+            <ManagerFollowups items={managerFollowups} tasks={projectTasks} loading={followupsLoading} migrationNotice={activeProject.managerFollowupMigrationNotice}
+                onUpdate={(input) => window.ctxDesktop!.updateManagerFollowup(input)}
+                onSelectTask={selectTask} onOpenManager={() => { setFloorOpen(true); setDeskPanelOpen(true); }} />
             <ProjectHome
               project={activeProject}
               tasks={projectTasks}
@@ -3749,6 +3738,7 @@ export function App(): ReactElement {
               onOpenContext={openContext}
               onCreateInitialCommit={() => void createInitialCommit()}
             />
+            </>
           )}
           </div>
         )}
@@ -3823,9 +3813,6 @@ export function App(): ReactElement {
               selectedKey={deskTargetSessionKey}
               onSelectSession={(key) => setDeskSessionKey(key)}
               onNewConversation={() => void newDeskConversation()}
-              supervisorMode={activeProject?.managerSupervisorMode ?? "off"}
-              supervisorTargetRunId={activeProject?.managerSupervisorTargetRunId ?? null}
-              onToggleSupervisor={handleToggleSupervisor}
               threadRef={deskThreadRef}
               timeline={deskTimeline}
               runs={deskRuns}

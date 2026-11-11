@@ -1177,20 +1177,3 @@ test("pair run updates do not trigger full workspace refresh", () => {
   assert.match(appSource, /if \(event\.agentRun\.lane === "pair"\) pairRunIdsRef\.current\.add\(event\.agentRun\.id\);/);
   assert.match(appSource, /if \(event\.agentRun\.lane === "side" \|\| event\.agentRun\.lane === "member" \|\| event\.agentRun\.lane === "direct" \|\| event\.agentRun\.lane === "pair"\) return;/);
 });
-
-test("supervisor switch has clear client toggles, validated IPC, and live status feedback", () => {
-  // App always wires the current project's mode into both toggle surfaces and
-  // writes through the validated IPC, which reports failures via the notice.
-  assert.match(appSource, /supervisorMode=\{activeProject\?\.managerSupervisorMode \?\? "off"\}/);
-  assert.match(appSource, /supervisorTargetRunId=\{activeProject\?\.managerSupervisorTargetRunId \?\? null\}/);
-  assert.match(appSource, /onToggleSupervisor=\{handleToggleSupervisor\}/);
-  assert.match(appSource, /api\.updateProjectSupervisorMode\(\{/);
-  assert.match(appSource, /setNotice\(errorMessage\(error\)\)/);
-  assert.match(taskFloorComponentSource, /aria-pressed=\{props\.supervisorMode === "review_and_continue"\}/);
-  assert.match(taskFloorComponentSource, /event\.stopPropagation\(\);/);
-  assert.match(deskComposerSource, /aria-pressed=\{props\.supervisorMode === "review_and_continue" && props\.supervisorTargetRunId === props\.selectedKey\}/);
-
-  // Desk status events (e.g. the Manager's set_supervisor_mode tool) refresh
-  // the workspace so the toggles never stay stale.
-  assert.doesNotMatch(appSource, /isLeaderEvent && !isDeskTaskId\(event\.taskId\) && \["status"/);
-});

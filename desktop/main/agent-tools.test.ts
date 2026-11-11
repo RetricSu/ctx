@@ -697,7 +697,7 @@ test("run-service registers floor, task, and Manager transcript inspection", () 
 
 test("run-service registers message_task_owner on the Manager desk tool list", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
-  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        ...managerFollowupTools");
   assert.ok(deskToolsStart >= 0);
   const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
   const deskTools = source.slice(deskToolsStart, deskToolsEnd);
@@ -710,7 +710,7 @@ test("run-service registers message_task_owner on the Manager desk tool list", (
 
 test("run-service registers mention_task_agent on the Manager desk tool list", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
-  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        ...managerFollowupTools");
   assert.ok(deskToolsStart >= 0);
   const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
   const deskTools = source.slice(deskToolsStart, deskToolsEnd);
@@ -723,13 +723,13 @@ test("run-service registers mention_task_agent on the Manager desk tool list", (
 
 test("run-service registers set_supervisor_mode on the Manager desk tool list only", () => {
   const source = readFileSync(path.join(process.cwd(), "desktop", "main", "run-service.ts"), "utf8");
-  const deskToolsStart = source.indexOf("...(desk ? [\n        readTaskTranscriptTool");
+  const deskToolsStart = source.indexOf("...(desk ? [\n        ...managerFollowupTools");
   assert.ok(deskToolsStart >= 0);
   const deskToolsEnd = source.indexOf("] : [],", deskToolsStart);
   const deskTools = source.slice(deskToolsStart, deskToolsEnd);
   assert.match(deskTools, /setSupervisorModeTool/);
   assert.match(source, /executeSetSupervisorMode/);
-  assert.match(source, /projectService\.updateProjectSupervisorMode\(repoId, input\.mode, input\.maxConcurrent, targetRunId\)/);
+  assert.match(source, /projectService\.updateProjectSupervisorMode\(repoId, "off"\)/);
   assert.match(source, /this\.supervisor\.notifyRepoChanged\(repoId\)/);
   const deskExclusionStart = source.indexOf("...(desk ? [] : [");
   const deskExclusionEnd = source.indexOf("]),", deskExclusionStart);

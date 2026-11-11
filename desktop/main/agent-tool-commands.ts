@@ -121,7 +121,7 @@ export const ACCEPT_TASK_NAME = "accept_task";
 export const ACCEPT_TASK_DESCRIPTION = "Accept delivery of a finished ctx task in delivery_review. Runs the project's configured acceptance check in the task worktree. Fails if the check fails, if there are unresolved blocking Context claims, or if the task is not in delivery_review. taskId comes from list_tasks or inspect_task. Does not change the current task.";
 
 export const SET_SUPERVISOR_MODE_NAME = "set_supervisor_mode";
-export const SET_SUPERVISOR_MODE_DESCRIPTION = "Enable or disable the Manager Supervisor for this project. Writes the same validated per-project setting as the UI Supervisor toggle: mode is off or review_and_continue, with an optional maxConcurrent (1-16, default 1). Manager desk only; the tool is not available during manager-supervisor turns. Enabling takes effect immediately; disabling stops new automated turns without aborting the current one. Does not change this task.";
+export const SET_SUPERVISOR_MODE_DESCRIPTION = "Legacy compatibility stop only. mode=off pauses project follow-ups; review_and_continue is rejected. Use create_manager_followup with explicit current human authorization and task scope to entrust work.";
 
 export const ABORT_TOOL_CALL_NAME = "abort_tool_call";
 export const ABORT_TOOL_CALL_DESCRIPTION = "Force-end a stuck running tool call. taskId defaults to the current task or can name another task in the same project. Optionally specify callId or runId. It does not stop the task.";
@@ -1722,7 +1722,7 @@ export function setSupervisorModeTool(
       label: "Set supervisor mode",
       promptSnippet: "Enable or disable the Manager Supervisor for this project",
       promptGuidelines: [
-        "Use set_supervisor_mode to enable or disable the Manager Supervisor for this project. It writes the same validated per-project setting as the UI Supervisor toggle. mode is required (off or review_and_continue); maxConcurrent is optional (1-16, default 1). It does not change this task.",
+        "Use set_supervisor_mode only with mode=off to stop legacy supervision and pause follow-ups. To entrust tasks, use create_manager_followup.",
       ],
     },
   };

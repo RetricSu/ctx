@@ -1,0 +1,39 @@
+{
+  "observedAt": "2026-11-11T05:50:40.865Z",
+  "scenario": "natural-language entrustment through real Manager and real construction runtimes, final dispatch implementation",
+  "runtimeTarget": {
+    "runtimeId": "codex",
+    "profileId": null,
+    "model": null,
+    "reasoningEffort": null
+  },
+  "humanInstruction": "帮我盯住这两个已经授权的隔离测试任务，按 task_1792c5cbc0,task_5f7755dbba 的顺序推进到交付待审；失败先排查，可以在原会话里做有界修正，不切模型、账户或权限，不自动验收，需要我授权或做产品决定时再找我。请保存跟进安排，之后替我持续推进。",
+  "followupId": "followup_fd0233c4-8090-4470-b698-eece70835330",
+  "followupStateAfterPauseAndRestart": "paused",
+  "proofs": [
+    {
+      "taskId": "task_1792c5cbc0",
+      "taskStatus": "delivery_review",
+      "file": "alpha.txt",
+      "actualContent": "manager-followup-alpha\n",
+      "actionId": "9fb67273-3052-4226-9098-85a813573e2f",
+      "actionStatus": "succeeded",
+      "attempts": 1,
+      "managerRunId": "agent_run_409b1884d505"
+    },
+    {
+      "taskId": "task_5f7755dbba",
+      "taskStatus": "delivery_review",
+      "file": "beta.txt",
+      "actualContent": "manager-followup-beta\n",
+      "actionId": "e1dd658b-bda5-4df3-a8fa-703d9f00b7ae",
+      "actionStatus": "succeeded",
+      "attempts": 1,
+      "managerRunId": "agent_run_409b1884d505"
+    }
+  ],
+  "pauseAndRestartNoRedispatch": true,
+  "humanAcceptancePreserved": true,
+  "geminiRecovery": "not exercised or verified",
+  "guiClickAutomation": "not performed; fixtures screenshots and service/tool behavior verified"
+}

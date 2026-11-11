@@ -51,7 +51,7 @@ export interface ToolApprovalRequest {
 
 export type ToolApprovalHandler = (request: ToolApprovalRequest) => Promise<boolean>;
 
-export type ToolAuthorizer = (toolName: string) => { allowed: boolean; reason?: string };
+export type ToolAuthorizer = (toolName: string, args: unknown) => { allowed: boolean; reason?: string } | Promise<{ allowed: boolean; reason?: string }>;
 
 export interface ToolDefinition {
   name: string;
@@ -197,7 +197,7 @@ class ToolHost {
     const tool = this.toolsByName.get(name);
     if (!tool) throw new Error(`Unknown tool: ${name}`);
     if (this.authorize) {
-      const auth = this.authorize(name);
+      const auth = await this.authorize(name, args);
       if (!auth.allowed) {
         throw new Error(auth.reason ?? `Tool ${name} is not permitted.`);
       }
@@ -227,6 +227,10 @@ class ToolHost {
             ? await this.approve({ name: tool.name, arguments: parsed, context: this.context, risk: tool.policy.risk })
             : false;
           if (!allowed) throw new Error(`${tool.name} requires human approval.`);
+        }
+        if (this.authorize) {
+          const auth = await this.authorize(name, parsed);
+          if (!auth.allowed) throw new Error(auth.reason ?? "Tool is no longer authorized.");
         }
         return await tool.execute(parsed, this.context);
       };

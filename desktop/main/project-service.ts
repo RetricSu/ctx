@@ -2779,6 +2779,7 @@ export class ProjectService {
       updatedAt: repo.updatedAt,
       acceptCheck: repo.acceptCheck ?? "",
       acceptCheckTimeoutMs: repo.acceptCheckTimeoutMs ?? this.checkTimeoutMs,
+      ...(repo.managerFollowupMigrationNotice ? { managerFollowupMigrationNotice: repo.managerFollowupMigrationNotice } : {}),
       managerSupervisorMode: repo.managerSupervisorMode ?? "off",
       managerSupervisorMaxConcurrent: repo.managerSupervisorMaxConcurrent ?? 1,
       managerSupervisorTargetRunId: repo.managerSupervisorTargetRunId ?? null,
@@ -2800,6 +2801,7 @@ export class ProjectService {
       // Project settings (e.g. the acceptance check) survive preflight rebuilds.
       ...(existing?.acceptCheck ? { acceptCheck: existing.acceptCheck } : {}),
       ...(existing?.acceptCheckTimeoutMs !== undefined ? { acceptCheckTimeoutMs: existing.acceptCheckTimeoutMs } : {}),
+      ...(existing?.managerFollowupMigrationNotice ? { managerFollowupMigrationNotice: existing.managerFollowupMigrationNotice } : {}),
       ...(existing?.managerSupervisorMode ? { managerSupervisorMode: existing.managerSupervisorMode } : {}),
       ...(existing?.managerSupervisorMaxConcurrent !== undefined ? { managerSupervisorMaxConcurrent: existing.managerSupervisorMaxConcurrent } : {}),
       ...(existing?.managerSupervisorTargetRunId ? { managerSupervisorTargetRunId: existing.managerSupervisorTargetRunId } : {}),

@@ -6633,19 +6633,25 @@ function deterministicIds(): () => string {
 }
 
 async function waitForStatus(projectService: ProjectService, taskId: string, status: string): Promise<void> {
-  for (let attempt = 0; attempt < 800; attempt += 1) {
-    if ((await projectService.getTask(taskId)).status === status) return;
+  // Delivery checks use real Git processes. Bound failure reporting without
+  // mistaking a loaded host's slow check for a state-transition failure.
+  const deadline = Date.now() + 60_000;
+  let current = await projectService.getTask(taskId);
+  while (Date.now() < deadline) {
+    if (current.status === status) return;
     await pause();
+    current = await projectService.getTask(taskId);
   }
-  assert.fail(`task did not reach ${status}`);
+  assert.fail(`task did not reach ${status}; current=${current.status}; issue=${current.issue ?? "none"}`);
 }
 
 async function waitForCondition(predicate: () => boolean | Promise<boolean>): Promise<void> {
-  for (let attempt = 0; attempt < 2_000; attempt += 1) {
+  const deadline = Date.now() + 60_000;
+  while (Date.now() < deadline) {
     if (await predicate()) return;
     await pause();
   }
-  assert.fail("condition was not met");
+  assert.fail("condition was not met within 60 seconds");
 }
 
 function pause(): Promise<void> {

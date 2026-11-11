@@ -961,10 +961,11 @@ function piExtensionError(runtimeId: PiCliRuntimeId, value: Record<string, unkno
 }
 
 function piRuntimeError(runtimeId: PiCliRuntimeId, message: string, category: RuntimeError["category"] = "provider"): RuntimeError {
-  const retryable = category !== "protocol" && isTransportFailure(message);
+  const limited = category !== "protocol" && /429|rate.?limit|resource.?exhausted|quota.*exhaust/i.test(message);
+  const retryable = !limited && category !== "protocol" && isTransportFailure(message);
   return {
     runtimeId,
-    category: retryable ? "transport" : category,
+    category: limited ? "rate_limit" : retryable ? "transport" : category,
     message,
     retryable,
   };
