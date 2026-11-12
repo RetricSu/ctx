@@ -394,6 +394,49 @@ export const section: FixtureSection = {
         />
       ),
     },
+    {
+      id: "project-status-dots",
+      title: "Sidebar projects · status dots",
+      note: "Projects distinguish attention (red), working (green), todo (blue), and idle (no dot)",
+      width: 230,
+      frame: "sidebar",
+      render: () => (
+        <AgentDockFixture
+          openDock={false}
+          narrowSidebar
+          projects={multiSidebarProjects}
+          selectedTaskId={null}
+          tasks={[
+            makeTask("running"),
+            { ...makeTask("delivery_review"), id: "task-icam-1", repoId: "repo-icam", title: "Review icam changes" },
+            { ...makeTask("running"), id: "task-obf-1", repoId: "repo-obfuscate", title: "Run player test suite" },
+            { ...makeTask("ready_to_run"), id: "task-ckb-1", repoId: "repo-ckb", title: "Prepare ckb deployment" },
+          ]}
+        />
+      ),
+    },
+    {
+      id: "project-status-dots-dark",
+      title: "Sidebar projects · status dots (dark)",
+      note: "Projects distinguish attention (red), working (green), todo (blue), and idle (no dot) in dark theme",
+      width: 230,
+      frame: "sidebar",
+      render: () => (
+        <AgentDockFixture
+          openDock={false}
+          narrowSidebar
+          projects={multiSidebarProjects}
+          selectedTaskId={null}
+          appSettings={{ ...DEFAULT_APP_SETTINGS, theme: "dark" }}
+          tasks={[
+            makeTask("running"),
+            { ...makeTask("delivery_review"), id: "task-icam-1", repoId: "repo-icam", title: "Review icam changes" },
+            { ...makeTask("running"), id: "task-obf-1", repoId: "repo-obfuscate", title: "Run player test suite" },
+            { ...makeTask("ready_to_run"), id: "task-ckb-1", repoId: "repo-ckb", title: "Prepare ckb deployment" },
+          ]}
+        />
+      ),
+    },
     { id: "project-drag", title: "Project drag reorder", note: "drop indicator while dragging a project row", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} narrowSidebar projects={multiSidebarProjects} selectedTaskId={null} simulateProjectDrag={{ dragIndex: 4, targetIndex: 1 }} /> },
     { id: "project-add-menu", title: "Project add menu", note: "menu on plus icon with new and open options", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openAddProjectMenu narrowSidebar /> },
     { id: "project-menu-active-check", title: "Project menu · active check", note: "menu shows green status dot for active acceptance check", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={[{ ...sidebarProject, acceptCheck: "pnpm test" }]} /> },

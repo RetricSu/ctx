@@ -42,6 +42,13 @@ export function moveProjectId(
   return remaining.every((id, currentIndex) => id === ids[currentIndex]) ? null : remaining;
 }
 
+export type ProjectStatusTone = "attention" | "working" | "todo";
+
+export interface ProjectStatusInfo {
+  tone: ProjectStatusTone;
+  label: string;
+}
+
 /**
  * Summary label for the project row's attention indicator.
  * Returns null when neither Context nor any project task needs attention.
@@ -56,7 +63,8 @@ export function projectAttentionLabel(
       task.status !== "delivery_review" &&
       (task.status === "needs_attention" ||
         task.status === "needs_permission" ||
-        task.status === "needs_input"),
+        task.status === "needs_input" ||
+        task.status === "context_review"),
   ).length;
   const ctxNeedsAttention = project.ctxStatus === "needs_attention";
 
@@ -73,4 +81,46 @@ export function projectAttentionLabel(
 
   return parts.length > 0 ? parts.join(" · ") : null;
 }
+
+/**
+ * Summary status dot tone and label for a project in the sidebar.
+ * Prioritizes attention (red/warning) > working/running (green/success) > todo (blue/lavender).
+ * Returns null when there are no attention, running, or queued todo tasks.
+ */
+export function projectStatusSummary(
+  project: { ctxStatus?: string | null },
+  tasks: readonly { status: string }[],
+): ProjectStatusInfo | null {
+  const attention = projectAttentionLabel(project, tasks);
+  if (attention) {
+    return { tone: "attention", label: attention };
+  }
+
+  const runningCount = tasks.filter((task) => task.status === "running").length;
+  const checkingCount = tasks.filter((task) => task.status === "checking").length;
+  if (runningCount > 0 || checkingCount > 0) {
+    let label: string;
+    if (runningCount > 0 && checkingCount > 0) {
+      const runningLabel = runningCount === 1 ? "1 task running" : `${runningCount} tasks running`;
+      const checkingLabel = checkingCount === 1 ? "1 task checking" : `${checkingCount} tasks checking`;
+      label = `${runningLabel} · ${checkingLabel}`;
+    } else if (checkingCount > 0) {
+      label = checkingCount === 1 ? "1 task checking" : `${checkingCount} tasks checking`;
+    } else {
+      label = runningCount === 1 ? "1 task running" : `${runningCount} tasks running`;
+    }
+    return { tone: "working", label };
+  }
+
+  const todoCount = tasks.filter((task) => task.status === "ready_to_run").length;
+  if (todoCount > 0) {
+    return {
+      tone: "todo",
+      label: todoCount === 1 ? "1 todo task" : `${todoCount} todo tasks`,
+    };
+  }
+
+  return null;
+}
+
 
