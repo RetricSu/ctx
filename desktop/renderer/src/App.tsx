@@ -1820,6 +1820,26 @@ export function App(): ReactElement {
     }
   }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
+  const sendManagerEntrustment = useCallback(async (message: string) => {
+    const api = window.ctxDesktop;
+    if (!api || !activeRepoId) throw new Error("项目尚未就绪，请稍后重试。");
+    const taskId = deskTaskId(activeRepoId);
+    beginTaskAction(taskId, "desk-send");
+    try {
+      const run = await api.sendManagerDesk({
+        repoId: activeRepoId,
+        message,
+        runtimeTarget: effectiveRuntimeTarget,
+        ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
+      });
+      setDeskRuns((current) => upsertAgentRun(current, run));
+      setDeskSessionKey(run.id);
+      setDeskPanelOpen(true);
+    } finally {
+      endTaskAction(taskId, "desk-send");
+    }
+  }, [activeRepoId, beginTaskAction, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
+
   const newDeskConversation = useCallback(async () => {
     const api = window.ctxDesktop;
     if (!api || !activeRepoId) return;
@@ -3609,9 +3629,10 @@ export function App(): ReactElement {
           </div>
         ) : floorOpen ? (
           <div className="floor-workspace">
-              <ManagerFollowups items={managerFollowups} tasks={projectTasks} loading={followupsLoading} migrationNotice={activeProject.managerFollowupMigrationNotice}
+              <ManagerFollowups key={activeRepoId} items={managerFollowups} tasks={projectTasks} loading={followupsLoading} migrationNotice={activeProject.managerFollowupMigrationNotice}
                 onUpdate={(input) => window.ctxDesktop!.updateManagerFollowup(input)}
-                onSelectTask={selectTask} onOpenManager={() => { setFloorOpen(true); setDeskPanelOpen(true); }} />
+                onSelectTask={selectTask} onEntrust={sendManagerEntrustment}
+                entrustDisabled={composerDisabled || Boolean(deskId && taskBusyAction(taskBusyActions, deskId))} />
               <TaskFloor
                 tasks={projectTasks}
                 runs={floorRuns}
@@ -3721,10 +3742,6 @@ export function App(): ReactElement {
               onOpenSideChatRun={() => undefined}
             />
           ) : (
-            <>
-            <ManagerFollowups items={managerFollowups} tasks={projectTasks} loading={followupsLoading} migrationNotice={activeProject.managerFollowupMigrationNotice}
-                onUpdate={(input) => window.ctxDesktop!.updateManagerFollowup(input)}
-                onSelectTask={selectTask} onOpenManager={() => { setFloorOpen(true); setDeskPanelOpen(true); }} />
             <ProjectHome
               project={activeProject}
               tasks={projectTasks}
@@ -3738,7 +3755,6 @@ export function App(): ReactElement {
               onOpenContext={openContext}
               onCreateInitialCommit={() => void createInitialCommit()}
             />
-            </>
           )}
           </div>
         )}
