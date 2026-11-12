@@ -1282,7 +1282,8 @@ button.project-row {
   gap: var(--space-2);
 }
 
-.phone-settings-details input {
+.phone-settings-details input,
+.phone-settings-details select {
   min-width: 0;
   height: 28px;
   border: 1px solid var(--border-subtle);
@@ -1291,6 +1292,11 @@ button.project-row {
   background: var(--surface-input);
   color: var(--text-primary);
   font: inherit;
+}
+
+.phone-settings-details select {
+  grid-column: 2 / -1;
+  width: 100%;
 }
 
 .phone-setting-value code {
@@ -1307,6 +1313,16 @@ button.project-row {
   font-size: var(--text-sm);
   font-weight: var(--weight-semibold);
   letter-spacing: .12em;
+}
+
+.phone-lan-address {
+  grid-template-columns: var(--control-xs) minmax(0, 1fr) auto;
+  gap: var(--space-1);
+}
+
+.phone-lan-address code {
+  overflow-wrap: anywhere;
+  white-space: normal;
 }
 
 .phone-setting-error {

@@ -443,6 +443,7 @@ export interface PhoneBridgeStatus {
   listening: boolean;
   port: number;
   localUrl: string;
+  lanUrls: string[];
   /** Displayed only in the trusted desktop settings surface. */
   pin: string;
   activeCall: boolean;

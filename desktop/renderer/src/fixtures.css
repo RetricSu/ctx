@@ -433,6 +433,11 @@ body {
   border-right: 0;
 }
 
+/* Phone setup includes a QR code and needs a full-height window. */
+.fixture-frame-sidebar:has([data-phone-line]) {
+  height: 960px;
+}
+
 .fixture-frame-context {
   position: relative;
   width: 520px;
