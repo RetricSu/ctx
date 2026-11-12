@@ -525,18 +525,23 @@ export class TaskRunService {
   }
 
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
-    if (isDeskTaskId(taskId)) return this.workflowService.listTaskAgentRuns(taskId);
+    const runs = await this.workflowService.listTaskAgentRuns(taskId);
+    if (isDeskTaskId(taskId)) return runs;
     try {
+      const livePair = this.livePair(taskId);
+      const skipRunIds = livePair ? new Set([livePair.runId]) : undefined;
+      // Most task selections have no stale-able run. Avoid Git fingerprinting
+      // and a state write until an eligible read-only run/assignment exists.
+      if (!this.workflowService.hasStalenessCandidates(taskId, skipRunIds)) return runs;
       const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
       // A live Pair watches the main Agent change the worktree by design: its
       // start snapshot must not be swept stale mid-watch, or a passive read
       // would dock the watch before it can ever deliver a question. Parked pair
       // runs (no live session) still go stale, so re-inviting starts a new watch.
-      const livePair = this.livePair(taskId);
       const staleRuns = await this.workflowService.refreshStaleness(
         taskId,
         fingerprint,
-        livePair ? new Set([livePair.runId]) : undefined,
+        skipRunIds,
       );
       if (livePair && staleRuns.some((run) => run.id === livePair.runId)) {
         await this.dockPair(taskId, "Worktree changed.");
@@ -1911,12 +1916,16 @@ export class TaskRunService {
       ? await this.projectService.rebaseTaskWorktree(taskId)
       : task;
     const inventory = await this.runtimeFactory.inspectAll();
-    const prepared = currentTask.agentSnapshot === null
-      ? await this.agentService.prepareTaskRun(taskId, inventory)
-      : await this.agentService.prepareAgentRun({ taskId, agentId: currentTask.ownerAgentId, inventory });
-    const fingerprint = await this.projectService.getWorktreeFingerprint(taskId);
+    const [prepared, fingerprint] = await Promise.all([
+      currentTask.agentSnapshot === null
+        ? this.agentService.prepareTaskRun(taskId, inventory)
+        : this.agentService.prepareAgentRun({ taskId, agentId: currentTask.ownerAgentId, inventory }),
+      this.projectService.getWorktreeFingerprint(taskId),
+    ]);
     const run = await this.workflowService.createAgentRun({ taskId, prepared, inputFingerprint: fingerprint });
-    const pendingInitial = await this.readPendingInitialAttachments(taskId);
+    const pendingInitial = (currentTask.pendingInitialAttachments?.length ?? 0) > 0
+      ? await this.readPendingInitialAttachments(taskId)
+      : [];
     const result = await this.executeAgentRun(
       run,
       prepared,
@@ -2869,8 +2878,10 @@ export class TaskRunService {
     this.listenToService(active);
     this.setActive(active);
     try {
-      await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
-      await this.attachToolSession(active);
+      await Promise.all([
+        this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null }),
+        this.attachToolSession(active),
+      ]);
       await beforeStart?.();
       await service.start({
         cwd: prepared.task.worktreePath,
@@ -2966,8 +2977,10 @@ export class TaskRunService {
     this.listenToService(active);
     this.setActive(active);
     try {
-      await this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null });
-      await this.attachToolSession(active);
+      await Promise.all([
+        this.workflowService.updateAgentRun(run.id, { status: "starting", startedAt: new Date().toISOString(), issue: null }),
+        this.attachToolSession(active),
+      ]);
       await service.start({
         cwd: prepared.cwd,
         accessMode: run.effectiveAccessMode,

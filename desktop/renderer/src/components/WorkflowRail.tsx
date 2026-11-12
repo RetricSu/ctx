@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
   ArrowRightLeft,
@@ -102,7 +102,7 @@ interface AgentControlPanelProps {
   onStopDeliveryCheck(): void;
 }
 
-export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
+export const AgentControlPanel = memo(function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
   const panelRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(panelRef);
   const availableAgents = props.agents.filter((agent) => agent.status === "active");
@@ -566,7 +566,7 @@ export function AgentControlPanel(props: AgentControlPanelProps): ReactElement {
       </section>
     </details>
   );
-}
+});
 
 function HandoffPanelStatus(props: { progress: HandoffProgressState }): ReactElement {
   const stopped = props.progress.phase === "failed";

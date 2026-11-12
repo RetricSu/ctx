@@ -51,22 +51,33 @@ export async function inspectProjectWorktrees(options: {
   loadedAt: string;
 }): Promise<ProjectWorktreeSnapshot> {
   const repoRoot = await normalizePath(options.repoRoot);
-  const raw = parseWorktreePorcelain(await git(repoRoot, ["worktree", "list", "--porcelain"]));
-  const primaryHead = (await git(repoRoot, ["rev-parse", "--verify", "HEAD"]).catch(() => "")).trim() || null;
+  const [worktreeOutput, primaryHeadOutput] = await Promise.all([
+    git(repoRoot, ["worktree", "list", "--porcelain"]),
+    git(repoRoot, ["rev-parse", "--verify", "HEAD"]).catch(() => ""),
+  ]);
+  const raw = parseWorktreePorcelain(worktreeOutput);
+  const primaryHead = primaryHeadOutput.trim() || null;
+  const tasksByPath = new Map<string, TaskRecord[]>();
+  await Promise.all(options.tasks.map(async (task) => {
+    const normalized = await normalizePath(task.worktreePath);
+    const tasks = tasksByPath.get(normalized) ?? [];
+    tasks.push(task);
+    tasksByPath.set(normalized, tasks);
+  }));
   const seen = new Set<string>();
   const worktrees: ProjectWorktree[] = [];
 
-  for (const entry of raw.slice(0, MAX_WORKTREES)) {
+  await Promise.all(raw.slice(0, MAX_WORKTREES).map(async (entry) => {
     const normalized = await normalizePath(entry.path);
-    if (seen.has(normalized)) continue;
+    if (seen.has(normalized)) return;
     seen.add(normalized);
     worktrees.push(await describeWorktree({
       repoRoot,
       primaryHead,
       entry: { ...entry, path: normalized },
-      tasks: options.tasks,
+      tasksByPath,
     }));
-  }
+  }));
 
   for (const task of options.tasks) {
     const normalized = await normalizePath(task.worktreePath);
@@ -84,7 +95,7 @@ export async function inspectProjectWorktrees(options: {
         locked: false,
         prunable: false,
       },
-      tasks: options.tasks,
+      tasksByPath,
       orphaned: true,
     }));
   }
@@ -520,8 +531,15 @@ export async function inspectProjectFilePreview(options: {
     ? (await git(cwd, ["cat-file", "-t", `${options.revision}:${relative}`]).catch(() => "")).trim() === "blob"
     : false;
 
-  const statusMap = options.diffFile || options.revision ? new Map<string, { xy: string }>()
-    : parseStatusZ(await git(cwd, ["status", "--porcelain=v1", "-z", "--", relative]).catch(() => ""));
+  const statusRequest = options.diffFile || options.revision ? Promise.resolve("")
+    : git(cwd, ["status", "--porcelain=v1", "-z", "--", relative]).catch(() => "");
+  const nameStatusRequest = (options.diffFile
+    ? options.diffFile.status !== "renamed"
+    : !options.baseHead?.trim())
+    ? Promise.resolve("")
+    : git(cwd, ["diff", "--name-status", "-z", baseline, ...(options.revision ? [options.revision] : []), "--", relative]).catch(() => "");
+  const [statusRaw, nameStatusRaw] = await Promise.all([statusRequest, nameStatusRequest]);
+  const statusMap = parseStatusZ(statusRaw);
   const statusEntry = statusMap.get(relative);
 
   let status: FileTreeStatus = "clean";
@@ -529,11 +547,11 @@ export async function inspectProjectFilePreview(options: {
   if (options.diffFile) {
     status = options.diffFile.status;
     if (status === "renamed" && !options.diffFile.originalPath) {
-      const changes = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, ...(options.revision ? [options.revision] : []), "--"]));
+      const changes = parseNameStatusZ(nameStatusRaw);
       originalPath = changes.get(relative)?.originalPath ?? relative;
     }
   } else if (options.baseHead?.trim()) {
-    const nameStatus = parseNameStatusZ(await git(cwd, ["diff", "--name-status", "-z", baseline, ...(options.revision ? [options.revision] : []), "--"]).catch(() => ""));
+    const nameStatus = parseNameStatusZ(nameStatusRaw);
     const baseEntry = nameStatus.get(relative);
     originalPath = baseEntry?.originalPath ?? relative;
     if (statusEntry && statusFromXY(statusEntry.xy) === "conflict") {
@@ -556,22 +574,27 @@ export async function inspectProjectFilePreview(options: {
   }
 
   originalPath = parseWorkspaceRelativePath(originalPath);
-  const inBaseline = (await git(cwd, ["cat-file", "-t", `${baseline}:${originalPath}`]).catch(() => "")).trim() === "blob";
-  if (!entry?.isFile() && !inBaseline && !inRevision) throw new Error("File not found.");
-  if (options.revision && !inRevision && status !== "deleted") throw new Error("File not found in the recorded task revision.");
   const imageMime = IMAGE_MIME[fileExtension(name)] ?? null;
   const maxBytes = imageMime ? MAX_IMAGE_PREVIEW_BYTES : MAX_TEXT_PREVIEW_BYTES;
-  const current = options.revision
-    ? inRevision ? await gitShowBytes(cwd, relative, maxBytes, options.revision) : null
-    : entry?.isFile() ? await readFilePrefix(diskPath, maxBytes) : null;
+  const currentRequest = options.revision
+    ? inRevision ? gitShowBytes(cwd, relative, maxBytes, options.revision) : Promise.resolve(null)
+    : entry?.isFile() ? readFilePrefix(diskPath, maxBytes) : Promise.resolve(null);
+  const diffCountsRequest = options.diffFile
+    ? Promise.resolve(status === "untracked" ? undefined : options.diffFile)
+    : git(cwd, ["diff", "--numstat", baseline, ...(options.revision ? [options.revision] : []), "--", relative])
+      .then((output) => parseNumstat(output).get(relative)).catch(() => undefined);
+  const [inBaseline, current, diffCounts] = await Promise.all([
+    git(cwd, ["cat-file", "-t", `${baseline}:${originalPath}`]).then((output) => output.trim() === "blob").catch(() => false),
+    currentRequest,
+    diffCountsRequest,
+  ]);
+  if (!entry?.isFile() && !inBaseline && !inRevision) throw new Error("File not found.");
+  if (options.revision && !inRevision && status !== "deleted") throw new Error("File not found in the recorded task revision.");
   const originalRead = status !== "clean" && inBaseline ? await gitShowBytes(cwd, originalPath, maxBytes, baseline) : null;
   if ((inBaseline && status !== "clean" && !originalRead) || (inRevision && !current)) {
     throw new Error("Could not read the recorded file content.");
   }
   const bytes = entry?.isFile() ? entry.size : await gitBlobSize(cwd, inRevision ? relative : originalPath, inRevision ? options.revision : baseline);
-  const diffCounts = options.diffFile
-    ? status === "untracked" ? undefined : options.diffFile
-    : parseNumstat(await git(cwd, ["diff", "--numstat", baseline, ...(options.revision ? [options.revision] : []), "--"]).catch(() => "")).get(relative);
 
   const base = {
     repoId: options.repoId,
@@ -646,21 +669,24 @@ async function describeWorktree(options: {
   repoRoot: string;
   primaryHead: string | null;
   entry: RawGitWorktree;
-  tasks: TaskRecord[];
+  tasksByPath: Map<string, TaskRecord[]>;
   orphaned?: boolean;
 }): Promise<ProjectWorktree> {
   const isPrimary = options.entry.path === options.repoRoot;
-  const task = await matchingTask(options.tasks, options.entry.path);
+  const task = matchingTask(options.tasksByPath, options.entry.path);
   const live = task ? isLiveTask(task.status) : false;
-  const exists = await pathExists(options.entry.path);
-  const dirty = exists ? await worktreeDirty(options.entry.path) : false;
-  const counts = options.primaryHead && options.entry.head
-    ? await countLeftRight(options.repoRoot, options.primaryHead, options.entry.head)
-    : { behind: 0, ahead: 0 };
-  const contained = options.primaryHead && options.entry.head
-    ? await gitSucceeds(options.repoRoot, ["merge-base", "--is-ancestor", options.entry.head, options.primaryHead])
-    : counts.ahead === 0;
-  const sizeBytes = exists ? await directorySizeBytes(options.entry.path) : 0;
+  const existsRequest = pathExists(options.entry.path);
+  const countsRequest = options.primaryHead && options.entry.head
+    ? countLeftRight(options.repoRoot, options.primaryHead, options.entry.head)
+    : Promise.resolve({ behind: 0, ahead: 0 });
+  const containedRequest = options.primaryHead && options.entry.head
+    ? gitSucceeds(options.repoRoot, ["merge-base", "--is-ancestor", options.entry.head, options.primaryHead])
+    : countsRequest.then((counts) => counts.ahead === 0);
+  const [exists, counts, contained] = await Promise.all([existsRequest, countsRequest, containedRequest]);
+  const [dirty, sizeBytes] = await Promise.all([
+    exists ? worktreeDirty(options.entry.path) : Promise.resolve(false),
+    exists ? directorySizeBytes(options.entry.path) : Promise.resolve(0),
+  ]);
   const kind = classifyWorktree({
     isPrimary,
     live,
@@ -750,15 +776,9 @@ function isLiveTask(status: TaskStatus): boolean {
   return status !== "accepted" && status !== "abandoned";
 }
 
-async function matchingTask(tasks: TaskRecord[], worktreePath: string): Promise<TaskRecord | undefined> {
-  const live: TaskRecord[] = [];
-  const finished: TaskRecord[] = [];
-  for (const task of tasks) {
-    if (await samePath(task.worktreePath, worktreePath)) {
-      (isLiveTask(task.status) ? live : finished).push(task);
-    }
-  }
-  return live[0] ?? finished[0];
+function matchingTask(tasksByPath: Map<string, TaskRecord[]>, worktreePath: string): TaskRecord | undefined {
+  const tasks = tasksByPath.get(worktreePath) ?? [];
+  return tasks.find((task) => isLiveTask(task.status)) ?? tasks[0];
 }
 
 export function parseWorktreePorcelain(output: string): RawGitWorktree[] {
@@ -1198,10 +1218,6 @@ async function gitSucceeds(cwd: string, args: string[]): Promise<boolean> {
 async function pathExists(target: string): Promise<boolean> {
   const entry = await stat(target).catch(() => null);
   return Boolean(entry);
-}
-
-async function samePath(left: string, right: string): Promise<boolean> {
-  return (await normalizePath(left)) === (await normalizePath(right));
 }
 
 async function normalizePath(target: string): Promise<string> {

@@ -139,9 +139,14 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
     // The runtime-switch handoff is a status notice, not a task-status chip: it
     // spells out what the desk is doing during the blank hand-off window and, on
     // a fresh switch, still carries the loading spinner until it completes.
-    const lastRuntimeSwitchNoticeId = [...items].reverse().find((item) => (
-      item.kind === "run" && item.event.kind === "status" && isVisibleRuntimeSwitchStatus(item.event.message)
-    ))?.id ?? null;
+    let lastRuntimeSwitchNoticeId: string | null = null;
+    for (let index = items.length - 1; index >= 0; index -= 1) {
+      const item = items[index]!;
+      if (item.kind === "run" && item.event.kind === "status" && isVisibleRuntimeSwitchStatus(item.event.message)) {
+        lastRuntimeSwitchNoticeId = item.id;
+        break;
+      }
+    }
     for (const item of items) {
       if (item.kind === "local") {
         if (item.queued) continue;

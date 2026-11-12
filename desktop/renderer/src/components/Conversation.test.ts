@@ -660,6 +660,22 @@ test("ToolEvent renders duration next to status when timing is provided", () => 
   assert.match(markup, /class="tool-event-duration"/);
 });
 
+test("ToolEvent mounts raw details only when the card is expanded", () => {
+  const props = {
+    tool: "bash",
+    title: "git status",
+    detail: "command\ngit status\n\noutput\nOn branch main",
+    status: "completed",
+  };
+  const collapsed = renderToStaticMarkup(createElement(ToolEvent, props));
+  assert.doesNotMatch(collapsed, /class="tool-event-content"/);
+  assert.doesNotMatch(collapsed, /On branch main/);
+
+  const expanded = renderToStaticMarkup(createElement(ToolEvent, { ...props, defaultOpen: true }));
+  assert.match(expanded, /class="tool-event-content"/);
+  assert.match(expanded, /On branch main/);
+});
+
 test("ToolEvent folds long command output to the last meaningful line with a line-count toggle", () => {
   const lines = Array.from({ length: 20 }, (_, index) => `Compiling package-${index}`);
   lines.push("Finished dev profile in 1.13s");
