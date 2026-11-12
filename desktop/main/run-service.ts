@@ -505,7 +505,7 @@ export class TaskRunService {
   }
 
   inspectRuntimes() {
-    return this.runtimeFactory.inspectAll();
+    return this.runtimeFactory.inspectAll({ refresh: true });
   }
 
   async listModels(repoId: string, target: RuntimeTarget): Promise<RuntimeModelCatalog> {

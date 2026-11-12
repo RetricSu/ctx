@@ -10,7 +10,33 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   private closing = false;
   private shutdownPromise: Promise<void> | null = null;
 
-  async inspectAll(): Promise<RuntimeInventory> {
+  private inventory: { value: RuntimeInventory; expiresAt: number } | null = null;
+  private inspection: Promise<RuntimeInventory> | null = null;
+
+  constructor(private readonly options: {
+    inspect?: () => Promise<RuntimeInventory>;
+    now?: () => number;
+  } = {}) {}
+
+  async inspectAll(options: { refresh?: boolean } = {}): Promise<RuntimeInventory> {
+    const now = this.options.now ?? Date.now;
+    // Starts still validate their selected binary. Reuse only the inventory used
+    // for routing, so concurrent sends do not spawn five version probes apiece.
+    if (!options.refresh && this.inventory && now() < this.inventory.expiresAt) {
+      return structuredClone(this.inventory.value);
+    }
+    if (!this.inspection) {
+      this.inspection = (this.options.inspect ?? (() => this.inspectInstalledRuntimes()))()
+        .then((value) => {
+          this.inventory = { value: structuredClone(value), expiresAt: now() + 30_000 };
+          return value;
+        })
+        .finally(() => { this.inspection = null; });
+    }
+    return structuredClone(await this.inspection);
+  }
+
+  private async inspectInstalledRuntimes(): Promise<RuntimeInventory> {
     const [openCode, codex, pi, omp, dsh] = await Promise.all([
       inspectOpenCodeInstallation(),
       inspectCodexInstallation(),

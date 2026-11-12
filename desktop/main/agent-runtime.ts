@@ -97,7 +97,7 @@ export interface AgentRuntimeService {
 }
 
 export interface AgentRuntimeFactory {
-  inspectAll(): Promise<RuntimeInventory>;
+  inspectAll(options?: { refresh?: boolean }): Promise<RuntimeInventory>;
   createService(target: RuntimeTarget): AgentRuntimeService;
   supportsConversationResume?(target: RuntimeTarget): boolean;
   /** Runtime-specific boundary for reusing one provider session across targets. */
