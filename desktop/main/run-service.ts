@@ -2417,11 +2417,9 @@ export class TaskRunService {
       });
       await this.dockPair(taskId, "Task delivery was accepted.");
       if (this.activeRun(taskId)) await this.completeAndReleaseActive(this.requireActive(taskId), [receipt.id]);
-      // Release the task worktree when the app is configured to delete it on accept.
-      // If the user explicitly skipped merge (skipMerge: true), preserve the worktree
-      // so the user can inspect/PR/test the separate branch.
-      if (!options.skipMerge && (await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
-        await this.projectService.removeAcceptedTaskWorktree(taskId).catch(() => undefined);
+      // Skipping checks or merge does not override the app's worktree policy.
+      if ((await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
+        await this.projectService.removeClosedTaskWorktree(taskId).catch(() => undefined);
       }
       const task = await this.projectService.getTask(taskId).catch(() => null);
       if (task?.repoId) {
@@ -2460,6 +2458,9 @@ export class TaskRunService {
     const message = abandoned.issue ?? "Task was abandoned by the user.";
     if (latest) await this.emitStatusEvent(taskId, latest.id, latest.agent.agentId, "abandoned", message);
     else this.emit({ taskId, kind: "status", status: "abandoned", message });
+    if ((await this.projectService.getAppSettings()).deleteWorktreeOnAccept) {
+      await this.projectService.removeClosedTaskWorktree(taskId).catch(() => undefined);
+    }
     return abandoned;
   }
 

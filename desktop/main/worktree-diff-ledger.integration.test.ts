@@ -72,7 +72,7 @@ test("task diff summary stays after commit and freezes when the worktree is gone
   assert.equal(preview.original, "# repo\n");
 });
 
-for (const cleanup of ["automatic", "manual", "bulk"] as const) {
+for (const cleanup of ["automatic", "abandoned", "manual", "bulk"] as const) {
   test(`${cleanup} cleanup preserves dirty, deleted, untracked, image and binary previews across restart`, async () => {
     const repo = makeRepo();
     writeFileSync(path.join(repo, "deleted.txt"), "deleted original\n");
@@ -89,7 +89,7 @@ for (const cleanup of ["automatic", "manual", "bulk"] as const) {
     const paths = ["README.md", "deleted.txt", "new.txt", "image.png", "binary.bin"];
     const expected = await Promise.all(paths.map((file) => service.previewProjectFile(preflight.repoId, task.id, file)));
     await service.setTaskStatus(task.id, cleanup === "automatic" ? "accepted" : "abandoned");
-    if (cleanup === "automatic") await service.removeAcceptedTaskWorktree(task.id);
+    if (cleanup === "automatic" || cleanup === "abandoned") await service.removeClosedTaskWorktree(task.id);
     else if (cleanup === "manual") await service.removeProjectWorktree(preflight.repoId, task.worktreePath, true);
     else await service.removeStaleProjectWorktrees(preflight.repoId);
     assert.equal(fs.existsSync(task.worktreePath), false);
@@ -118,7 +118,7 @@ test("cleanup keeps the worktree when preview persistence fails", async () => {
   await service.setTaskStatus(task.id, "accepted");
   writeFileSync(path.join(task.worktreePath, "README.md"), "unsaved change\n");
   writeFileSync(path.join(service.getStateStore().stateRoot, "diff-previews"), "not a directory");
-  await assert.rejects(() => service.removeAcceptedTaskWorktree(task.id), /ENOTDIR|EEXIST/);
+  await assert.rejects(() => service.removeClosedTaskWorktree(task.id), /ENOTDIR|EEXIST/);
   assert.equal(fs.existsSync(task.worktreePath), true);
 });
 
@@ -173,7 +173,7 @@ test("acceptance retains the reviewed diff baseline after its command merges the
   assert.equal(accepted.diffLedger?.changed, 1);
   assert.notEqual(git(repo, "rev-parse", "HEAD").trim(), task.baseHead);
   assert.equal((await service.listProjectFileTree(preflight.repoId, task.id)).stats.changed, 1);
-  await service.removeAcceptedTaskWorktree(task.id);
+  await service.removeClosedTaskWorktree(task.id);
   const preview = await service.previewProjectFile(preflight.repoId, task.id, "README.md");
   assert.equal(preview.content, "# repo\nmerged task\n");
   assert.equal(preview.original, "# repo\n");

@@ -1685,7 +1685,7 @@ test("app settings default to retain and round-trip through the service", async 
   void preflight;
 });
 
-test("removeAcceptedTaskWorktree removes an accepted isolated worktree but never the primary checkout", async () => {
+test("removeClosedTaskWorktree removes an accepted isolated worktree but never the primary checkout", async () => {
   const repo = makeRepo();
   const service = makeService();
   const preflight = await service.selectRepository(repo);
@@ -1697,7 +1697,7 @@ test("removeAcceptedTaskWorktree removes an accepted isolated worktree but never
   assert.equal((await service.getTask(isolated.id)).status, "accepted");
   assert.equal(fs.existsSync(isolated.worktreePath), true);
 
-  await service.removeAcceptedTaskWorktree(isolated.id);
+  await service.removeClosedTaskWorktree(isolated.id);
 
   assert.equal(fs.existsSync(isolated.worktreePath), false);
 
@@ -1711,16 +1711,16 @@ test("removeAcceptedTaskWorktree removes an accepted isolated worktree but never
   assert.equal(primary.worktreePath, preflight.repoRoot);
   await service.runDeliveryReview(primary.id);
   await service.acceptDelivery(primary.id);
-  await service.removeAcceptedTaskWorktree(primary.id);
+  await service.removeClosedTaskWorktree(primary.id);
   assert.equal(fs.existsSync(preflight.repoRoot), true);
 });
 
-test("removeAcceptedTaskWorktree is a no-op for a task that is not accepted", async () => {
+test("removeClosedTaskWorktree rejects tasks that are still open", async () => {
   const repo = makeRepo();
   const service = makeService();
   const preflight = await service.selectRepository(repo);
   const task = await service.createTask({ repoId: preflight.repoId, title: "Still running", checkCommand: "true" });
-  await assert.rejects(() => service.removeAcceptedTaskWorktree(task.id), /accepted/);
+  await assert.rejects(() => service.removeClosedTaskWorktree(task.id), /accepted/);
 });
 
 test("rebaseTaskWorktree rebases an unstarted todo task worktree onto the advanced primary HEAD and updates baseHead", async () => {

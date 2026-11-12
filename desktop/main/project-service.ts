@@ -205,14 +205,15 @@ export class ProjectService {
   }
 
   /**
-   * Removes an accepted task's isolated worktree. A no-op when the task uses the
-   * primary checkout (which can never be removed) or when called on a task that
-   * is not yet accepted. Callers should invoke this only after the run is
-   * released so the acceptance evidence can still be read from the worktree.
+   * Removes an accepted or abandoned task's isolated worktree. Never removes
+   * the primary checkout. Callers must release runs before removing their workspace;
+   * diff evidence is preserved before removal.
    */
-  async removeAcceptedTaskWorktree(taskId: string): Promise<void> {
+  async removeClosedTaskWorktree(taskId: string): Promise<void> {
     const task = await this.requireTask(taskId);
-    if (task.status !== "accepted") throw new Error("Only accepted tasks can have their worktree removed.");
+    if (task.status !== "accepted" && task.status !== "abandoned") {
+      throw new Error("Only accepted or abandoned tasks can have their worktree removed.");
+    }
     const snapshot = await this.listProjectWorktrees(task.repoId);
     const requested = await realpath(task.worktreePath).catch(() => path.resolve(task.worktreePath));
     const target = snapshot.worktrees.find((worktree) => worktree.path === requested
