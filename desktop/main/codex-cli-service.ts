@@ -136,7 +136,7 @@ export class CodexCliService implements AgentRuntimeService {
     if (options.target.runtimeId !== "codex") {
       throw new Error(`Codex received a ${options.target.runtimeId} runtime target.`);
     }
-    const inspection = await inspectCodexInstallation(this.binaryPath, this.expectedVersion);
+    const inspection = options.installation ?? await inspectCodexInstallation(this.binaryPath, this.expectedVersion);
     if (!inspection.compatible || !inspection.binaryPath) {
       throw new Error(inspection.issue ?? `Codex CLI ${this.expectedVersion} or newer is required.`);
     }

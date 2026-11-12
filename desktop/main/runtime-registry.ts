@@ -10,7 +10,20 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   private closing = false;
   private shutdownPromise: Promise<void> | null = null;
 
+  private inspection: Promise<RuntimeInventory> | null = null;
+
+  constructor(private readonly options: {
+    inspect?: () => Promise<RuntimeInventory>;
+  } = {}) {}
+
   async inspectAll(): Promise<RuntimeInventory> {
+    if (this.closing) throw new Error("Agent runtimes are shutting down.");
+    // One startup snapshot for the app session. Actual launches report failures.
+    this.inspection ??= (this.options.inspect ?? (() => this.inspectInstalledRuntimes()))();
+    return structuredClone(await this.inspection);
+  }
+
+  private async inspectInstalledRuntimes(): Promise<RuntimeInventory> {
     const [openCode, codex, pi, omp, dsh] = await Promise.all([
       inspectOpenCodeInstallation(),
       inspectCodexInstallation(),
@@ -46,6 +59,13 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
           : target.runtimeId === "dsh"
             ? new DshWebService()
             : new OpenCodeService();
+    const start = service.start.bind(service);
+    service.start = async (options) => {
+      const inventory = await this.inspectAll();
+      const installation = inventory.runtimes.find((runtime) => runtime.id === target.runtimeId);
+      if (!installation) throw new Error(`Runtime is missing from inventory: ${target.runtimeId}`);
+      await start({ ...options, installation });
+    };
     this.services.add(service);
     const stop = service.stop.bind(service);
     service.stop = async () => {

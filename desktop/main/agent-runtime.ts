@@ -1,6 +1,7 @@
 import type {
   RuntimeId,
   RuntimeInventory,
+  RuntimeInspection,
   ImageAttachmentInput,
   RuntimeModelCatalog,
   RuntimeModelRef,
@@ -41,6 +42,8 @@ export type AgentRuntimeEvent =
   | { kind: "raw"; type: string; sessionId?: string };
 
 export interface AgentRuntimeStartOptions {
+  /** Trusted app-session CLI inspection supplied by RuntimeRegistry. */
+  installation?: RuntimeInspection;
   cwd: string;
   /** Candidate generation is a private read-only pipeline, not an Agent role. */
   candidate?: boolean;
