@@ -384,6 +384,7 @@ test("candidate generation denies mutating and broad-access permissions", async 
 test("a main-lane Agent injects a compact rename_task tool when a tool session is provided", async () => {
   const { service, spawns } = createHarness();
   const session = await openAgentToolSession({
+    runtimeId: "opencode",
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (input) => input.title)],
   });

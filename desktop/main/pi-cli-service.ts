@@ -102,6 +102,8 @@ export class PiCliService implements AgentRuntimeService {
   private pendingTurnError: RuntimeError | null = null;
   private stopping = false;
   private idleOnAgentEnd = true;
+  private appliedModel: RuntimeModelRef | null = null;
+  private appliedReasoningEffort: string | null = null;
   private _status: AgentRuntimeStatus = "stopped";
 
   constructor(options: PiCliServiceOptions = {}) {
@@ -138,6 +140,8 @@ export class PiCliService implements AgentRuntimeService {
     if (!inspection.compatible || !inspection.binaryPath) {
       throw new Error(inspection.issue ?? `${this.runtimeLabel} ${this.expectedVersion} or newer is required.`);
     }
+    this.appliedModel = null;
+    this.appliedReasoningEffort = null;
     this.startOptions = options;
     this.stopping = false;
     this.sessionKey = null;
@@ -193,6 +197,9 @@ export class PiCliService implements AgentRuntimeService {
 
   async resumeSession(sessionId: string): Promise<void> {
     this.requireStartOptions();
+    // Session switches can restore their own model and thinking settings.
+    this.appliedModel = null;
+    this.appliedReasoningEffort = null;
     const result = await this.request("switch_session", { sessionPath: sessionId });
     if (result.cancelled === true) throw new Error(`${this.runtimeLabel} cancelled session resume.`);
     this.sessionKey = sessionId;
@@ -381,6 +388,8 @@ export class PiCliService implements AgentRuntimeService {
       ]);
       if (!graceful && child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
     }
+    this.appliedModel = null;
+    this.appliedReasoningEffort = null;
     this.startOptions = null;
     this.sessionKey = null;
     this.streaming = false;
@@ -432,11 +441,18 @@ export class PiCliService implements AgentRuntimeService {
   }
 
   private async applyTarget(model?: RuntimeModelRef, reasoningEffort?: string | null): Promise<void> {
-    if (model?.providerId && model.modelId) {
+    if (model?.providerId && model.modelId
+      && (this.appliedModel?.providerId !== model.providerId || this.appliedModel.modelId !== model.modelId)) {
+      this.appliedModel = null;
+      // Changing model can reset or clamp the runtime thinking level.
+      this.appliedReasoningEffort = null;
       await this.request("set_model", { provider: model.providerId, modelId: model.modelId });
+      this.appliedModel = { ...model };
     }
-    if (reasoningEffort) {
+    if (reasoningEffort && this.appliedReasoningEffort !== reasoningEffort) {
+      this.appliedReasoningEffort = null;
       await this.request("set_thinking_level", { level: reasoningEffort });
+      this.appliedReasoningEffort = reasoningEffort;
     }
   }
 

@@ -4658,7 +4658,7 @@ ${message}`;
         context,
         tools: directTools,
         approve: (request) => this.approveToolCall(active, request),
-        ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
+        runtimeId: active.target.runtimeId,
       });
       return;
     }
@@ -4672,7 +4672,7 @@ ${message}`;
         context,
         tools: pairTools,
         approve: (request) => this.approveToolCall(active, request),
-        ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
+        runtimeId: active.target.runtimeId,
       });
       return;
     }
@@ -4735,7 +4735,7 @@ ${message}`;
       tools,
       approve: (request) => this.approveToolCall(active, request),
       authorize: (toolName, args) => this.authorizeToolCall(active, toolName, args),
-      ...(active.target.runtimeId === "omp" ? { piRuntimeId: "omp" } : {}),
+      runtimeId: active.target.runtimeId,
     });
   }
 

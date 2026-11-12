@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import type { RuntimeId } from "../shared/ipc.js";
 import { openAgentToolSession, selectTools, type ToolContext, type ToolDefinition } from "./agent-tools.js";
 import { CHECK_LOG_READ_DEFAULT_LINES, CHECK_LOG_READ_MAX_LINES } from "../shared/check-log.js";
 import {
@@ -2177,6 +2178,38 @@ test("adapters split Codex MCP servers by approval and keep import out of templa
     await session.close();
   }
 });
+
+for (const runtimeId of ["codex", "pi", "omp", "opencode", "dsh"] satisfies RuntimeId[]) {
+  test(`${runtimeId} tool sessions prepare only their adapter and retain the approval boundary`, async () => {
+    let executions = 0;
+    const session = await openAgentToolSession({
+      context,
+      runtimeId,
+      tools: [
+        stubTool({ name: "auto_tool", policy: { risk: "low", approval: "auto" } }),
+        stubTool({ name: "human_tool", policy: { risk: "high", approval: "human" }, execute: async () => {
+          executions++;
+          return "changed";
+        } }),
+      ],
+      approve: async () => false,
+    });
+    try {
+      const files = readdirSync(path.dirname(session.adapters.piExtensionPath), { recursive: true })
+        .map(String).filter((name) => name !== "opencode" && name !== path.join("opencode", "tools")).sort();
+      const expected = runtimeId === "codex" ? ["mcp-ctx_tools.mjs", "mcp-ctx_tools_ask.mjs"]
+        : runtimeId === "opencode" ? ["opencode/tools/auto_tool.js", "opencode/tools/human_tool.js"]
+        : runtimeId === "dsh" ? ["dsh-tools.mjs", "dsh-tools.patch.yml"] : ["pi-tools.ts"];
+      assert.deepEqual(files, expected);
+      assert.equal(await session.invoke("auto_tool", { title: "auto" }), "ok");
+      await assert.rejects(session.invoke("human_tool", { title: "human" }), /requires human approval/);
+      assert.equal(executions, 0);
+      if (runtimeId === "codex") {
+        assert.deepEqual(session.adapters.mcpServers.map((server) => server.approvalMode), ["approve", "review"]);
+      }
+    } finally { await session.close(); }
+  });
+}
 
 test("Pi adapters emit valid parameters for tools with no inputs", async () => {
   const session = await openAgentToolSession({
