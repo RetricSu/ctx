@@ -145,7 +145,7 @@ import {
   upsertFloorRun,
   type FloorSectionId,
 } from "./task-floor.js";
-import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "./desk-sessions.js";
+import { latestDeskExchange } from "./desk-sessions.js";
 import { clearTaskBusy, markTaskBusy, taskBusyAction } from "./task-busy.js";
 import {
   composerDraftKey,
@@ -288,10 +288,6 @@ export function App(): ReactElement {
   const [commitHistoryOpen, setCommitHistoryOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
-  // The selected Manager conversation: a run id, or null to follow the latest
-  // run, or DESK_LOCAL_SESSION_KEY after New conversation. Only one desk
-  // conversation is live at a time; the rest are parked and resumable.
-  const [deskSessionKey, setDeskSessionKey] = useState<string | null>(null);
   const [deskRunsLoading, setDeskRunsLoading] = useState(false);
   const [deskHistoryLoading, setDeskHistoryLoading] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
@@ -652,12 +648,8 @@ export function App(): ReactElement {
     : [], [deskId, taskTimeline]);
   const floorDeskTimelineLength = floorOpen ? deskTimeline.length : 0;
   const floorDeskTimelineTail = floorOpen ? deskTimeline.at(-1) ?? null : null;
-  const deskSessions = useMemo(() => groupDeskSessions(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
-  // The send target: the selected run, the latest run while no selection is
-  // pinned, or no run at all for a freshly armed New conversation. The panel
-  // and composer always speak to this one session.
-  const deskTargetSessionKey = deskSessionKey ?? deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY;
-  const deskTargetRunId = deskTargetSessionKey === DESK_LOCAL_SESSION_KEY ? null : deskTargetSessionKey;
+  // Every instruction continues the same project assistant.
+  const deskTargetRunId = deskRuns.at(-1)?.id ?? null;
   const deskConversationRuntimeId = deskTargetRunId
     ? deskRuns.find((run) => run.id === deskTargetRunId)?.runtimeTarget.runtimeId
     : undefined;
@@ -680,9 +672,6 @@ export function App(): ReactElement {
   const deskRepliedQuestionIds = useMemo(() => new Set(deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []
   ))), [deskTimeline]);
-  // Split the floor from the desk only when there is a desk thread to show;
-  // collapsed by default — the desk is a strip above the composer until opened.
-  const deskHasContent = floorOpen && (deskTimeline.length > 0 || deskLive || deskRunsLoading || deskHistoryLoading);
   const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
   // "Manager is working" only while a turn is in flight or a desk message is
   // being sent — an idle live desk is waiting for the next message, not working.
@@ -1833,7 +1822,6 @@ export function App(): ReactElement {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
       queued: willQueue,
     }));
-    setDeskPanelOpen(true);
     beginTaskAction(taskId, "desk-send");
     try {
       if (attachments.length > 0) await yieldForPaint();
@@ -1848,10 +1836,6 @@ export function App(): ReactElement {
       // The real event stream owns the message from here: drop the optimistic
       // copy so it cannot resurface as a stale local message later.
       setTaskTimeline((current) => current.filter((item) => item.id !== localId));
-      // A fresh conversation just became a real run: follow it from now on.
-      if (!deskTargetRunId) {
-        setDeskSessionKey(run.id);
-      }
       for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
     } catch (error) {
       releaseRetainedPreviews(pendingAttachments);
@@ -1878,33 +1862,11 @@ export function App(): ReactElement {
         ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
       });
       setDeskRuns((current) => upsertAgentRun(current, run));
-      setDeskSessionKey(run.id);
       setDeskPanelOpen(true);
     } finally {
       endTaskAction(taskId, "desk-send");
     }
   }, [activeRepoId, beginTaskAction, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
-
-  const newDeskConversation = useCallback(async () => {
-    const api = window.ctxDesktop;
-    if (!api || !activeRepoId) return;
-    const taskId = deskTaskId(activeRepoId);
-    beginTaskAction(taskId, "desk-release");
-    setNotice(null);
-    try {
-      // Park the live conversation immediately; the next send creates a fresh run.
-      const run = await api.releaseManagerDesk(activeRepoId);
-      if (run) setDeskRuns((current) => upsertAgentRun(current, run));
-      setDeskSessionKey(DESK_LOCAL_SESSION_KEY);
-      // The armed empty state lives in the panel: reveal it so a collapsed
-      // New conversation never feels like a no-op.
-      setDeskPanelOpen(true);
-    } catch (error) {
-      setNotice(errorMessage(error));
-    } finally {
-      endTaskAction(taskId, "desk-release");
-    }
-  }, [activeRepoId, beginTaskAction, endTaskAction]);
 
   const stopDesk = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -2903,12 +2865,11 @@ export function App(): ReactElement {
   useEffect(() => {
     if (!floorOpen || !deskPanelOpen) return;
     // The desk scroller mounts alongside the floor; pin it to the bottom
-    // when the floor opens, the panel opens, the project desk changes, or
-    // the user switches to another conversation.
+    // when the floor, activity record, or project changes.
     deskStickToBottomRef.current = true;
     const scroller = deskThreadRef.current;
     if (scroller) requestAnimationFrame(() => scroller.scrollTo({ top: scroller.scrollHeight }));
-  }, [floorOpen, deskId, deskPanelOpen, deskTargetSessionKey]);
+  }, [floorOpen, deskId, deskPanelOpen]);
 
   useEffect(() => {
     const api = window.ctxDesktop;
@@ -3260,20 +3221,6 @@ export function App(): ReactElement {
       cancelled = true;
     };
   }, [deskId, deskRunIds, floorOpen]);
-
-  // The desk selection belongs to the open floor: switching projects or
-  // closing the floor falls back to the default (latest run).
-  useEffect(() => {
-    setDeskSessionKey(null);
-  }, [activeRepoId, floorOpen]);
-  // A selected run that disappeared (never started, or removed) falls back to
-  // the latest run instead of pointing the composer at a dead conversation.
-  useEffect(() => {
-    if (deskSessionKey === null || deskSessionKey === DESK_LOCAL_SESSION_KEY) return;
-    if (!deskRuns.some((run) => run.id === deskSessionKey)) {
-      setDeskSessionKey(null);
-    }
-  }, [deskRuns, deskSessionKey]);
 
   useEffect(() => {
     const question = currentMemoryQuestion(memoryInterview);
@@ -3875,14 +3822,9 @@ export function App(): ReactElement {
           {floorOpen ? (
             <DeskComposer
               key={deskId}
-              hasContent={deskHasContent}
               open={deskPanelOpen}
               onToggleOpen={setDeskPanelOpen}
               loading={deskRunsLoading || deskHistoryLoading}
-              sessions={deskSessions}
-              selectedKey={deskTargetSessionKey}
-              onSelectSession={(key) => setDeskSessionKey(key)}
-              onNewConversation={() => void newDeskConversation()}
               threadRef={deskThreadRef}
               timeline={deskTimeline}
               runs={deskRuns}
@@ -3900,14 +3842,13 @@ export function App(): ReactElement {
               exchange={deskExchange}
               working={deskWorking}
               value={composerValue}
-              placeholder={composerPlaceholder(composerMode, currentQuestion, modelCatalogState, composerTask, runtime.inspection, latestMainRun, deskTargetRunId !== null)}
-              disabled={composerDisabled}
+              disabled={composerDisabled || deskRunsLoading || deskHistoryLoading}
               busy={Boolean(deskId && taskBusyAction(taskBusyActions, deskId))}
               canStop={canStopDesk}
               voiceStatus={voiceInput.status}
               voiceElapsedSeconds={voiceInput.elapsedSeconds}
               voicePartial={voiceInput.partialText}
-              voiceDisabled={composerDisabled}
+              voiceDisabled={composerDisabled || deskRunsLoading || deskHistoryLoading}
               imageAttachments={composerImageAttachments}
               fileAttachments={composerFileAttachments}
               attachmentsDisabled={composerMode === "memory-answer" || composerDisabled}

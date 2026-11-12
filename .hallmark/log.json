@@ -1,5 +1,20 @@
 [
   {
+    "date": "2026-11-12",
+    "entry": "Manager personal assistant",
+    "genre": "modern-minimal",
+    "macrostructure": "Assistant tray with activity disclosure",
+    "theme": "quiet neutral",
+    "brief": "One ongoing project assistant with prominent voice input and secondary activity history",
+    "enrichment": "none",
+    "materialChanges": [
+      "replaced conversation selection and new-chat controls with one continuing assistant",
+      "made voice dictation a primary action with review before sending",
+      "moved runtime settings and complete activity behind disclosures",
+      "kept pending permission and question requests visible automatically"
+    ]
+  },
+  {
     "date": "2026-08-31",
     "entry": "Agent Dock status-first refinement",
     "genre": "modern-minimal",

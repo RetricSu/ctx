@@ -14,6 +14,7 @@ const MAX_PCT = 70;
 const FLOOR_MARGIN_PCT = 12;
 
 interface DeskPanelProps {
+  id?: string;
   children: ReactNode;
 }
 
@@ -100,6 +101,7 @@ export function DeskPanel(props: DeskPanelProps): ReactElement {
 
   return (
     <div
+      id={props.id}
       className={`desk-panel${resizing ? " is-resizing" : ""}`}
       ref={panelRef}
       style={heightPct !== null ? { height: `${heightPct}cqh` } : undefined}

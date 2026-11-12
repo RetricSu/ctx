@@ -1,6 +1,6 @@
 import type { AgentRun, AgentRunStatus } from "../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../shared/ipc.js";
-import type { TaskTimelineItem } from "./task-timeline.js";
+import { splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 // The Manager desk is one pseudo-task per project whose whole history renders
 // as a single thread. Underneath, each run is one conversation: follow-ups
@@ -116,8 +116,9 @@ export function formatDeskRelativeTime(iso: string, nowMs: number): string {
 }
 
 export interface DeskExchangeSummary {
-  /** Latest assistant text (whitespace-collapsed), falling back to the user's own message. */
+  /** Latest response, assembled from streamed chunks, or the unanswered request. */
   text: string;
+  source: "assistant" | "user";
   at: string;
   failed: boolean;
   /** The latest session's run status (null for the optimistic tail). */
@@ -132,23 +133,45 @@ function toStripExcerpt(text: string): string {
 /** What the collapsed desk strip shows: the tail of the latest session. */
 export function latestDeskExchange(timeline: readonly TaskTimelineItem[], runs: readonly AgentRun[]): DeskExchangeSummary | null {
   const sessions = groupDeskSessions(timeline, runs);
-  const latest = sessions.at(-1);
+  const latest = sessions.filter((session) => session.items.some((item) => item.kind !== "local" || !item.queued)).at(-1);
   if (!latest) return null;
   let text = "";
   let at = "";
-  for (let index = latest.items.length - 1; index >= 0; index -= 1) {
-    const item = latest.items[index]!;
-    if (item.kind === "run" && item.event.kind === "text" && item.event.text.trim()) {
-      text = toStripExcerpt(item.event.text);
+  let userText = "";
+  let userAt = "";
+  let boundary = true;
+  for (const item of latest.items) {
+    if (item.kind === "local") {
+      if (item.queued) continue;
+      userText = item.text;
+      userAt = item.createdAt;
+      text = "";
+      boundary = true;
+      continue;
+    }
+    const event = item.event;
+    if (event.kind === "followup" && event.status === "sent" && event.source !== "initial" && event.source !== "manager-supervisor") {
+      userText = event.message;
+      userAt = item.createdAt;
+      text = "";
+      boundary = true;
+    } else if (event.kind === "text") {
+      if (boundary) text = "";
+      text += event.text;
       at = item.updatedAt;
-      break;
+      boundary = false;
+    } else if (splitsAssistantText(event.kind)) {
+      boundary = true;
     }
   }
-  if (!text && latest.firstUserMessage) {
-    text = latest.firstUserMessage;
-    at = latest.items[0]?.createdAt ?? latest.startedAt;
-  }
-  return { text, at: at || latest.startedAt, failed: latest.failed, runStatus: latest.status };
+  const answer = toStripExcerpt(stripContinuityCandidates(text));
+  return {
+    text: answer || toStripExcerpt(userText),
+    source: answer ? "assistant" : "user",
+    at: (answer ? at : userAt) || latest.startedAt,
+    failed: latest.failed,
+    runStatus: latest.status,
+  };
 }
 
 /** Card meta line: start time plus run duration when the run has completed. */

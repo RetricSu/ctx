@@ -33,8 +33,6 @@ const sharedRemindersSource = readFileSync(path.join(process.cwd(), "desktop", "
 const threadAttachmentsSource = readFileSync(path.join(rendererRoot, "components", "thread-attachments.tsx"), "utf8");
 const deskConversationSource = readFileSync(path.join(rendererRoot, "components", "DeskConversation.tsx"), "utf8");
 const deskPanelSource = readFileSync(path.join(rendererRoot, "components", "DeskPanel.tsx"), "utf8");
-const deskSessionsSource = readFileSync(path.join(rendererRoot, "components", "DeskSessions.tsx"), "utf8");
-const deskStripSource = readFileSync(path.join(rendererRoot, "components", "DeskStrip.tsx"), "utf8");
 const deskComposerSource = readFileSync(path.join(rendererRoot, "components", "DeskComposer.tsx"), "utf8");
 const taskFloorComponentSource = readFileSync(path.join(rendererRoot, "components", "TaskFloor.tsx"), "utf8");
 const taskFloorSource = readFileSync(path.join(rendererRoot, "task-floor.ts"), "utf8");
@@ -919,19 +917,8 @@ test("the floor keeps Manager sessions and composer preferences scoped to the pr
   assert.match(appSource, /const canStopDesk = Boolean\(deskLive && deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\);/);
   assert.match(appSource, /const deskLiveRun = useMemo\(\(\) => \{[\s\S]*?liveSessions\.find\(\([\s\S]*?deskRuns\.find\(\([\s\S]*?\}, \[deskId, deskRuns, liveSessions\]\);/);
   assert.match(appSource, /const deskWorking = Boolean\(deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
-  // The selected session key is the only cursor: a run id, the local key after
-  // New conversation, or null to follow the latest run. No separate boolean.
-  assert.match(appSource, /const deskTargetSessionKey = deskSessionKey \?\? deskRuns\.at\(-1\)\?\.id \?\? DESK_LOCAL_SESSION_KEY;/);
-  assert.match(appSource, /const deskTargetRunId = deskTargetSessionKey === DESK_LOCAL_SESSION_KEY \? null : deskTargetSessionKey;/);
-  assert.doesNotMatch(appSource, /deskNewConversation/);
-  assert.doesNotMatch(appSource, /deskSelectedRunId/);
-  assert.match(appSource, /api\.releaseManagerDesk\(activeRepoId\)/);
-  assert.match(appSource, /setDeskSessionKey\(DESK_LOCAL_SESSION_KEY\)/);
-  // A collapsed New conversation still reveals the armed empty state.
-  assert.match(appSource, /setDeskSessionKey\(DESK_LOCAL_SESSION_KEY\);\s*\/\/ The armed empty state lives in the panel: reveal it so a collapsed[\s\S]*?setDeskPanelOpen\(true\);/);
-  assert.match(appSource, /setDeskSessionKey\(run\.id\)/);
-  assert.match(appSource, /selectedKey=\{deskTargetSessionKey\}/);
-  assert.match(appSource, /onSelectSession=\{\(key\) => setDeskSessionKey\(key\)\}/);
+  // Instructions continue the latest project assistant run.
+  assert.match(appSource, /const deskTargetRunId = deskRuns\.at\(-1\)\?\.id \?\? null/);
   assert.match(appSource, /floorOpen \? deskTimeline\.length : 0/);
   // Floor writes desk prefs, not project composer prefs.
   assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);
@@ -945,7 +932,6 @@ test("the floor keeps Manager sessions and composer preferences scoped to the pr
   assert.match(appSource, /<DeskComposer[\s\S]*?runtimeHandoffNotice=\{deskRuntimeHandoffNotice\}/);
   assert.match(appSource, /deskConversationRuntimeId && deskConversationRuntimeId !== effectiveRuntimeTarget\.runtimeId/);
   assert.match(appSource, /onToggleOpen=\{setDeskPanelOpen\}/);
-  assert.match(appSource, /onNewConversation=\{\(\) => void newDeskConversation\(\)\}/);
   assert.match(appSource, /canStop=\{canStopDesk\}/);
   assert.match(appSource, /canStop=\{canStopTask\}/);
   assert.match(appSource, /runs=\{floorRuns\}/);
@@ -975,31 +961,13 @@ test("the desk panel top edge drags to resize and remembers the height globally"
   assert.match(deskPanelSource, /aria-orientation="horizontal"/);
 });
 
-test("the open desk picks conversations from one compact selector and renders only the selected thread", () => {
-  assert.match(deskConversationSource, /groupDeskSessions\(props\.timeline, props\.runs\)/);
-  assert.match(deskConversationSource, /sessions\.find\(\(candidate\) => candidate\.key === props\.sessionKey\)/);
-  assert.match(deskConversationSource, /const items = session\?\.items \?\? \[\]/);
-  // Armed New conversation and a first-ever conversation get quiet empty states.
-  assert.match(deskConversationSource, /DESK_LOCAL_SESSION_KEY/);
+test("Manager activity preserves runtime handoff notices and error details", () => {
   assert.match(deskConversationSource, /friendlyErrorMessage/);
-  // A runtime-switch handoff must not look like a blank wait: the summarizing /
-  // switched status events surface in the thread as a RuntimeSwitchNotice so the
-  // desk shows what it is doing while the brief is captured.
+  // Summarizing and switched notices keep runtime transitions understandable.
   assert.match(deskConversationSource, /RuntimeSwitchNotice/);
   assert.match(deskConversationSource, /isVisibleRuntimeSwitchStatus/);
   assert.match(deskConversationSource, /isCompletedRuntimeSwitchStatus/);
   assert.match(deskConversationSource, /lastRuntimeSwitchNoticeId/);
-  assert.doesNotMatch(deskConversationSource, /expandedSessions/);
-  assert.doesNotMatch(deskConversationSource, /formatDeskSessionMeta/);
-  // The session history lives in one compact details selector above the thread;
-  // its menu retains the row-level status and time metadata.
-  assert.match(deskSessionsSource, /useDismissibleDetails\(menuRef\)/);
-  assert.match(deskSessionsSource, /session\.firstUserMessage/);
-  assert.match(deskSessionsSource, /DESK_LOCAL_SESSION_KEY/);
-  assert.match(deskSessionsSource, /\.\.\.props\.sessions\]\.reverse\(\)/);
-  assert.match(deskSessionsSource, /deskRunStatusLabel/);
-  // The strip is the collapsed affordance only; it no longer carries an open state.
-  assert.match(deskStripSource, /aria-expanded=\{false\}/);
 });
 
 test("task floor supports view toggle between global floor and board", () => {
@@ -1062,20 +1030,17 @@ test("the desk scroller, not main-scroll, follows new Manager messages", () => {
 test("switching projects while the floor is open re-pins the desk and remounts the thread", () => {
   // The pin effect re-runs when the project desk changes, not only on floor open.
   const pinStart = appSource.indexOf("deskStickToBottomRef.current = true;\n");
-  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId, deskPanelOpen, deskTargetSessionKey]);", pinStart);
+  const pinEnd = appSource.indexOf("\n  }, [floorOpen, deskId, deskPanelOpen]);", pinStart);
   assert.ok(pinStart >= 0 && pinEnd > pinStart);
   const pinEffect = appSource.slice(pinStart, pinEnd);
   assert.match(pinEffect, /scroller\.scrollTo\(\{ top: scroller\.scrollHeight \}\)/);
   assert.doesNotMatch(pinEffect, /floorDeskTimeline/);
   // A fresh key per desk keeps the previous desk's scroll offset from leaking.
-  assert.match(appSource, /<DeskComposer\s+key=\{deskId\}\s+hasContent=\{deskHasContent\}/);
+  assert.match(appSource, /<DeskComposer\s+key=\{deskId\}/);
 });
 
-test("the floor chat panel expands on composer focus and collapses when clicking the task floor lanes", () => {
-  // 1. When the chat panel is collapsed, focusing in the input box automatically expands it.
-  assert.match(deskComposerSource, /onFocus=\{\(\) => \{\s*if \(!props\.open\) \{\s*props\.onToggleOpen\(true\);/);
-
-  // 2. When the user clicks the task floor lanes in the background, the panel automatically collapses.
+test("Manager activity collapses when selecting a task or clicking the floor lanes", () => {
+  // When the user clicks the task floor lanes in the background, the panel automatically collapses.
   assert.match(taskFloorComponentSource, /onFloorClick\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
   assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
