@@ -1241,6 +1241,36 @@ test("TaskRunService create_task starts an isolated sibling run", async () => {
     true,
   );
 
+  const scheduledAt = new Date(Date.now() + 60 * 60_000).toISOString();
+  const scheduled = await toolSession.invoke("create_task", {
+    title: "Scheduled docs pass",
+    startMode: "scheduled",
+    scheduledAt,
+  });
+  assert.match(scheduled, /without starting it/);
+  assert.match(scheduled, /one-shot first run is scheduled/);
+  const scheduledTask = (await projectService.listTasks()).find((item) => item.title === "Scheduled docs pass");
+  assert.ok(scheduledTask);
+  assert.equal(scheduledTask.status, "ready_to_run");
+  assert.equal(scheduledTask.startMode, "scheduled");
+  assert.equal(scheduledTask.scheduledAt, scheduledAt);
+  assert.equal(fake.starts.length, 4);
+
+  const rescheduledAt = new Date(Date.now() + 90 * 60_000).toISOString();
+  await toolSession.invoke("update_task", {
+    taskId: scheduledTask.id,
+    startMode: "scheduled",
+    scheduledAt: rescheduledAt,
+  });
+  assert.equal((await projectService.getTask(scheduledTask.id)).scheduledAt, rescheduledAt);
+  assert.equal(fake.starts.length, 4);
+
+  await toolSession.invoke("update_task", { taskId: scheduledTask.id, startMode: "manual" });
+  const unscheduledTask = await projectService.getTask(scheduledTask.id);
+  assert.equal(unscheduledTask.startMode, "manual");
+  assert.equal(unscheduledTask.scheduledAt, undefined);
+  assert.equal(fake.starts.length, 4);
+
   const reviewer = (await agents.listAgents()).find((item) => item.id === "agent_reviewer");
   assert.ok(reviewer);
   const reviewerRuntime: RuntimeTarget = {

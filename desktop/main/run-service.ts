@@ -5130,6 +5130,8 @@ ${message}`;
       owner,
       ...(owner.type === "agent" ? { ownerAgentId: owner.id } : {}),
       placement: input.placement,
+      ...(input.startMode ? { startMode: input.startMode } : {}),
+      ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
     });
     // Notify the renderer on the NEW task id. Parent/desk status events are
     // skipped by the sidebar refresh guard, so queued creates would otherwise
@@ -5140,6 +5142,16 @@ ${message}`;
       status: created.status,
       message: `Created task ${created.title}.`,
     });
+    if (created.startMode === "scheduled") {
+      this.scheduleTask(created);
+      await this.recordAndEmit(active, {
+        taskId: active.taskId,
+        kind: "status",
+        status: "running",
+        message: `Created task ${created.title}; scheduled to start at ${created.scheduledAt}.`,
+      });
+      return `Created task ${created.title} (${created.id}) without starting it. Its one-shot first run is scheduled for ${created.scheduledAt}. It does not change this task.${ownerNote}`;
+    }
     if (!input.autostart) {
       await this.recordAndEmit(active, {
         taskId: active.taskId,
@@ -5256,6 +5268,14 @@ ${message}`;
 
     if (input.title !== undefined) {
       task = await this.projectService.setTaskTitle(task.id, input.title);
+    }
+
+    if (input.startMode !== undefined) {
+      task = await this.updateTaskSchedule({
+        taskId: task.id,
+        startMode: input.startMode,
+        ...(input.scheduledAt ? { scheduledAt: input.scheduledAt } : {}),
+      });
     }
 
     const titleChanged = task.title !== originalTitle;
