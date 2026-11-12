@@ -10,35 +10,16 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   private closing = false;
   private shutdownPromise: Promise<void> | null = null;
 
-  private inventory: { value: RuntimeInventory; expiresAt: number } | null = null;
   private inspection: Promise<RuntimeInventory> | null = null;
 
   constructor(private readonly options: {
     inspect?: () => Promise<RuntimeInventory>;
-    now?: () => number;
   } = {}) {}
 
-  async inspectAll(options: { refresh?: boolean } = {}): Promise<RuntimeInventory> {
+  async inspectAll(): Promise<RuntimeInventory> {
     if (this.closing) throw new Error("Agent runtimes are shutting down.");
-    const now = this.options.now ?? Date.now;
-    // Starts still validate their selected binary. Reuse only the inventory used
-    // for routing, so concurrent sends do not spawn five version probes apiece.
-    if (!options.refresh && this.inventory) {
-      if (now() >= this.inventory.expiresAt) {
-        // Keep sends off the probe path once warm. Explicit refresh still waits
-        // for fresh results; failed background refreshes retain the last inventory.
-        void this.inspectAll({ refresh: true }).catch(() => undefined);
-      }
-      return structuredClone(this.inventory.value);
-    }
-    if (!this.inspection) {
-      this.inspection = (this.options.inspect ?? (() => this.inspectInstalledRuntimes()))()
-        .then((value) => {
-          this.inventory = { value: structuredClone(value), expiresAt: now() + 30_000 };
-          return value;
-        })
-        .finally(() => { this.inspection = null; });
-    }
+    // One startup snapshot for the app session. Actual launches report failures.
+    this.inspection ??= (this.options.inspect ?? (() => this.inspectInstalledRuntimes()))();
     return structuredClone(await this.inspection);
   }
 
@@ -78,6 +59,13 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
           : target.runtimeId === "dsh"
             ? new DshWebService()
             : new OpenCodeService();
+    const start = service.start.bind(service);
+    service.start = async (options) => {
+      const inventory = await this.inspectAll();
+      const installation = inventory.runtimes.find((runtime) => runtime.id === target.runtimeId);
+      if (!installation) throw new Error(`Runtime is missing from inventory: ${target.runtimeId}`);
+      await start({ ...options, installation });
+    };
     this.services.add(service);
     const stop = service.stop.bind(service);
     service.stop = async () => {

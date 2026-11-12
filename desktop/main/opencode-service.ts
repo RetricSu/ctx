@@ -129,6 +129,7 @@ export interface OpenCodeServiceOptions {
 }
 
 export interface StartOptions {
+  installation?: RuntimeInspection;
   cwd: string;
   /** Candidate generation is a private read-only pipeline, not an Agent role. */
   candidate?: boolean;
@@ -212,7 +213,7 @@ export class OpenCodeService implements AgentRuntimeService {
       }
 
       const inspection = await this.awaitStart(
-        this.inspectInstallation(),
+        options.installation ? Promise.resolve(options.installation) : this.inspectInstallation(),
         generation,
         startAbort.signal,
       );

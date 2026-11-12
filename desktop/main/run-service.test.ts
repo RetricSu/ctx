@@ -327,6 +327,34 @@ test("TaskRunService persists burst text in bounded batches before tool barriers
   }
 });
 
+test("TaskRunService surfaces CLI startup failure in the conversation and clears the live run", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-start-failure-"));
+  const projects = new ProjectService({ stateRoot });
+  const preflight = await projects.selectRepository(repo);
+  const task = await projects.createTask({ repoId: preflight.repoId, title: "Missing CLI", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  fake.startHook = () => { throw new Error("spawn /missing/cli ENOENT"); };
+  const runs = new TaskRunService(projects, fakeRuntimeFactory(() => fake));
+  const events: TaskRunEvent[] = [];
+  runs.subscribe((event) => events.push(event));
+  try {
+    await assert.rejects(runs.runTask(task.id), /ENOENT/);
+    const run = (await runs.listTaskAgentRuns(task.id)).at(-1)!;
+    assert.equal(run.status, "failed");
+    assert.match(run.issue ?? "", /ENOENT/);
+    assert.ok(events.some((event) => event.kind === "error" && /ENOENT/.test(event.message)));
+    const stored = await runs.listRunEvents(run.id);
+    assert.ok(stored.some((event) => event.kind === "error" && /ENOENT/.test(String(event.payload.message))));
+    assert.equal(fake.prompts.length, 0);
+    assert.equal(fake.stopped, true);
+    assert.deepEqual(runs.listLiveSessions().sessions, []);
+    assert.notEqual((await projects.getTask(task.id)).status, "running");
+  } finally {
+    await runs.shutdown();
+  }
+});
+
 test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, and stop", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

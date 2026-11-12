@@ -87,7 +87,7 @@ const api: DesktopApi = Object.freeze({
     ipcRenderer.on(DESKTOP_IPC.phoneBridgeEvent, wrapped);
     return () => ipcRenderer.removeListener(DESKTOP_IPC.phoneBridgeEvent, wrapped);
   },
-  inspectRuntimes: (refresh?: boolean) => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes, refresh),
+  inspectRuntimes: () => ipcRenderer.invoke(DESKTOP_IPC.inspectRuntimes),
   listRuntimeModels: (input: ListRuntimeModelsInput) => ipcRenderer.invoke(DESKTOP_IPC.listRuntimeModels, input),
   inspectUsage: (input: InspectUsageInput) => ipcRenderer.invoke(DESKTOP_IPC.inspectUsage, input),
   refreshUsage: () => ipcRenderer.invoke(DESKTOP_IPC.refreshUsage),

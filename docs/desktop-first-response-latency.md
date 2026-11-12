@@ -10,23 +10,24 @@ Manager desk、side chat、成员启动和部分恢复流程也使用这个入�
 即使只使用 Codex，也会等待 Pi、Oh My Pi、OpenCode 和 DSH。
 界面启动时已经检查过一遍，随后发送首条消息仍会重复检查。
 
-本次对这个 inventory 加入 30 秒新鲜期（从检查完成起算），合并并发检查。
-后续按用户要求，主进程就绪时即后台预检，不阻塞窗口初始化；
-界面启动读取这份结果或共享未完成的预检，不再强制重复探测。
-界面的手动运行时检查使用 `refresh: true`，绕过已完成缓存，仍共享正在进行的检查。
+按用户确认的乐观策略，主进程就绪时后台检查一次，不阻塞窗口初始化。
+这一次检查的 Promise 和结果保留整个 App 会话；所有后续读取和会话启动复用同一个结果。
+移除了 30 秒新鲜期、过期后台刷新、强制刷新参数和检查重试逻辑。
 返回值深复制，防止调用方修改共享 inventory。
-选中 CLI 在 `service.start` 中的版本、可用性校验继续执行，实际进程照常启动。
-没有改动 Context 校验、权限、交付接受或 prompt。
 
-已有缓存即使超过 30 秒，发送也直接复用旧结果，同时发起一次后台刷新，
-不再等待全部 CLI 检查。刷新失败保留旧结果，下次读取会重试；手动刷新会等待并报告错误。
-没有定时轮询或常驻 Agent 进程，闲置时不会每 30 秒启动五个 CLI。
+RuntimeRegistry 把已缓存的安装结果传给选中 CLI 的 `service.start`，
+因此实际启动前也不再重复执行 `--version`。独立使用 service、未提供缓存时仍执行原检查。
+真实进程启动、协议握手、任务 worktree、权限配置和 profile 读取照常执行。
+没有改动 Context 校验、交付接受或 prompt。
 若用户在首次预检尚未完成时立即发送，仍会共享并等待这一次冷检查。
 
-运行时安装、删除或 profile 变动在后台刷新完成前可能尚未反映到路由 inventory，
-刷新失败时旧 inventory 可保留超过 30 秒。可通过界面的运行时刷新立即重新检查。
-这意味着刚安装的运行时或新 profile 可能需要刷新后才能选择；
-实际启动仍会读取并校验选中运行时及其配置，不以缓存代替执行校验。
+接受的取舍：App 运行期间安装、升级或删除 CLI，不主动更新版本和可用性快照；
+版本对应的兼容性/能力判断也沿用启动结果。重新打开 App 后才重新检查。
+若缓存中的 CLI 路径已失效，实际启动会报告错误，而不是触发重检。
+五种运行时的失效路径测试均确认 `start` 拒绝：四种报告 `ENOENT`，OpenCode 报告服务未就绪即退出；
+TaskRunService 的启动失败测试确认对话收到并持久化 error 事件、run 标记 failed、
+runtime 释放且不会继续发送 prompt。没有为此新增恢复或重试分支。
+
 预建 session 未纳入本次范围：它绑定任务 worktree、权限和工具，不能当作全应用共享的预加载。
 
 ## 本地测量
@@ -34,6 +35,7 @@ Manager desk、side chat、成员启动和部分恢复流程也使用这个入�
 Node v24.8.0、macOS arm64，当前机器五种 CLI 均已安装。
 没有请求模型，没有启动 Electron，没有读取个人任务数据库。
 命令：`node --import tsx scripts/runtime-inspection-bench.ts`。
+下表保留首次优化时的测量；当前脚本用独立 Registry 模拟每次 App 打开，再读取同一会话缓存。
 
 | 轮次 | 重新检查五种 CLI | 紧接着模拟发送时读取缓存 |
 | --- | ---: | ---: |
@@ -61,10 +63,10 @@ prompt 之后仍可能包含运行时准备、网络、供应商排队与模型�
 
 ## 检查
 
-- `zsh scripts/accept-check-fast.sh`：core 22/22、desktop typecheck、桌面快测 921/921 通过。
+- `zsh scripts/accept-check-fast.sh`：core 22/22、desktop typecheck、桌面快测 919/919 通过。
 - `pnpm run build:desktop`：通过。
-- `node --import tsx --test desktop/main/runtime-registry.test.ts`：7/7 通过。
-- 单独筛选 `TaskRunService starts a main-lane Agent, handles permissions, follow-up, and stop`：1/1 通过。
+- `node --import tsx --test desktop/main/runtime-registry.test.ts`：5/5 通过。
+- 单独筛选 `TaskRunService surfaces CLI startup failure`：1/1 通过。
 - `git diff --check`：通过。
 
 曾启动未筛选的 run-service 补充套件，随后主动中断以收敛到相关启动用例；

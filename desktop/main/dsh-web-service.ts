@@ -221,7 +221,7 @@ export class DshWebService implements AgentRuntimeService {
     if (options.target.profileId) {
       throw new Error("DeepSeek Harness currently supports only its built-in web profile.");
     }
-    const inspection = await inspectDshInstallation(this.binaryPath, this.expectedVersion);
+    const inspection = options.installation ?? await inspectDshInstallation(this.binaryPath, this.expectedVersion);
     if (!inspection.compatible || !inspection.binaryPath) {
       throw new Error(inspection.issue ?? `DeepSeek Harness ${this.expectedVersion} or newer is required.`);
     }

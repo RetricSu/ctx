@@ -817,12 +817,12 @@ export function App(): ReactElement {
     catch (error) { setNotice(errorMessage(error)); }
   }, []);
 
-  const inspectRuntime = useCallback(async (refresh = true) => {
+  const inspectRuntime = useCallback(async () => {
     setRuntime({ status: "checking", inspection: null, message: "Checking agent runtimes…" });
     try {
       const api = window.ctxDesktop;
       if (!api) throw new Error("Desktop preload API is unavailable.");
-      const inspection = await api.inspectRuntimes(refresh);
+      const inspection = await api.inspectRuntimes();
       const compatible = inspection.runtimes.filter((candidate) => candidate.compatible);
       setRuntime({
         status: compatible.length > 0 ? "ready" : "blocked",
@@ -2683,7 +2683,7 @@ export function App(): ReactElement {
   }, [activeRepoId, beginTaskAction, endTaskAction, refreshWorkspace, selectedTask, selectedTaskId]);
 
   useEffect(() => {
-    void Promise.all([inspectRuntime(false), refreshWorkspace(), loadAppInfo(), loadAppSettings(), loadPhoneBridge()]);
+    void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings(), loadPhoneBridge()]);
   }, [inspectRuntime, loadAppInfo, loadAppSettings, loadPhoneBridge, refreshWorkspace]);
 
   useEffect(() => {

@@ -130,7 +130,7 @@ export class PiCliService implements AgentRuntimeService {
     if (options.target.runtimeId !== this.runtimeId) {
       throw new Error(`${this.runtimeLabel} received a ${options.target.runtimeId} runtime target.`);
     }
-    const inspection = await inspectPiInstallation({
+    const inspection = options.installation ?? await inspectPiInstallation({
       binaryPath: this.binaryPath,
       expectedVersion: this.expectedVersion,
       runtimeId: this.runtimeId,

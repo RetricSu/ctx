@@ -504,8 +504,8 @@ export class TaskRunService {
     return this.snapshotLiveSessions();
   }
 
-  inspectRuntimes(refresh = true) {
-    return this.runtimeFactory.inspectAll({ refresh });
+  inspectRuntimes() {
+    return this.runtimeFactory.inspectAll();
   }
 
   async listModels(repoId: string, target: RuntimeTarget): Promise<RuntimeModelCatalog> {
