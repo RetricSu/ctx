@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   buildTree,
+  inspectCommitHistory,
   inspectProjectFileTree,
   inspectWorktreeDiffSummary,
   parseStatusZ,
@@ -202,4 +203,59 @@ test("inspectWorktreeDiffSummary dispatches independent git reads concurrently",
   assert.equal(baseSummary.additions, 7);
   assert.equal(baseSummary.deletions, 3);
   assert.equal(baseSummary.files?.length, 2);
+});
+
+test("inspectCommitHistory returns empty when repo has no HEAD", async () => {
+  const runGit: GitRunner = async (_cwd, args) => {
+    if (args.includes("HEAD")) throw new Error("fatal: your current branch 'master' does not have any commits yet");
+    return "";
+  };
+  const result = await inspectCommitHistory({
+    repoId: "repo_empty",
+    cwd: "/tmp/empty",
+    runGit,
+  });
+  assert.equal(result.head, null);
+  assert.equal(result.commits.length, 0);
+  assert.equal(result.truncated, false);
+});
+
+test("inspectCommitHistory parses commit log with metadata and shortstat", async () => {
+  const logOutput = [
+    "\x1e59f75f36689bc43251219a9dc20bf1829beb59f0\x1f59f75f3\x1fAlice\x1falice@example.com\x1f2026-11-12T17:25:57+08:00\x1fMerge commit\x1f\x1f",
+    "\x1e0e0febc00bb8d6a0fd01ab0b8d0f04d66019f20a\x1f0e0febc\x1fBob\x1fbob@example.com\x1f2026-11-12T17:22:36+08:00\x1ffix: resolve latency\x1fExtended details here\x1f16 files changed, 1872 insertions(+), 28 deletions(-)",
+  ].join("\n");
+
+  const runGit: GitRunner = async (_cwd, args) => {
+    if (args.includes("rev-parse") && args.includes("--verify")) return "59f75f36689bc43251219a9dc20bf1829beb59f0\n";
+    if (args.includes("rev-parse") && args.includes("--abbrev-ref")) return "main\n";
+    if (args.includes("log")) return logOutput;
+    return "";
+  };
+
+  const result = await inspectCommitHistory({
+    repoId: "repo_1",
+    cwd: "/tmp/repo",
+    limit: 10,
+    runGit,
+  });
+
+  assert.equal(result.head, "59f75f36689bc43251219a9dc20bf1829beb59f0");
+  assert.equal(result.branch, "main");
+  assert.equal(result.commits.length, 2);
+  assert.equal(result.truncated, false);
+
+  const [first, second] = result.commits;
+  assert.equal(first?.shortHash, "59f75f3");
+  assert.equal(first?.authorName, "Alice");
+  assert.equal(first?.subject, "Merge commit");
+  assert.equal(first?.filesChanged, undefined);
+
+  assert.equal(second?.shortHash, "0e0febc");
+  assert.equal(second?.authorName, "Bob");
+  assert.equal(second?.subject, "fix: resolve latency");
+  assert.equal(second?.body, "Extended details here");
+  assert.equal(second?.filesChanged, 16);
+  assert.equal(second?.insertions, 1872);
+  assert.equal(second?.deletions, 28);
 });

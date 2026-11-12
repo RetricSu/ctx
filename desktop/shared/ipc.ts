@@ -195,6 +195,7 @@ export const DESKTOP_IPC = {
   removeStaleProjectWorktrees: "ctx-desktop:workspace:remove-stale-worktrees",
   listProjectFileTree: "ctx-desktop:workspace:list-file-tree",
   listWorktreeDiffSummary: "ctx-desktop:workspace:list-diff-summary",
+  listCommitHistory: "ctx-desktop:workspace:list-commit-history",
   previewProjectFile: "ctx-desktop:workspace:preview-file",
   startProjectTerminal: "ctx-desktop:workspace:start-terminal",
   writeProjectTerminal: "ctx-desktop:workspace:write-terminal",
@@ -597,6 +598,7 @@ export interface DesktopApi {
   removeStaleProjectWorktrees(repoId: string): Promise<ProjectWorktreeSnapshot>;
   listProjectFileTree(input: ListProjectFileTreeInput): Promise<ProjectFileTree>;
   listWorktreeDiffSummary(input: ListProjectFileTreeInput): Promise<WorktreeDiffSummary>;
+  listCommitHistory(input: ListCommitHistoryInput): Promise<ProjectCommitHistory>;
   previewProjectFile(input: PreviewProjectFileInput): Promise<ProjectFilePreview>;
   startProjectTerminal(input: StartProjectTerminalInput): Promise<ProjectTerminalSession>;
   writeProjectTerminal(input: WriteProjectTerminalInput): Promise<void>;
@@ -2013,6 +2015,35 @@ export interface ListProjectFileTreeInput {
   repoId: string;
   taskId?: string | null;
   view?: "changes" | "all";
+}
+
+export interface ListCommitHistoryInput {
+  repoId: string;
+  taskId?: string | null;
+  limit?: number;
+}
+
+export interface GitCommitRecord {
+  hash: string;
+  shortHash: string;
+  authorName: string;
+  authorEmail: string;
+  committedAt: string;
+  subject: string;
+  body: string;
+  stat?: string;
+  filesChanged?: number;
+  insertions?: number;
+  deletions?: number;
+}
+
+export interface ProjectCommitHistory {
+  repoId: string;
+  taskId: string | null;
+  branch: string | null;
+  head: string | null;
+  commits: GitCommitRecord[];
+  truncated: boolean;
 }
 
 export interface PreviewProjectFileInput {

@@ -86,6 +86,7 @@ import { TaskThread } from "./components/TaskThread.js";
 import { TaskTitleMenu } from "./components/TaskTitleMenu.js";
 import { ContextWorkspace } from "./components/ContextWorkspace.js";
 import { FileTree } from "./components/FileTree.js";
+import { CommitHistoryDialog } from "./components/CommitHistoryDialog.js";
 import { ProjectTerminal } from "./components/ProjectTerminal.js";
 import { WorktreeManager } from "./components/WorktreeManager.js";
 import { ImagePreview } from "./components/ImagePreview.js";
@@ -283,6 +284,7 @@ export function App(): ReactElement {
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [fileTreeOpen, setFileTreeOpen] = useState(false);
   const [changesReviewOpen, setChangesReviewOpen] = useState(false);
+  const [commitHistoryOpen, setCommitHistoryOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
   const [deskPanelOpen, setDeskPanelOpen] = useState(false);
   // The selected Manager conversation: a run id, or null to follow the latest
@@ -3910,6 +3912,9 @@ export function App(): ReactElement {
           <Composer
             projectName={activeProject?.name ?? null}
             branch={composerTask?.branchName ?? activeProject?.branch ?? null}
+            commit={composerTask ? (composerTask.baseHead || null) : (activeProject?.head ?? null)}
+            hasCommit={activeProject?.hasCommit}
+            onOpenCommitHistory={() => setCommitHistoryOpen(true)}
             repoId={activeProject?.repoId ?? null}
             taskId={composerTask?.id ?? null}
             onOpenFileTree={openWorktreeReview}
@@ -4035,6 +4040,15 @@ export function App(): ReactElement {
             taskId={selectedTask?.id ?? null}
             projectName={activeProject.name}
             onClose={() => setChangesReviewOpen(false)}
+          />
+        ) : null}
+        {activeProject && commitHistoryOpen ? (
+          <CommitHistoryDialog
+            repoId={activeProject.repoId}
+            taskId={selectedTask?.id ?? null}
+            projectName={activeProject.name}
+            branch={composerTask?.branchName ?? activeProject.branch ?? null}
+            onClose={() => setCommitHistoryOpen(false)}
           />
         ) : null}
         </div>

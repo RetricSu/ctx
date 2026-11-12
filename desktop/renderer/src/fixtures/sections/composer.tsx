@@ -66,6 +66,8 @@ const queuedFollowupLong: QueuedFollowupPreview = {
 function ComposerPanel(props: {
   projectName?: string;
   branch?: string;
+  commit?: string | null;
+  onOpenCommitHistory?(): void;
   queuedFollowups?: QueuedFollowupPreview[];
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
   imageAttachments?: ComposerImageAttachment[];
@@ -139,6 +141,8 @@ function ComposerPanel(props: {
       <Composer
         projectName={props.projectName ?? "ctx"}
         branch={props.branch ?? "ctx/task-fixture"}
+        commit={props.commit !== undefined ? props.commit : "59f75f3"}
+        onOpenCommitHistory={props.onOpenCommitHistory ?? noop}
         {...(props.diffSummary !== undefined
           ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
           : {})}

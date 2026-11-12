@@ -5,6 +5,8 @@ import { promisify } from "node:util";
 import type {
   FileTreeNode,
   FileTreeStatus,
+  GitCommitRecord,
+  ProjectCommitHistory,
   ProjectFilePreview,
   ProjectFileTree,
   ProjectWorktree,
@@ -387,6 +389,82 @@ export async function inspectWorktreeDiffSummary(options: {
     deletions,
     dirty,
     ...(files ? { files } : {}),
+  };
+}
+
+export async function inspectCommitHistory(options: {
+  repoId: string;
+  cwd: string;
+  taskId?: string | null | undefined;
+  limit?: number | undefined;
+  runGit?: GitRunner | undefined;
+}): Promise<ProjectCommitHistory> {
+  const cwd = await normalizePath(options.cwd);
+  const runGit = options.runGit ?? git;
+  const limit = options.limit && options.limit > 0 ? options.limit : 50;
+
+  const head = await runGit(cwd, ["rev-parse", "--verify", "HEAD"]).then((v) => v.trim()).catch(() => null);
+  if (!head) {
+    return {
+      repoId: options.repoId,
+      taskId: options.taskId ?? null,
+      branch: null,
+      head: null,
+      commits: [],
+      truncated: false,
+    };
+  }
+
+  const branch = await runGit(cwd, ["rev-parse", "--abbrev-ref", "HEAD"]).then((v) => v.trim()).catch(() => null);
+
+  const raw = await runGit(cwd, [
+    "log",
+    "-n",
+    String(limit + 1),
+    "--format=%x1e%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1f",
+    "--shortstat",
+  ]).catch(() => "");
+
+  const chunks = raw.split("\x1e").map((r) => r.trim()).filter(Boolean);
+  const truncated = chunks.length > limit;
+  const items = truncated ? chunks.slice(0, limit) : chunks;
+
+  const commits: GitCommitRecord[] = items.map((chunk) => {
+    const [hash, shortHash, authorName, authorEmail, committedAt, subject, body, statPart] = chunk.split("\x1f");
+    const stat = statPart ? statPart.trim() : undefined;
+    let filesChanged: number | undefined;
+    let insertions: number | undefined;
+    let deletions: number | undefined;
+    if (stat) {
+      const match = stat.match(/(\d+)\s+files? changed(?:,\s+(\d+)\s+insertions?\(\+\))?(?:,\s+(\d+)\s+deletions?\(-\))?/);
+      if (match) {
+        filesChanged = parseInt(match[1] ?? "0", 10) || 0;
+        insertions = parseInt(match[2] || "0", 10);
+        deletions = parseInt(match[3] || "0", 10);
+      }
+    }
+    return {
+      hash: hash?.trim() ?? "",
+      shortHash: shortHash?.trim() ?? "",
+      authorName: authorName?.trim() ?? "",
+      authorEmail: authorEmail?.trim() ?? "",
+      committedAt: committedAt?.trim() ?? "",
+      subject: subject?.trim() ?? "",
+      body: body?.trim() ?? "",
+      ...(stat ? { stat } : {}),
+      ...(filesChanged !== undefined ? { filesChanged } : {}),
+      ...(insertions !== undefined ? { insertions } : {}),
+      ...(deletions !== undefined ? { deletions } : {}),
+    };
+  });
+
+  return {
+    repoId: options.repoId,
+    taskId: options.taskId ?? null,
+    branch: branch === "HEAD" ? null : branch,
+    head,
+    commits,
+    truncated,
   };
 }
 

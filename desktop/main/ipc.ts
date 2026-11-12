@@ -73,6 +73,7 @@ import {
   type VerifyImpactedClaimInput,
   type VerifyProjectClaimInput,
   type ListProjectFileTreeInput,
+  type ListCommitHistoryInput,
   type PreviewProjectFileInput,
   type RemoveProjectWorktreeInput,
   type ResizeProjectTerminalInput,
@@ -1026,6 +1027,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertListProjectFileTreeInput(input);
     return projectService.listWorktreeDiffSummary(parsed.repoId, parsed.taskId ?? null);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.listCommitHistory, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertListCommitHistoryInput(input);
+    return projectService.listCommitHistory(parsed.repoId, parsed.taskId ?? null, parsed.limit);
   });
 
   ipcMain.handle(DESKTOP_IPC.previewProjectFile, async (event, input: unknown) => {
@@ -2046,6 +2053,27 @@ function assertListProjectFileTreeInput(value: unknown): ListProjectFileTreeInpu
   const taskId = assertOptionalTaskId(input.taskId);
   const view = input.view === "changes" || input.view === "all" ? input.view : undefined;
   return { repoId: input.repoId, ...(taskId ? { taskId } : {}), ...(view ? { view } : {}) };
+}
+
+function assertListCommitHistoryInput(value: unknown): ListCommitHistoryInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Commit history input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.repoId, "repoId");
+  const taskId = assertOptionalTaskId(input.taskId);
+  let limit: number | undefined;
+  if (input.limit !== undefined && input.limit !== null) {
+    if (typeof input.limit !== "number" || !Number.isFinite(input.limit) || input.limit <= 0) {
+      throw new Error("limit must be a positive number.");
+    }
+    limit = Math.floor(input.limit);
+  }
+  return {
+    repoId: input.repoId,
+    ...(taskId ? { taskId } : {}),
+    ...(limit !== undefined ? { limit } : {}),
+  };
 }
 
 function assertPreviewProjectFileInput(value: unknown): PreviewProjectFileInput {
