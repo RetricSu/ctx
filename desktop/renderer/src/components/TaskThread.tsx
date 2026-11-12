@@ -34,7 +34,7 @@ import {
 } from "../task-timeline.js";
 import { SquadMemberCard } from "./SquadMemberCard.js";
 import {
-  AnalysisMessage,
+  AssistantTextMessage,
   CandidateCard,
   FollowupDelivered,
   ManagerInterventionNotice,
@@ -42,7 +42,6 @@ import {
   HandoffProgress,
   type HandoffProgressState,
   HandoffSummary,
-  isAnalysisMessage,
   isCompletedRuntimeSwitchStatus,
   isReconnectStatus,
   isVisibleRuntimeSwitchStatus,
@@ -436,21 +435,18 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
     flushTools();
     const runId = textRunId;
     rendered.push(
-      <ThreadMessage
-        role="assistant"
+      <AssistantTextMessage
         key={`text-${textKey}`}
-        copyText={copyText}
-        timing={timings.get(textTimingKey) ?? null}
+        text={copyText}
         runId={runId}
         model={speakingModel(props.agentRuns, runId)}
         agent={speakingAgent(props.agentRuns, props.agents, runId) ?? props.agent ?? null}
+        timingStartedAt={timings.get(textTimingKey)?.startedAt ?? null}
+        timingCompletedAt={timings.get(textTimingKey)?.completedAt ?? null}
+        timingState={timings.get(textTimingKey)?.state ?? null}
         onQuote={props.onQuoteMessage}
-        onOpenDetails={() => props.onOpenAgentDetails(runId)}
-      >
-        {isAnalysisMessage(copyText)
-          ? <AnalysisMessage text={copyText} />
-          : <MarkdownMessage text={copyText} />}
-      </ThreadMessage>,
+        onOpenDetails={props.onOpenAgentDetails}
+      />,
     );
     textBuffer = "";
     textKey = "";

@@ -175,9 +175,17 @@ async function main() {
     });
     if (!wait.result.value?.ok) throw new Error(`fixture never rendered: ${JSON.stringify(wait.result.value)}`);
 
+    let chatLatency;
+    if (fixtureId.startsWith("chat-latency/")) {
+      const chat = await call("Runtime.evaluate", {
+        expression: "window.__ctxChatLatency.run()", awaitPromise: true, returnByValue: true,
+      });
+      if (chat.exceptionDetails) throw new Error(`chat probe failed: ${JSON.stringify(chat.exceptionDetails)}`);
+      chatLatency = chat.result.value;
+    }
     const measured = await call("Runtime.evaluate", { expression: probe, returnByValue: true });
     if (measured.exceptionDetails) throw new Error(`probe failed: ${JSON.stringify(measured.exceptionDetails)}`);
-    const result = { fixture: fixtureId, origin: server.origin, ...measured.result.value };
+    const result = { fixture: fixtureId, origin: server.origin, ...measured.result.value, ...(chatLatency ? { chatLatency } : {}) };
     if (asJson) console.log(JSON.stringify(result));
     else {
       console.log(`fixture          ${result.fixture}`);

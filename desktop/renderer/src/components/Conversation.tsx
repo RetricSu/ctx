@@ -183,6 +183,29 @@ export function FollowupDelivered(): ReactElement {
   );
 }
 
+// Keep completed message subtrees out of new-token renders. Timing fields and
+// the details callback stay separate so callers need no fresh object/closure.
+export const AssistantTextMessage = memo(function AssistantTextMessage(props: {
+  text: string;
+  runId: string | null;
+  model: string | null;
+  agent: AgentMarkSource | null;
+  timingStartedAt: string | null;
+  timingCompletedAt: string | null;
+  timingState: MessageTiming["state"] | null;
+  onQuote(text: string): void;
+  onOpenDetails(runId: string | null): void;
+}): ReactElement {
+  const timing = props.timingStartedAt && props.timingState
+    ? { startedAt: props.timingStartedAt, completedAt: props.timingCompletedAt, state: props.timingState } : null;
+  return (
+    <ThreadMessage role="assistant" copyText={props.text} timing={timing} runId={props.runId}
+      model={props.model} agent={props.agent} onQuote={props.onQuote} onOpenDetails={() => props.onOpenDetails(props.runId)}>
+      {isAnalysisMessage(props.text) ? <AnalysisMessage text={props.text} /> : <MarkdownMessage text={props.text} />}
+    </ThreadMessage>
+  );
+});
+
 export function ManagerInterventionNotice(props: {
   message: string;
   reason?: string | null;

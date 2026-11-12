@@ -141,7 +141,7 @@ test("Oh My Pi applies omp-specific spawn arguments for read-only and candidate 
     const session = await openAgentToolSession({
       context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
       tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
-      piRuntimeId: "omp",
+      runtimeId: "omp",
     });
     try {
       const readOnlyToolService = new PiCliService({ runtimeId: "omp", binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
@@ -264,9 +264,9 @@ test("generated runtime plugin templates do not embed static import declarations
 
 test("Oh My Pi tool adapters use its native TypeBox shim", async () => {
   const session = await openAgentToolSession({
+    runtimeId: "omp",
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
-    piRuntimeId: "omp",
   });
   try {
     const source = readFileSync(session.adapters.piExtensionPath, "utf8");
@@ -288,6 +288,7 @@ test("Pi injects a rename_task extension for a main-lane Agent", async () => {
   process.env.FAKE_PI_LOG = logPath;
   const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
+    runtimeId: "pi",
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
   });
@@ -335,6 +336,7 @@ test("Pi includes tool session names in allowlist for read-only workspace", asyn
 
   const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
+    runtimeId: "pi",
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
   });
@@ -373,6 +375,7 @@ test("Pi candidate mode ignores toolSession and uses --no-tools without extensio
 
   const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
   const session = await openAgentToolSession({
+    runtimeId: "pi",
     context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
     tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
   });
@@ -561,11 +564,86 @@ test("Pi RPC surfaces provider errors instead of treating an error stop as idle"
   }
 });
 
+for (const runtimeId of ["pi", "omp"] as const) {
+  test(`${runtimeId} reuses acknowledged settings, then reapplies them after model changes, resume and restart`, async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-settings-"));
+    const logPath = path.join(root, "requests.jsonl");
+    const binaryPath = path.join(root, "fake-pi");
+    writeFileSync(binaryPath, fakePiBinary());
+    chmodSync(binaryPath, 0o755);
+    const previousLog = process.env.FAKE_PI_LOG;
+    process.env.FAKE_PI_LOG = logPath;
+    const service = new PiCliService({ runtimeId, binaryPath, requestTimeoutMs: 2_000 });
+    const model = { providerId: "first-provider", modelId: "first-model" };
+    const options = {
+      cwd: root,
+      installation: { installed: true, compatible: true, binaryPath, version: "99.0.0", expectedVersion: "0.0.0", issue: null },
+      target: { runtimeId, profileId: null, model, reasoningEffort: "high" },
+    };
+    const settings = () => readLoggedRequests(logPath).filter((request) => ["set_model", "set_thinking_level"].includes(String(request.type)));
+    try {
+      await service.start(options);
+      const sessionId = await service.createSession("Settings");
+      assert.equal(await service.promptText(sessionId, "First", undefined, model), "done");
+      assert.equal(await service.promptText(sessionId, "Again", undefined, { ...model }), "done");
+      assert.deepEqual(settings().map((request) => request.type), ["set_model", "set_thinking_level"]);
+
+      assert.equal(await service.promptText(sessionId, "New model", undefined, { ...model, modelId: "second-model" }), "done");
+      assert.equal(await service.promptText(sessionId, "New provider", undefined, { ...model, providerId: "second-provider", modelId: "second-model" }), "done");
+      assert.equal(settings().length, 6);
+      await service.resumeSession(sessionId);
+      assert.equal(settings().length, 8);
+      assert.equal(await service.promptText(sessionId, "Resumed", undefined, model), "done");
+      assert.equal(settings().length, 8);
+      await service.stop();
+      await service.start(options);
+      assert.equal(settings().length, 10);
+    } finally {
+      await service.stop();
+      if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+      else process.env.FAKE_PI_LOG = previousLog;
+    }
+  });
+}
+
+for (const failure of ["model", "thinking"] as const) {
+  test(`Pi retries unacknowledged ${failure} settings before admitting the next prompt`, async () => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "ctx-pi-settings-failure-"));
+    const logPath = path.join(root, "requests.jsonl");
+    const binaryPath = path.join(root, "fake-pi");
+    writeFileSync(binaryPath, fakePiBinary({ failModelOnce: failure === "model", failThinkingOnce: failure === "thinking" }));
+    chmodSync(binaryPath, 0o755);
+    const previousLog = process.env.FAKE_PI_LOG;
+    process.env.FAKE_PI_LOG = logPath;
+    const service = new PiCliService({ binaryPath, requestTimeoutMs: 2_000 });
+    try {
+      await service.start({ cwd: root,
+        installation: { installed: true, compatible: true, binaryPath, version: "99.0.0", expectedVersion: "0.0.0", issue: null },
+        target: { runtimeId: "pi", profileId: null,
+          model: failure === "thinking" ? { providerId: "provider", modelId: "initial" } : null, reasoningEffort: "high" },
+      });
+      const sessionId = await service.createSession("Retry settings");
+      const model = { providerId: "provider", modelId: "changed" };
+      await assert.rejects(service.promptText(sessionId, "Rejected", undefined, model), new RegExp(`${failure} failed once`));
+      assert.equal(readLoggedRequests(logPath).filter((request) => request.type === "prompt").length, 0);
+      assert.equal(await service.promptText(sessionId, "Retry", undefined, model), "done");
+      const requests = readLoggedRequests(logPath);
+      assert.equal(requests.filter((request) => request.type === "prompt").length, 1);
+      assert.equal(requests.filter((request) => request.type === (failure === "model" ? "set_model" : "set_thinking_level")).length,
+        failure === "model" ? 2 : 3);
+    } finally {
+      await service.stop();
+      if (previousLog === undefined) delete process.env.FAKE_PI_LOG;
+      else process.env.FAKE_PI_LOG = previousLog;
+    }
+  });
+}
+
 function readLoggedRequests(logPath: string): Array<Record<string, unknown>> {
   return readFileSync(logPath, "utf8").trim().split("\n").filter(Boolean).map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
-function fakePiBinary(): string {
+function fakePiBinary(options: { failModelOnce?: boolean; failThinkingOnce?: boolean } = {}): string {
   return `#!/usr/bin/env node
 const fs = require("node:fs");
 if (process.argv.includes("--version")) {
@@ -581,6 +659,9 @@ const emit = (event) => process.stdout.write(JSON.stringify(event) + "\\n");
 emit({ type: "ready" });
 process.stdin.setEncoding("utf8");
 let buffer = "";
+let failedModel = false;
+let failedThinking = false;
+let thinkingCalls = 0;
 process.stdin.on("data", (chunk) => {
   buffer += chunk;
   for (;;) {
@@ -593,8 +674,14 @@ process.stdin.on("data", (chunk) => {
     if (process.env.FAKE_PI_LOG) fs.appendFileSync(process.env.FAKE_PI_LOG, JSON.stringify(message) + "\\n");
     if (message.type === "get_state") return reply(message.id, "get_state", { sessionFile: "/tmp/pi-session.jsonl", sessionId: "abc123", isStreaming: false });
     if (message.type === "set_session_name") return reply(message.id, "set_session_name");
-    if (message.type === "set_model") return reply(message.id, "set_model", { id: message.modelId, provider: message.provider, name: message.modelId, reasoning: true });
-    if (message.type === "set_thinking_level") return reply(message.id, "set_thinking_level");
+    if (message.type === "set_model") {
+      if (${options.failModelOnce === true} && !failedModel) { failedModel = true; return fail(message.id, "set_model", "model failed once"); }
+      return reply(message.id, "set_model", { id: message.modelId, provider: message.provider, name: message.modelId, reasoning: true });
+    }
+    if (message.type === "set_thinking_level") {
+      if (${options.failThinkingOnce === true} && thinkingCalls++ === 1 && !failedThinking) { failedThinking = true; return fail(message.id, "set_thinking_level", "thinking failed once"); }
+      return reply(message.id, "set_thinking_level");
+    }
     if (message.type === "get_available_models") return reply(message.id, "get_available_models", { models: [{ id: "claude-sonnet-4", name: "Claude Sonnet 4", provider: "anthropic", reasoning: true }] });
     if (message.type === "prompt") {
       reply(message.id, "prompt");

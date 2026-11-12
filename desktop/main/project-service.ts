@@ -2330,6 +2330,9 @@ export class ProjectService {
       .then((value) => value.trim())
       .catch(() => "");
     if (!taskHead) return task.baseHead;
+    // Every candidate merge-base is an ancestor of taskHead. If the recorded
+    // base is already HEAD, no upstream/ref/reflog candidate can advance it.
+    if (taskHead === task.baseHead) return task.baseHead;
 
     const state = await this.loadState();
     const repo = state.repos[task.repoId];

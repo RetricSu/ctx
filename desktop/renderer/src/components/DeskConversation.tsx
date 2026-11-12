@@ -3,11 +3,10 @@ import type { CSSProperties, ReactElement, Ref } from "react";
 import type { AgentDefinition, AgentRun, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../../shared/ipc.js";
 import {
-  AnalysisMessage,
+  AssistantTextMessage,
   AgentSharedText,
   FollowupDelivered,
   friendlyErrorMessage,
-  isAnalysisMessage,
   isCompletedRuntimeSwitchStatus,
   isVisibleRuntimeSwitchStatus,
   MarkdownMessage,
@@ -119,21 +118,18 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
       flushTools();
       const runId = textRunId;
       rendered.push(
-        <ThreadMessage
-          role="assistant"
+        <AssistantTextMessage
           key={`text-${textKey}`}
-          copyText={copyText}
-          timing={timings.get(textTimingKey) ?? null}
+          text={copyText}
           runId={runId}
           model={modelForRun(props.runs, runId)}
           agent={props.agent ?? null}
+          timingStartedAt={timings.get(textTimingKey)?.startedAt ?? null}
+          timingCompletedAt={timings.get(textTimingKey)?.completedAt ?? null}
+          timingState={timings.get(textTimingKey)?.state ?? null}
           onQuote={props.onQuoteMessage}
-          onOpenDetails={() => props.onOpenAgentDetails(runId)}
-        >
-          {isAnalysisMessage(copyText)
-            ? <AnalysisMessage text={copyText} />
-            : <MarkdownMessage text={copyText} />}
-        </ThreadMessage>,
+          onOpenDetails={props.onOpenAgentDetails}
+        />,
       );
       textBuffer = "";
       textKey = "";

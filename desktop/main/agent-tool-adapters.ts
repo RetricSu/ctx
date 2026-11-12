@@ -1,5 +1,6 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
+import type { RuntimeId } from "../shared/ipc.js";
 import type { ToolDefinition, ToolInputProperty, ToolInputSchema } from "./agent-tools.js";
 
 export interface AgentToolMcpServer {
@@ -24,7 +25,7 @@ export async function writeAgentToolAdapters(
   port: number,
   token: string,
   tools: ToolDefinition[],
-  piRuntimeId: PiAdapterRuntimeId = "pi",
+  runtimeId?: RuntimeId,
 ): Promise<AgentToolAdapterFiles> {
   const toolGate = (tool: ToolDefinition): "allow" | "ask" =>
     tool.policy.runtimeGate ?? (tool.policy.approval === "auto" ? "allow" : "ask");
@@ -34,24 +35,32 @@ export async function writeAgentToolAdapters(
   const dshPluginPath = path.join(dir, "dsh-tools.mjs");
   const dshPatchPath = path.join(dir, "dsh-tools.patch.yml");
   const piExtensionPath = path.join(dir, "pi-tools.ts");
-  await mkdir(path.join(opencodePluginDir, "tools"), { recursive: true });
+  // An unspecified runtime retains the full adapter bundle for standalone callers.
+  await mkdir(runtimeId === "opencode" || !runtimeId ? path.join(opencodePluginDir, "tools") : dir, { recursive: true });
   const mcpServers: AgentToolMcpServer[] = [];
-  if (allowTools.length > 0) {
+  if ((!runtimeId || runtimeId === "codex") && allowTools.length > 0) {
     const mcpPath = path.join(dir, "mcp-ctx_tools.mjs");
     await writeFile(mcpPath, mcpServerSource(port, token, allowTools, "ctx-tools"));
     mcpServers.push({ name: "ctx_tools", path: mcpPath, approvalMode: "approve" });
   }
-  if (askTools.length > 0) {
+  if ((!runtimeId || runtimeId === "codex") && askTools.length > 0) {
     const mcpPath = path.join(dir, "mcp-ctx_tools_ask.mjs");
     await writeFile(mcpPath, mcpServerSource(port, token, askTools, "ctx-tools-ask"));
     mcpServers.push({ name: "ctx_tools_ask", path: mcpPath, approvalMode: "review" });
   }
-  for (const tool of tools) {
-    await writeFile(path.join(opencodePluginDir, "tools", `${tool.name}.js`), opencodeToolSource(port, token, tool));
+  if (!runtimeId || runtimeId === "opencode") {
+    await Promise.all(tools.map((tool) =>
+      writeFile(path.join(opencodePluginDir, "tools", `${tool.name}.js`), opencodeToolSource(port, token, tool))));
   }
-  await writeFile(piExtensionPath, piExtensionSource(port, token, tools, piRuntimeId));
-  await writeFile(dshPluginPath, dshPluginSource(port, token, tools));
-  await writeFile(dshPatchPath, dshPatchSource(dshPluginPath));
+  if (!runtimeId || runtimeId === "pi" || runtimeId === "omp") {
+    await writeFile(piExtensionPath, piExtensionSource(port, token, tools, runtimeId === "omp" ? "omp" : "pi"));
+  }
+  if (!runtimeId || runtimeId === "dsh") {
+    await Promise.all([
+      writeFile(dshPluginPath, dshPluginSource(port, token, tools)),
+      writeFile(dshPatchPath, dshPatchSource(dshPluginPath)),
+    ]);
+  }
   const opencodePermissions: Record<string, "allow"> = {};
   for (const tool of allowTools) opencodePermissions[tool.name] = "allow";
   return {
