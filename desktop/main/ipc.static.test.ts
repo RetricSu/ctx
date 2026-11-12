@@ -6,6 +6,12 @@ import test from "node:test";
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "main", "ipc.ts"), "utf8");
 const preloadSource = readFileSync(path.join(process.cwd(), "desktop", "preload", "index.ts"), "utf8");
 
+test("task text stream activation validates the sender and history waits for its live subscription", () => {
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.subscribeTaskEvents,[\s\S]*?assertTrustedSender\(event\);\s*assertString\(subscriptionId, "subscriptionId"\)/);
+  assert.match(ipcSource, /subscriptionId\.length > 128/);
+  assert.match(preloadSource, /listRunEvents: async[\s\S]*?await taskEventSubscriptionReady;[\s\S]*?ipcRenderer\.invoke\(DESKTOP_IPC\.listRunEvents/);
+});
+
 test("candidate generation IPC requires a preview inventory hash", () => {
   assert.match(ipcSource, /const parsed = assertGenerateCandidatesInput\(input\);/);
   assert.match(ipcSource, /projectService\.generateCandidates\(parsed\.taskId, parsed\.inventoryHash, parsed\.previewToken\)/);

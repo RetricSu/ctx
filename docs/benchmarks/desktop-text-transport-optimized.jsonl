@@ -1,0 +1,4 @@
+{"node":"v24.8.0","platform":"darwin","arch":"arm64","revision":"f7f363234b9a225662c55f301bd22edf0db0bfcc","sourceHashes":{"shared/task-event-transport.ts":"a1a09d033606ffb5efb3876163859123e2462843b18b4d321fb64ee42c25c65e","main/ipc.ts":"82c94d2fc7df93cad18d812c8d5178cb02484cf63c21c5c08ea962e949f8a87d","preload/index.ts":"f414fb2b0d44ba22c23703dbf2f70a146be14846e3c12998b56b483f7553e53d"},"boundary":"production store + wire codec; JSON bytes, not Electron IPC capture"}
+{"chunks":200,"finalTextBytes":20000,"fullJsonBytes":2077200,"wireJsonBytes":82979,"reductionPercent":96.01}
+{"chunks":1000,"finalTextBytes":100000,"fullJsonBytes":50386000,"wireJsonBytes":414979,"reductionPercent":99.18}
+{"chunks":4000,"finalTextBytes":400000,"fullJsonBytes":801544000,"wireJsonBytes":1662979,"reductionPercent":99.79}

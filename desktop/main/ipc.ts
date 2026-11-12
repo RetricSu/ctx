@@ -1,5 +1,6 @@
 import { parseFollowupUpdate } from "../shared/manager-followups.js";
 import { affectsTrayPreview } from "../shared/tray-events.js";
+import { TaskEventEncoder } from "../shared/task-event-transport.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
 import { stat } from "node:fs/promises";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -110,6 +111,18 @@ export function registerDesktopIpc(
   const trayEvents = new Map<string, Promise<RunEventRecord[]>>();
   let trayCachedTask: string | null = null;
   const traySelections = new Map<number, string | null>();
+  const taskSubscriptions = new WeakMap<Electron.WebContents, { subscriptionId: string; encoder: TaskEventEncoder }>();
+  ipcMain.handle(DESKTOP_IPC.subscribeTaskEvents, (event, subscriptionId: unknown) => {
+    assertTrustedSender(event);
+    assertString(subscriptionId, "subscriptionId");
+    if (subscriptionId.length > 128) throw new Error("Invalid task event subscription.");
+    if (!taskSubscriptions.has(event.sender)) {
+      // A new preload has new subscription IDs and decoders. Never reuse the
+      // old renderer's text bases, including across reload/navigation.
+      event.sender.once("did-start-loading", () => taskSubscriptions.delete(event.sender));
+    }
+    taskSubscriptions.set(event.sender, { subscriptionId, encoder: new TaskEventEncoder() });
+  });
   const isTrayWindow = (window: BrowserWindow) => /(?:^|\/)tray\.html(?:[?#]|$)/.test(window.webContents.getURL());
   const unsubscribeRunEvents = runService.subscribe((event) => {
     if (event.runId) trayEvents.delete(event.runId);
@@ -117,7 +130,12 @@ export function registerDesktopIpc(
     for (const window of BrowserWindow.getAllWindows()) {
       if (isTrayWindow(window) && (!window.isVisible()
         || !affectsTrayPreview(event, traySelections.get(window.webContents.id) ?? null))) continue;
-      window.webContents.send(DESKTOP_IPC.taskEvent, event);
+      const subscription = taskSubscriptions.get(window.webContents);
+      if (subscription) {
+        window.webContents.send(DESKTOP_IPC.taskEvent, {
+          subscriptionId: subscription.subscriptionId, event: subscription.encoder.encode(event),
+        });
+      }
     }
   });
   const unsubscribeManagerFollowups = runService.subscribeManagerFollowups((items) => {

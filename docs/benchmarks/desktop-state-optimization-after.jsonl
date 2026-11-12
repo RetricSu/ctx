@@ -1,0 +1,7 @@
+{"node":"v24.8.0","platform":"darwin","arch":"arm64","revision":"f7f363234b9a225662c55f301bd22edf0db0bfcc","sourceHash":"84b67a5d4e8e29800cbc8714bdb2d6560a4cfacb5c9133f8d6018289a6b1baa1"}
+{"probe":"state-size","tasks":100,"prettyBytes":107379,"compactBytes":84201}
+{"probe":"state-write","tasks":100,"updateMs":2,"commitMs":2,"readMs":0,"selectedTaskReadMs":0.005,"structuredCloneMs":0,"validateMs":0,"stringifyPrettyMs":0,"stringifyCompactMs":0}
+{"probe":"state-size","tasks":1000,"prettyBytes":1039779,"compactBytes":814101}
+{"probe":"state-write","tasks":1000,"updateMs":8,"commitMs":8,"readMs":2,"selectedTaskReadMs":0.004,"structuredCloneMs":2,"validateMs":0,"stringifyPrettyMs":1,"stringifyCompactMs":1}
+{"probe":"state-size","tasks":10000,"prettyBytes":10399779,"compactBytes":8149101}
+{"probe":"state-write","tasks":10000,"updateMs":94,"commitMs":100,"readMs":28,"selectedTaskReadMs":0.003,"structuredCloneMs":29,"validateMs":5,"stringifyPrettyMs":12,"stringifyCompactMs":10}

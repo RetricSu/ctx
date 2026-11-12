@@ -1,0 +1,7 @@
+{"node":"v24.8.0","platform":"darwin","arch":"arm64"}
+{"probe":"state-size","tasks":100,"prettyBytes":107379,"compactBytes":84201}
+{"probe":"state-write","tasks":100,"updateMs":1,"commitMs":3,"readMs":0,"structuredCloneMs":0,"validateMs":0,"stringifyPrettyMs":0,"stringifyCompactMs":0}
+{"probe":"state-size","tasks":1000,"prettyBytes":1039779,"compactBytes":814101}
+{"probe":"state-write","tasks":1000,"updateMs":9,"commitMs":21,"readMs":2,"structuredCloneMs":2,"validateMs":0,"stringifyPrettyMs":1,"stringifyCompactMs":1}
+{"probe":"state-size","tasks":10000,"prettyBytes":10399779,"compactBytes":8149101}
+{"probe":"state-write","tasks":10000,"updateMs":101,"commitMs":249,"readMs":27,"structuredCloneMs":28,"validateMs":5,"stringifyPrettyMs":13,"stringifyCompactMs":11}

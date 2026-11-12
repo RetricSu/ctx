@@ -1,13 +1,19 @@
 // Synthetic state-store write probe; no Electron, provider calls, or user state access.
 // Run: pnpm exec tsx scripts/state-write-bench.ts
 import { mkdtemp, rm } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { assertDesktopStateV4, DesktopStateStore, GENERALIST_AGENT_ID } from "../desktop/main/desktop-state-store.js";
 import type { DesktopStateV4 } from "../desktop/main/desktop-state-store.js";
 
-console.log(JSON.stringify({ node: process.version, platform: process.platform, arch: process.arch }));
+console.log(JSON.stringify({ node: process.version, platform: process.platform, arch: process.arch,
+  revision: execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim(),
+  sourceHash: createHash("sha256").update(readFileSync(new URL("../desktop/main/desktop-state-store.ts", import.meta.url))).digest("hex"),
+}));
 
 const NOW = "2026-01-01T00:00:00.000Z";
 
@@ -86,11 +92,23 @@ for (const count of [100, 1_000, 10_000]) {
       commitSamples.push(performance.now() - commitStart);
     }
 
+    // Same single-record read used by narrow workflow queries, independent of
+    // unrelated workspace size. read() above remains the full-copy comparator.
+    const querySamples: number[] = [];
+    for (let repeat = 0; repeat < 25; repeat++) {
+      const queryStart = performance.now();
+      const selected = await store.query((snapshot) => snapshot.tasks.task_2);
+      if (repeat >= 5) querySamples.push(performance.now() - queryStart);
+      if (selected?.title !== "Task 2 committed 3") throw new Error("Unexpected selected record");
+    }
+    querySamples.sort((a, b) => a - b);
+
     console.log(JSON.stringify({
       probe: "state-write", tasks: count,
       updateMs: median([...updateSamples].slice(1)),
       commitMs: median([...commitSamples].slice(1)),
       readMs: median([...readSamples].slice(1)),
+      selectedTaskReadMs: Math.round(querySamples[Math.floor(querySamples.length / 2)]! * 1_000) / 1_000,
       structuredCloneMs: median(cloneSamples),
       validateMs: median(validateSamples),
       stringifyPrettyMs: median(stringifySamples),

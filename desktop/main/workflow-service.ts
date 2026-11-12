@@ -65,11 +65,12 @@ export class WorkflowService {
   }
 
   async listTaskAgentRuns(taskId: string): Promise<AgentRun[]> {
-    const state = await this.store.read();
-    if (!isDeskTaskId(taskId) && !state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
-    return Object.values(state.agentRuns)
-      .filter((run) => run.taskId === taskId)
-      .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+    return this.store.query<AgentRun[]>((state) => {
+      if (!isDeskTaskId(taskId) && !state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+      return Object.values(state.agentRuns)
+        .filter((run) => run.taskId === taskId)
+        .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+    });
   }
 
   /** Read the persisted main-lane duration fields for a project in one state-store pass.
@@ -77,30 +78,34 @@ export class WorkflowService {
    * worktree fingerprint refreshes performed by listTaskAgentRuns().
    */
   async listTaskFloorRuns(repoId: string): Promise<FloorRun[]> {
-    const state = await this.store.read();
-    const taskIds = new Set(
-      Object.values(state.tasks)
-        .filter((task) => task.repoId === repoId)
-        .map((task) => task.id),
-    );
-    return Object.values(state.agentRuns)
-      .filter((run) => run.lane === "main" && taskIds.has(run.taskId))
-      .map(toFloorRun)
-      .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+    return this.store.query<FloorRun[]>((state) => {
+      const taskIds = new Set(
+        Object.values(state.tasks)
+          .filter((task) => task.repoId === repoId)
+          .map((task) => task.id),
+      );
+      return Object.values(state.agentRuns)
+        .filter((run) => run.lane === "main" && taskIds.has(run.taskId))
+        .map(toFloorRun)
+        .sort((left, right) => (left.startedAt ?? left.updatedAt).localeCompare(right.startedAt ?? right.updatedAt) || left.id.localeCompare(right.id));
+    });
   }
 
   async getAgentRun(id: string): Promise<AgentRun> {
-    const run = (await this.store.read()).agentRuns[id];
-    if (!run) throw new Error(`Unknown Agent Run: ${id}`);
-    return run;
+    return this.store.query<AgentRun>((state) => {
+      const run = state.agentRuns[id];
+      if (!run) throw new Error(`Unknown Agent Run: ${id}`);
+      return run;
+    });
   }
 
   async listTaskAssignments(taskId: string): Promise<SquadAssignment[]> {
-    const state = await this.store.read();
-    if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
-    return Object.values(state.squadAssignments)
-      .filter((assignment) => assignment.taskId === taskId)
-      .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+    return this.store.query<SquadAssignment[]>((state) => {
+      if (!state.tasks[taskId]) throw new Error(`Unknown task: ${taskId}`);
+      return Object.values(state.squadAssignments)
+        .filter((assignment) => assignment.taskId === taskId)
+        .sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.id.localeCompare(right.id));
+    });
   }
 
   async createAssignment(input: Omit<SquadAssignment, "id" | "createdAt">): Promise<SquadAssignment> {
@@ -134,10 +139,9 @@ export class WorkflowService {
   }
 
   async latestHandoff(taskId: string, toAgentId?: string): Promise<HandoffArtifact | null> {
-    const state = await this.store.read();
-    const found = Object.values(state.handoffs)
+    const found = await this.store.query<HandoffArtifact | null>((state) => Object.values(state.handoffs)
       .filter((handoff) => handoff.taskId === taskId && (!toAgentId || handoff.toAgentId === toAgentId))
-      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))[0] ?? null;
+      .sort((left, right) => right.createdAt.localeCompare(left.createdAt) || right.id.localeCompare(left.id))[0] ?? null);
     return found ? this.store.hydrateHandoff(found) : null;
   }
 
