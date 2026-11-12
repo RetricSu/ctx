@@ -1620,30 +1620,56 @@ test("acceptDelivery keeps the worktree by default (retain)", async () => {
   await runService.shutdown();
 });
 
-test("acceptDelivery with skipMerge: true preserves the worktree even when deleteWorktreeOnAccept is true", async () => {
-  const repo = makeRepo();
-  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
-  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
-  const preflight = await projectService.selectRepository(repo);
-  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Keep worktree on skipMerge", checkCommand: "" });
-  assert.equal(fs.existsSync(task.worktreePath), true);
+for (const deleteWorktreeOnAccept of [false, true]) {
+  for (const options of [{ skipCheck: true }, { skipMerge: true }, { skipCheck: true, skipMerge: true }]) {
+    test(`acceptDelivery follows worktree policy ${deleteWorktreeOnAccept} with ${JSON.stringify(options)}`, async () => {
+      const repo = makeRepo();
+      const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+      const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+      const preflight = await projectService.selectRepository(repo);
+      const task = await projectService.createTask({ repoId: preflight.repoId, title: "Skip acceptance steps", checkCommand: "" });
+      await projectService.updateAppSettings({ deleteWorktreeOnAccept });
+      writeFileSync(path.join(task.worktreePath, "unmerged.txt"), "keep this diff\n");
+      await projectService.runDeliveryReview(task.id);
+      const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
 
-  await projectService.updateAppSettings({ deleteWorktreeOnAccept: true });
+      const receipt = await runService.acceptDelivery(task.id, options);
+      assert.equal(receipt.finalDecision, "accepted");
+      assert.equal((await projectService.getTask(task.id)).status, "accepted");
+      assert.equal(fs.existsSync(task.worktreePath), !deleteWorktreeOnAccept);
+      const preview = await projectService.previewProjectFile(preflight.repoId, task.id, "unmerged.txt");
+      assert.equal(preview.content, "keep this diff\n");
+      assert.equal(fs.existsSync(repo), true);
+      await runService.shutdown();
+    });
+  }
 
-  const fake = new FakeOpenCodeRun();
-  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
-  await runService.runTask(task.id);
-  fake.emit({ kind: "idle", sessionId: "session-run" });
-  await waitForStatus(projectService, task.id, "delivery_review");
+  for (const placement of ["isolated", "primary"] as const) {
+    test(`abandonTask follows worktree policy ${deleteWorktreeOnAccept} for ${placement} tasks after stopping runs`, async () => {
+      const repo = makeRepo();
+      const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+      const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+      const preflight = await projectService.selectRepository(repo);
+      const task = await projectService.createTask({ repoId: preflight.repoId, title: "Abandon workspace", placement, checkCommand: "" });
+      await projectService.updateAppSettings({ deleteWorktreeOnAccept });
+      const fake = new FakeOpenCodeRun();
+      const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+      await runService.runTask(task.id);
+      writeFileSync(path.join(task.worktreePath, "unfinished.txt"), "unfinished work\n");
 
-  const receipt = await runService.acceptDelivery(task.id, { skipMerge: true });
-  assert.equal(receipt.finalDecision, "accepted");
-  assert.equal((await projectService.getTask(task.id)).status, "accepted");
-  // Worktree is preserved because merge was skipped, keeping branch separate
-  assert.equal(fs.existsSync(task.worktreePath), true);
-
-  await runService.shutdown();
-});
+      const abandoned = await runService.abandonTask(task.id);
+      assert.equal(abandoned.status, "abandoned");
+      assert.equal(fake.stopped, true);
+      assert.deepEqual(fake.aborts, ["session-run"]);
+      assert.equal(fs.existsSync(task.worktreePath), placement === "primary" || !deleteWorktreeOnAccept);
+      assert.equal(fs.existsSync(repo), true);
+      const preview = await projectService.previewProjectFile(preflight.repoId, task.id, "unfinished.txt");
+      assert.equal(preview.content, "unfinished work\n");
+      assert.equal((await runService.abandonTask(task.id)).status, "abandoned");
+      await runService.shutdown();
+    });
+  }
+}
 
 
 test("TaskRunService shutdown lets a parked delivery session resume on follow-up", async () => {
