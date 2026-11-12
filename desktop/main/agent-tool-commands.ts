@@ -14,6 +14,7 @@ import {
   type TaskLabel,
   type TaskPlacement,
   type TaskRecord,
+  type TaskStartMode,
   type UpdateAgentInput,
   type UsageProviderId,
 } from "../shared/ipc.js";
@@ -103,10 +104,10 @@ export const CREATE_PROJECT_NAME = "create_project";
 export const CREATE_PROJECT_DESCRIPTION = "Create a new local Desktop project. Same backend as the human New project dialog: name, parentPath, and initGit. parentPath must already exist. Adds the project to the Projects sidebar; does not open, select, or change the current task.";
 
 export const CREATE_TASK_NAME = "create_task";
-export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, and optional runtime. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false, in which case it stays queued. Does not change this task.";
+export const CREATE_TASK_DESCRIPTION = "Create a ctx task. Same fields as the human New Task composer: title, owner, accessMode, placement, optional runtime, and one-shot schedule. Uses the current repo. Adds it to the sidebar; starts the first run unless autostart is false or startMode is scheduled. Does not change this task.";
 
 export const UPDATE_TASK_NAME = "update_task";
-export const UPDATE_TASK_DESCRIPTION = "Update a queued ctx task in this project before start. taskId is required; only send fields you want to change (title, message, ownerType, ownerId, accessMode, runtimeId, profileId, providerId, modelId, reasoningEffort, inheritRuntime). Does not start a run or change the current task.";
+export const UPDATE_TASK_DESCRIPTION = "Update a queued ctx task in this project before start. taskId is required; only send fields you want to change (title, message, ownerType, ownerId, accessMode, startMode, scheduledAt, runtimeId, profileId, providerId, modelId, reasoningEffort, inheritRuntime). Does not start a run or change the current task.";
 
 export const UPDATE_TASK_OWNER_NAME = "update_task_owner";
 export const UPDATE_TASK_OWNER_DESCRIPTION = "Update the owner of a queued ctx task in this project. Use it before start_task to reassign a ready_to_run Todo to a different Agent or Squad. taskId and ownerId are required. Does not change this task.";
@@ -202,6 +203,9 @@ export interface CreateTaskToolInput {
   runtimeTarget: RuntimeTarget | null;
   /** True starts the first run immediately; false leaves the task queued on the board. */
   autostart: boolean;
+  startMode?: TaskStartMode;
+  /** ISO timestamp for a one-shot scheduled first run. */
+  scheduledAt?: string;
 }
 
 export interface UpdateTaskOwnerToolInput {
@@ -215,6 +219,9 @@ export interface UpdateTaskToolInput {
   message?: string;
   owner?: RosterOwner;
   accessMode?: TaskAccessMode;
+  startMode?: TaskStartMode;
+  /** Required with startMode scheduled; omitted with startMode manual. */
+  scheduledAt?: string;
   runtimeTarget?: RuntimeTarget;
   inheritRuntime?: boolean;
 }
@@ -234,6 +241,7 @@ const ACCESS_CEILINGS: TaskAccessMode[] = ["ask", "auto", "full"];
 const USAGE_PROVIDER_IDS: UsageProviderId[] = ["codex", "claude", "grok", "kimi", "deepseek", "opencode", "gemini", "cursor"];
 const OWNER_TYPES: RosterOwner["type"][] = ["agent", "squad"];
 const PLACEMENTS: TaskPlacement[] = ["isolated", "primary"];
+const TASK_START_MODES: TaskStartMode[] = ["manual", "scheduled"];
 const AGENT_ICONS = ["sparkles", "hammer", "search", "check"];
 const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   name: { type: "string", description: "Agent name, max 80 chars." },
@@ -1358,7 +1366,9 @@ export function createTaskTool(
         ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
         ownerId: { type: "string", description: "Owner Agent or Squad id. Omit to keep the current Agent." },
         placement: { type: "string", enum: PLACEMENTS, description: "isolated or primary. Defaults to isolated." },
-        autostart: { type: "boolean", description: "Start the first run immediately. Default true; false keeps the task queued on the board." },
+        autostart: { type: "boolean", description: "Start the first run immediately. Default true for manual tasks; scheduled tasks default to queued and cannot autostart." },
+        startMode: { type: "string", enum: TASK_START_MODES, description: "manual or scheduled. Defaults to manual." },
+        scheduledAt: { type: "string", description: "Future ISO timestamp for a one-shot first run. Required with startMode scheduled." },
         ...RUNTIME_OVERRIDE_PROPERTIES,
       },
       required: ["title"],
@@ -1374,7 +1384,7 @@ export function createTaskTool(
       label: "Create task",
       promptSnippet: "Create a task with the human New Task composer fields",
       promptGuidelines: [
-        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. autostart defaults true and starts the first run; set autostart false to queue the task for later, then use start_task. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It does not switch the current task.",
+        "Use create_task to add a task in this project, same as the human New Task composer. title is the first user message. ownerType is agent or squad; omit ownerId to keep the current Agent. accessMode is ask, auto, or full. placement is isolated or primary. autostart defaults true for manual tasks and starts the first run; set autostart false to queue the task for later, then use start_task. For a one-shot scheduled first run, set startMode scheduled and scheduledAt to a future ISO timestamp; scheduled tasks queue automatically and cannot autostart. Omit runtime fields to use the owner's default. Squad owners cannot set a runtime override. It does not switch the current task.",
       ],
     },
   };
@@ -1392,6 +1402,12 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
   const ownerId = optionalNullableText(record.ownerId, "ownerId");
   if (ownerType === "squad" && !ownerId) throw new Error("ownerId required for a squad owner");
   const placement = optionalEnum(record.placement, PLACEMENTS, "placement") ?? "isolated";
+  const startMode = optionalEnum(record.startMode, TASK_START_MODES, "startMode");
+  const scheduledAt = optionalNullableText(record.scheduledAt, "scheduledAt");
+  if (startMode === "scheduled" && !scheduledAt) throw new Error("scheduledAt required for scheduled tasks");
+  if (startMode !== "scheduled" && scheduledAt) throw new Error("scheduledAt requires startMode scheduled");
+  const autostart = parseOptionalAutostart(record.autostart, startMode !== "scheduled");
+  if (startMode === "scheduled" && autostart) throw new Error("scheduled tasks cannot autostart");
   const runtimeTarget = parseRuntimeDefaults(record);
   if (ownerType === "squad" && runtimeTarget) throw new Error("Squad owners cannot override runtime");
   return {
@@ -1400,7 +1416,9 @@ export function parseCreateTaskInput(input: unknown): CreateTaskToolInput {
     owner: ownerId ? { type: ownerType, id: ownerId } : null,
     placement,
     runtimeTarget,
-    autostart: parseOptionalAutostart(record.autostart),
+    autostart,
+    ...(startMode ? { startMode } : {}),
+    ...(scheduledAt ? { scheduledAt } : {}),
   };
 }
 
@@ -1472,6 +1490,8 @@ export function updateTaskTool(
         ownerType: { type: "string", enum: OWNER_TYPES, description: "agent or squad. Defaults to agent." },
         ownerId: { type: "string", description: "Owner Agent or Squad id." },
         accessMode: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
+        startMode: { type: "string", enum: TASK_START_MODES, description: "Set scheduled with scheduledAt for a one-shot first run, or manual to cancel a schedule." },
+        scheduledAt: { type: "string", description: "Future ISO timestamp. Required with startMode scheduled; omit with startMode manual." },
         ...RUNTIME_OVERRIDE_PROPERTIES,
         inheritRuntime: { type: "boolean", description: "Reset runtime to inherit from the owner Agent's defaults." },
       },
@@ -1488,7 +1508,7 @@ export function updateTaskTool(
       label: "Update task",
       promptSnippet: "Update a queued task in this project before starting it",
       promptGuidelines: [
-        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, runtime override, or inheritRuntime). Squad owners cannot override runtime. It does not change the current task.",
+        "Use update_task to patch a queued task (ready_to_run) in this project before starting it. taskId is required; only send fields you want to change (title, message, ownerType/ownerId, accessMode, schedule, runtime override, or inheritRuntime). To schedule or reschedule a one-shot first run, send startMode scheduled with a future ISO scheduledAt. Send startMode manual without scheduledAt to cancel scheduling. Squad owners cannot override runtime. It does not change the current task.",
       ],
     },
   };
@@ -1531,6 +1551,14 @@ export function parseUpdateTaskInput(input: unknown): UpdateTaskToolInput {
     if (!accessMode) throw new Error("accessMode must be ask, auto, full");
     patch.accessMode = accessMode;
   }
+
+  const startMode = optionalEnum(record.startMode, TASK_START_MODES, "startMode");
+  const scheduledAt = optionalNullableText(record.scheduledAt, "scheduledAt");
+  if (scheduledAt && !startMode) throw new Error("startMode required with scheduledAt");
+  if (startMode === "scheduled" && !scheduledAt) throw new Error("scheduledAt required for scheduled tasks");
+  if (startMode === "manual" && scheduledAt) throw new Error("scheduledAt requires startMode scheduled");
+  if (startMode) patch.startMode = startMode;
+  if (scheduledAt) patch.scheduledAt = scheduledAt;
 
   let inheritRuntime: boolean | undefined;
   if (record.inheritRuntime !== undefined) {
@@ -1797,9 +1825,9 @@ function parseOptionalBoolean(value: unknown, label: string, fallback: boolean):
   throw new Error(`${label} must be true or false`);
 }
 
-/** Omitted or empty means true (the create_task default), unlike optionalBoolean which defaults false. */
-function parseOptionalAutostart(value: unknown): boolean {
-  return parseOptionalBoolean(value, "autostart", true);
+/** Omitted or empty uses the create_task start-mode default. */
+function parseOptionalAutostart(value: unknown, fallback = true): boolean {
+  return parseOptionalBoolean(value, "autostart", fallback);
 }
 
 export function listAgentsTool(

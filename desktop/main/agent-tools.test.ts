@@ -1305,6 +1305,29 @@ test("parseCreateTaskInput autostart defaults true and accepts explicit booleans
   assert.throws(() => parseCreateTaskInput({ title: "Queued", autostart: "maybe" }), /autostart must be true or false/);
 });
 
+test("parseCreateTaskInput supports a one-shot scheduled first run", () => {
+  const scheduledAt = "2026-08-23T12:05:00.000Z";
+  assert.deepEqual(parseCreateTaskInput({ title: "Run later", startMode: "scheduled", scheduledAt }), {
+    title: "Run later",
+    accessMode: "ask",
+    owner: null,
+    placement: "isolated",
+    runtimeTarget: null,
+    autostart: false,
+    startMode: "scheduled",
+    scheduledAt,
+  });
+  assert.equal(parseCreateTaskInput({ title: "Run later", startMode: "scheduled", scheduledAt, autostart: false }).autostart, false);
+  assert.throws(() => parseCreateTaskInput({ title: "Run later", startMode: "scheduled" }), /scheduledAt required for scheduled tasks/);
+  assert.throws(() => parseCreateTaskInput({ title: "Run later", scheduledAt }), /scheduledAt requires startMode scheduled/);
+  assert.throws(() => parseCreateTaskInput({ title: "Run later", startMode: "manual", scheduledAt }), /scheduledAt requires startMode scheduled/);
+  assert.throws(() => parseCreateTaskInput({ title: "Run later", startMode: "scheduled", scheduledAt, autostart: true }), /scheduled tasks cannot autostart/);
+  assert.throws(() => parseCreateTaskInput({ title: "Run later", startMode: "later" }), /startMode must be manual, scheduled/);
+  const schema = createTaskTool(async () => "").inputSchema;
+  assert.deepEqual(schema.properties.startMode?.enum, ["manual", "scheduled"]);
+  assert.equal(schema.properties.scheduledAt?.type, "string");
+});
+
 test("parseCreateProjectInput matches the human New project dialog fields", () => {
   assert.deepEqual(parseCreateProjectInput({ name: "  demo  ", parentPath: "  /tmp/projects  " }), {
     name: "demo",
@@ -1464,6 +1487,25 @@ test("parseUpdateTaskInput requires taskId and at least one field to change", ()
     },
   });
   assert.equal(updateTaskTool(async (input) => input.taskId).inputSchema.required.sort().join(), "taskId");
+});
+
+test("parseUpdateTaskInput schedules, reschedules, or unschedules a queued task", () => {
+  const scheduledAt = "2026-08-23T12:05:00.000Z";
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", startMode: "scheduled", scheduledAt }), {
+    taskId: "task_1",
+    startMode: "scheduled",
+    scheduledAt,
+  });
+  assert.deepEqual(parseUpdateTaskInput({ taskId: "task_1", startMode: "manual" }), {
+    taskId: "task_1",
+    startMode: "manual",
+  });
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", startMode: "scheduled" }), /scheduledAt required for scheduled tasks/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", scheduledAt }), /startMode required with scheduledAt/);
+  assert.throws(() => parseUpdateTaskInput({ taskId: "task_1", startMode: "manual", scheduledAt }), /scheduledAt requires startMode scheduled/);
+  const schema = updateTaskTool(async () => "").inputSchema;
+  assert.deepEqual(schema.properties.startMode?.enum, ["manual", "scheduled"]);
+  assert.equal(schema.properties.scheduledAt?.type, "string");
 });
 
 test("parseListAgentsInput defaults to a short active list", () => {
