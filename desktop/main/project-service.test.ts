@@ -11,7 +11,7 @@ import type { CandidateDraft, DeliveryCheckEvent } from "../shared/ipc.js";
 import { discoverHighSignalSources, readInventorySourceContents } from "./candidates.js";
 import { ProjectService, type ProjectServiceOptions } from "./project-service.js";
 import { runtimeProcessEnvironment } from "./runtime-binary.js";
-import { computeDeliveryContentFingerprint } from "./project-helpers.js";
+import { computeDeliveryContentFingerprint, computeWorktreeFingerprint } from "./project-helpers.js";
 import { DesktopStateStore, reviewCheckLogPath } from "./desktop-state-store.js";
 import { AgentService } from "./agent-service.js";
 
@@ -1721,6 +1721,26 @@ test("removeClosedTaskWorktree rejects tasks that are still open", async () => {
   const preflight = await service.selectRepository(repo);
   const task = await service.createTask({ repoId: preflight.repoId, title: "Still running", checkCommand: "true" });
   await assert.rejects(() => service.removeClosedTaskWorktree(task.id), /accepted/);
+});
+
+test("an unchanged task HEAD retains its base while fingerprints still include dirty tracked and untracked contents", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Uncommitted task" });
+  const clean = await service.getWorktreeFingerprint(task.id);
+  assert.equal(clean, await computeWorktreeFingerprint(task.worktreePath, task.baseHead));
+  writeFileSync(path.join(repo, "upstream-latency.txt"), "new primary work\n");
+  git(repo, "add", "upstream-latency.txt");
+  git(repo, "-c", "user.name=ctx", "-c", "user.email=ctx@example.invalid", "commit", "-m", "advance primary");
+  assert.equal(await service.getWorktreeFingerprint(task.id), clean);
+  writeFileSync(path.join(task.worktreePath, "README.md"), "tracked task edit\n");
+  writeFileSync(path.join(task.worktreePath, "local-latency.txt"), "untracked one\n");
+  const dirty = await service.getWorktreeFingerprint(task.id);
+  assert.notEqual(dirty, clean);
+  assert.equal(dirty, await computeWorktreeFingerprint(task.worktreePath, task.baseHead));
+  writeFileSync(path.join(task.worktreePath, "local-latency.txt"), "untracked two\n");
+  assert.notEqual(await service.getWorktreeFingerprint(task.id), dirty);
 });
 
 test("rebaseTaskWorktree rebases an unstarted todo task worktree onto the advanced primary HEAD and updates baseHead", async () => {

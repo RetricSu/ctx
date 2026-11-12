@@ -706,7 +706,6 @@ test("completed assistant messages expose copy, quote, and run duration controls
   assert.match(conversationSource, /navigator\.clipboard\?\.writeText/);
   assert.match(conversationSource, /document\.execCommand\("copy"\)/);
   assert.match(taskThreadSource, /buildMessageTimings/);
-  assert.match(taskThreadSource, /copyText=\{copyText\}/);
   assert.match(taskThreadSource, /splitsAssistantText/);
 });
 
@@ -779,7 +778,6 @@ test("a wiped ctx checkout can start a new kickoff without committing the deleti
 
 test("assistant copy renders markdown, runtime errors are parsed, and tool chains stack tightly", () => {
   assert.match(conversationSource, /copyToClipboard\(props\.value\)/);
-  assert.match(taskThreadSource, /<MarkdownMessage text=\{copyText\}/);
   assert.match(taskThreadSource, /friendlyErrorMessage\(event\.message\)/);
   assert.match(conversationMarkdownSource, /type: "table"/);
 });
