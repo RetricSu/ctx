@@ -1,5 +1,7 @@
 # Desktop 性能机会与可派发任务
 
+当前版本的复查、剩余优化优先级及重新测量的数据见 [2026-11-12 性能复查](desktop-performance-audit-2026-11-12.md)。下文保留历史实施记录，其中的待办和源码位置不代表当前状态。
+
 审查日期：2026-09-26。源码基线：`cf1d54d`。这是性能审查与待办建议，不是已验证的生产故障，也不是 accepted Context；未执行 Context 变更或交付接受。
 
 范围：Desktop 启动、IPC、Agent 事件持久化、状态存储、工作区刷新、聊天历史及 Markdown、文件树/预览、Context 检查；另抽查 usage、语音 worker、terminal。没有运行真实 Electron 性能录制、外部模型请求或读取个人任务库，不能据此宣称全应用没有其他瓶颈。

@@ -180,6 +180,7 @@ export const DESKTOP_IPC = {
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
   taskEvent: "ctx-desktop:task:event",
+  subscribeTaskEvents: "ctx-desktop:task:event-subscription",
   runDeliveryReview: "ctx-desktop:delivery:run-review",
   getLatestDeliveryReview: "ctx-desktop:delivery:latest-review",
   verifyImpactedClaim: "ctx-desktop:delivery:verify-claim",

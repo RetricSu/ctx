@@ -1,0 +1,11 @@
+{"probe":"environment","node":"v24.8.0","platform":"darwin","arch":"arm64","revision":"798c1df3d2c95ba338282804e4d4556eddbee722"}
+{"probe":"separate-text-arrivals","chunks":200,"finalTextBytes":20000,"returnedTextBytes":2010000,"amplification":100.5,"fileBytes":68890,"medianMs":0.13,"maxMs":9.59,"totalMs":44.41}
+{"probe":"separate-text-arrivals","chunks":1000,"finalTextBytes":100000,"returnedTextBytes":50050000,"amplification":500.5,"fileBytes":344890,"medianMs":0.08,"maxMs":7.19,"totalMs":92.37}
+{"probe":"separate-text-arrivals","chunks":4000,"finalTextBytes":400000,"returnedTextBytes":800200000,"amplification":2000.5,"fileBytes":1382890,"medianMs":0.07,"maxMs":4.4,"totalMs":296.64}
+{"probe":"background-text-reducer-and-visible-filter","historySize":100,"updates":500,"medianMs":0,"maxMs":0.01,"totalMs":1.5,"boundary":"no React render/layout"}
+{"probe":"background-text-reducer-and-visible-filter","historySize":1000,"updates":500,"medianMs":0.02,"maxMs":0.04,"totalMs":9.71,"boundary":"no React render/layout"}
+{"probe":"background-text-reducer-and-visible-filter","historySize":10000,"updates":500,"medianMs":0.17,"maxMs":1.55,"totalMs":88.1,"boundary":"no React render/layout"}
+{"probe":"background-text-reducer-and-visible-filter","historySize":50000,"updates":500,"medianMs":0.86,"maxMs":4.9,"totalMs":441.75,"boundary":"no React render/layout"}
+{"probe":"changing-markdown-block-parse","chars":20000,"medianMs":0.2,"maxMs":0.22,"totalMs":5.99}
+{"probe":"changing-markdown-block-parse","chars":100000,"medianMs":1,"maxMs":1.98,"totalMs":29.21}
+{"probe":"changing-markdown-block-parse","chars":400000,"medianMs":3.45,"maxMs":12.17,"totalMs":119.63}

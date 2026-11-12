@@ -1,5 +1,6 @@
 import type { ManagerFollowup, UpdateManagerFollowupInput } from "../shared/manager-followups.js";
 import { contextBridge, ipcRenderer } from "electron";
+import { TaskEventReceiver, type TaskEventEnvelope } from "../shared/task-event-transport.js";
 import {
   type AnswerMemoryInterviewInput,
   type AnswerProjectMemoryInterviewInput,
@@ -74,6 +75,14 @@ import {
   type TrayHistoryWindow,
   type UsageEventPayload,
 } from "../shared/ipc.js";
+
+// Install and activate the transport before exposing any API. History reads wait
+// for activation, closing the gap between a snapshot and live notifications.
+const taskEventSubscriptionId = globalThis.crypto.randomUUID();
+const taskEvents = new TaskEventReceiver(taskEventSubscriptionId);
+ipcRenderer.on(DESKTOP_IPC.taskEvent, (_event, envelope: TaskEventEnvelope) => taskEvents.receive(envelope));
+const taskEventSubscriptionReady = ipcRenderer.invoke(DESKTOP_IPC.subscribeTaskEvents, taskEventSubscriptionId);
+void taskEventSubscriptionReady.catch(console.error);
 
 const api: DesktopApi = Object.freeze({
   getAppInfo: () => ipcRenderer.invoke(DESKTOP_IPC.getAppInfo),
@@ -176,7 +185,10 @@ const api: DesktopApi = Object.freeze({
   listTaskAgentRuns: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.listTaskAgentRuns, taskId),
   listTaskFloorRuns: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listTaskFloorRuns, repoId),
   getTaskHandoff: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getTaskHandoff, taskId),
-  listRunEvents: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.listRunEvents, runId),
+  listRunEvents: async (runId: string) => {
+    await taskEventSubscriptionReady;
+    return ipcRenderer.invoke(DESKTOP_IPC.listRunEvents, runId);
+  },
   inspectAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.inspectAgentRunConversation, runId),
   revealAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.revealAgentRunConversation, runId),
   readImageAttachment: (storageId: string) => ipcRenderer.invoke(DESKTOP_IPC.readImageAttachment, storageId),
@@ -224,11 +236,7 @@ const api: DesktopApi = Object.freeze({
   abandonTask: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.abandonTask, taskId),
   respondTaskPermission: (input: TaskPermissionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskPermission, input),
   respondTaskQuestion: (input: TaskQuestionResponseInput) => ipcRenderer.invoke(DESKTOP_IPC.respondTaskQuestion, input),
-  onTaskEvent: (listener: (event: TaskRunEvent) => void) => {
-    const wrapped = (_event: Electron.IpcRendererEvent, payload: TaskRunEvent) => listener(payload);
-    ipcRenderer.on(DESKTOP_IPC.taskEvent, wrapped);
-    return () => ipcRenderer.removeListener(DESKTOP_IPC.taskEvent, wrapped);
-  },
+  onTaskEvent: (listener: (event: TaskRunEvent) => void) => taskEvents.subscribe(listener),
   runDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.runDeliveryReview, taskId),
   getLatestDeliveryReview: (taskId: string) => ipcRenderer.invoke(DESKTOP_IPC.getLatestDeliveryReview, taskId),
   verifyImpactedClaim: (input: VerifyImpactedClaimInput) => ipcRenderer.invoke(DESKTOP_IPC.verifyImpactedClaim, input),

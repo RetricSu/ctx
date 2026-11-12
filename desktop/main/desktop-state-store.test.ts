@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import { rename } from "node:fs/promises";
-import type { DeliveryReview, SquadAssignment, TaskRecord } from "../shared/ipc.js";
+import type { AgentDefinition, DeliveryReview, SquadAssignment, TaskRecord } from "../shared/ipc.js";
 import {
   DesktopStateStore,
   GENERALIST_AGENT_ID,
@@ -16,6 +16,71 @@ import {
 } from "./desktop-state-store.js";
 
 const NOW = "2026-08-26T08:00:00.000Z";
+
+test("selectors copy only their result, serialize with writes and grant no commit authority", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-query-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const agent = await store.query<AgentDefinition | undefined>((state) => state.agents[GENERALIST_AGENT_ID]);
+  assert.ok(agent);
+  assert.ok(existsSync(store.statePath));
+  agent.name = "Detached";
+  assert.equal((await store.query((state) => state.agents[GENERALIST_AGENT_ID]?.name)), "Generalist");
+  assert.throws(() => store.commit(agent as never), /must be read from this store/);
+  await assert.rejects(store.query(() => { throw new Error("selector failed"); }), /selector failed/);
+  const update = store.update((state) => { state.agents[GENERALIST_AGENT_ID]!.name = "Updated"; });
+  const query = store.query((state) => state.agents[GENERALIST_AGENT_ID]?.name);
+  await update;
+  assert.equal(await query, "Updated");
+  assert.equal(await store.query((state) => state.agentRuns.absent), undefined);
+});
+
+test("repeated and concurrent commits keep immutable baselines detached from caller edits", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-baselines-"));
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
+  const left = await store.read();
+  const right = await store.read();
+  left.agents[GENERALIST_AGENT_ID]!.description = "First description";
+  await store.commit(left);
+  left.agents[GENERALIST_AGENT_ID]!.name = "Second name";
+  assert.equal(await store.query((state) => state.agents[GENERALIST_AGENT_ID]?.name), "Generalist");
+  right.agents.agent_builder!.name = "Concurrent builder";
+  delete right.agents.agent_qa;
+  await store.commit(right);
+  await store.commit(left);
+  const current = await store.read();
+  assert.equal(current.agents[GENERALIST_AGENT_ID]?.name, "Second name");
+  assert.equal(current.agents[GENERALIST_AGENT_ID]?.description, "First description");
+  assert.equal(current.agents.agent_builder?.name, "Concurrent builder");
+  assert.equal(current.agents.agent_qa, undefined);
+  // Mutating a post-commit snapshot, including untouched nested branches, must
+  // neither change persisted data nor poison another snapshot's merge baseline.
+  left.preferences.defaultOwner!.id = "caller-only";
+  const reopened = new DesktopStateStore({ stateRoot });
+  assert.equal((await reopened.read()).preferences.defaultOwner?.id, GENERALIST_AGENT_ID);
+  assert.equal((await store.read()).preferences.defaultOwner?.id, GENERALIST_AGENT_ID);
+});
+
+test("failed commits can retry without losing an intervening write", async () => {
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-retry-"));
+  let fail = false;
+  const store = new DesktopStateStore({ stateRoot, now: () => new Date(NOW), rename: async (from, to) => {
+    if (fail) throw new Error("commit rename failed");
+    return rename(from, to);
+  } });
+  const original = await store.read();
+  original.agents[GENERALIST_AGENT_ID]!.description = "Retry this edit";
+  fail = true;
+  await assert.rejects(store.commit(original), /commit rename failed/);
+  fail = false;
+  const intervening = await store.read();
+  assert.notEqual(intervening.agents[GENERALIST_AGENT_ID]?.description, "Retry this edit");
+  intervening.agents.agent_builder!.description = "Keep concurrent edit";
+  await store.commit(intervening);
+  await store.commit(original);
+  const reopened = await new DesktopStateStore({ stateRoot }).read();
+  assert.equal(reopened.agents[GENERALIST_AGENT_ID]?.description, "Retry this edit");
+  assert.equal(reopened.agents.agent_builder?.description, "Keep concurrent edit");
+});
 
 test("section reads initialize storage and return detached data without commit authority", async () => {
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-state-section-"));

@@ -25,6 +25,27 @@ const INVENTORY = { runtimes: [{
   profiles: [{ id: "", label: "Default", isDefault: true }],
 }] };
 
+test("workflow queries return detached records and preserve missing-task validation without full reads", async () => {
+  const { store, workflows, agents } = await setup();
+  const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_builder", inventory: INVENTORY });
+  const run = await workflows.createAgentRun({ taskId: "task_flow", prepared, inputFingerprint: "one" });
+  // A narrow query must not clone the rest of the workspace through read().
+  store.read = async () => { throw new Error("Unexpected whole-store read"); };
+  const selected = await workflows.getAgentRun(run.id);
+  selected.agent.name = "Caller edit";
+  selected.outputArtifactIds.push("caller-only");
+  const [listed] = await workflows.listTaskAgentRuns("task_flow");
+  assert.equal(listed?.id, run.id);
+  assert.equal(listed?.agent.name, run.agent.name);
+  assert.deepEqual(listed?.outputArtifactIds, []);
+  assert.deepEqual(await workflows.listTaskAssignments("task_flow"), []);
+  assert.equal(await workflows.latestHandoff("task_flow"), null);
+  assert.deepEqual(await workflows.listTaskAgentRuns(deskTaskId("repo_flow")), []);
+  await assert.rejects(workflows.listTaskAgentRuns("missing"), /Unknown task/);
+  await assert.rejects(workflows.listTaskAssignments("missing"), /Unknown task/);
+  await assert.rejects(workflows.getAgentRun("missing"), /Unknown Agent Run/);
+});
+
 test("Agent Runs recover conservatively and exact-fingerprint read-only evidence becomes stale", async () => {
   const { store, workflows, agents } = await setup();
   const prepared = await agents.prepareAgentRun({ taskId: "task_flow", agentId: "agent_reviewer", inventory: INVENTORY });

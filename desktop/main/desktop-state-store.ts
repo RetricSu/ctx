@@ -78,6 +78,8 @@ export type DesktopStateV6 = DesktopStateV9;
 export type DesktopStateV5 = DesktopStateV9;
 export type DesktopStateV4 = DesktopStateV9;
 
+type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
+
 export interface DesktopStateStoreOptions {
   stateRoot: string;
   now?: () => Date;
@@ -117,10 +119,16 @@ export class DesktopStateStore {
 
   /** Detached read-only query result; unlike read(), cannot be used with commit(). */
   readSection<K extends keyof DesktopStateV4>(key: K): Promise<DesktopStateV4[K]> {
+    return this.query<DesktopStateV4[K]>((state) => state[key]);
+  }
+
+  /** Main-process read-only selector. Only the selected result is copied;
+   * selectors must be synchronous and must not mutate or retain the cache. */
+  query<T>(select: (state: DeepReadonly<DesktopStateV4>) => DeepReadonly<T>): Promise<T> {
     return this.serialized(async () => {
       const loaded = await this.load();
       if (loaded.needsWrite) await this.write(loaded.state);
-      return structuredClone(this.requireCache()[key]);
+      return structuredClone(select(this.requireCache())) as T;
     });
   }
 
@@ -162,8 +170,8 @@ export class DesktopStateStore {
       assertDesktopStateV4(merged);
       await this.write(merged);
       const live = this.requireCache();
-      replaceObjectContents(state as unknown as Record<string, unknown>, structuredClone(live) as unknown as Record<string, unknown>);
-      this.baselines.set(state, structuredClone(live));
+      refreshSnapshot(state as unknown as Record<string, unknown>, live as unknown as Record<string, unknown>);
+      this.baselines.set(state, live);
     });
   }
 
@@ -1018,13 +1026,16 @@ function needsExternalization(state: DesktopStateV4): boolean {
 }
 
 function mergeChangedFields(base: unknown, next: unknown, current: unknown): unknown {
-  if (isDeepStrictEqual(base, next)) return structuredClone(current);
+  // Cached snapshots are immutable. Reuse untouched branches instead of cloning
+  // the entire current tree at every level of the three-way merge. Changed data
+  // from the caller is still copied so it cannot alias the cache after commit.
+  if (isDeepStrictEqual(base, next)) return current;
   if (current === undefined) return structuredClone(next);
   if (isRecord(base) && isRecord(next)) {
     const output: Record<string, unknown> = {};
     if (isRecord(current)) {
       for (const [key, value] of Object.entries(current)) {
-        if (value !== undefined) output[key] = structuredClone(value);
+        if (value !== undefined) output[key] = value;
       }
     }
     const keys = new Set([...Object.keys(base), ...Object.keys(next)]);
@@ -1050,9 +1061,15 @@ function mergeChangedFields(base: unknown, next: unknown, current: unknown): unk
   return structuredClone(next);
 }
 
-function replaceObjectContents(target: Record<string, unknown>, source: Record<string, unknown>): void {
+/** Bring the caller-owned snapshot up to date without cloning its unchanged
+ * branches again. Never install references from the immutable live cache. */
+function refreshSnapshot(target: Record<string, unknown>, source: Record<string, unknown>): void {
   for (const key of Object.keys(target)) {
     if (!(key in source)) delete target[key];
   }
-  Object.assign(target, source);
+  for (const [key, value] of Object.entries(source)) {
+    if (key in target && isDeepStrictEqual(target[key], value)) continue;
+    if (isRecord(target[key]) && isRecord(value)) refreshSnapshot(target[key], value);
+    else target[key] = structuredClone(value);
+  }
 }
