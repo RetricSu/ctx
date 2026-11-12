@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, Laptop, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentMention,
@@ -33,6 +33,9 @@ export type { ComposerFileAttachment };
 interface ComposerProps {
   projectName: string | null;
   branch: string | null;
+  commit?: string | null | undefined;
+  hasCommit?: boolean | undefined;
+  onOpenCommitHistory?(): void;
   repoId?: string | null;
   taskId?: string | null;
   /** Fixture override. When set, live git polling is skipped. */
@@ -250,6 +253,17 @@ export function Composer(props: ComposerProps): ReactElement {
   );
   const diffSummary = props.diffSummary !== undefined ? props.diffSummary : liveDiffSummary;
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
+  const currentCommit = props.commit ?? diffSummary?.tipHead ?? diffSummary?.baseHead ?? null;
+  const commitLabel = currentCommit
+    ? currentCommit.slice(0, 7)
+    : props.hasCommit === false
+      ? "No commits"
+      : "Commits";
+  const commitTitle = currentCommit
+    ? `Commit ${currentCommit.slice(0, 7)} · View commit history`
+    : props.hasCommit === false
+      ? "No commits in repository"
+      : "View commit history";
   const selectedRuntime = props.runtimeInventory?.runtimes.find((runtime) => runtime.id === props.runtimeTarget.runtimeId) ?? null;
   const selectedOwner = props.owner ?? (props.agentId ? { type: "agent" as const, id: props.agentId } : null);
   const selectedModel = props.modelCatalog?.models.find((model) => `${model.providerId ?? ""}/${model.modelId}` === `${props.runtimeTarget.model?.providerId ?? ""}/${props.runtimeTarget.model?.modelId}`) ?? null;
@@ -348,7 +362,23 @@ export function Composer(props: ComposerProps): ReactElement {
       ) : props.showContext !== false ? (
         <div className="composer-context" aria-label="Task context">
           <span><Folder size={17} /><span className="composer-context-name" title={props.projectName ?? "No project"}>{props.projectName ?? "No project"}</span></span>
-          <span><Laptop size={17} />Local</span>
+          {props.onOpenCommitHistory ? (
+            <button
+              className="composer-context-entry has-action"
+              type="button"
+              onClick={props.onOpenCommitHistory}
+              title={commitTitle}
+              aria-label={commitTitle}
+            >
+              <GitCommitHorizontal size={17} aria-hidden="true" />
+              <span className="composer-context-name">{commitLabel}</span>
+            </button>
+          ) : (
+            <span className="composer-context-entry" title={commitTitle}>
+              <GitCommitHorizontal size={17} aria-hidden="true" />
+              <span className="composer-context-name">{commitLabel}</span>
+            </span>
+          )}
           <span><GitBranch size={17} /><span className="composer-context-name" title={props.branch ?? "current branch"}>{props.branch ?? "current branch"}</span></span>
           <WorktreeDiffBadge summary={diffSummary} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
         </div>

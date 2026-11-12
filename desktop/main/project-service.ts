@@ -39,6 +39,7 @@ import {
   type SourceInventoryItem,
   type ProjectFilePreview,
   type ProjectFileTree,
+  type ProjectCommitHistory,
   type ProjectWorktreeSnapshot,
   type WorktreeDiffSummary,
   type TaskBriefing,
@@ -89,6 +90,7 @@ import {
   bulkRemovableWorktrees,
   inspectProjectFilePreview,
   inspectProjectFileTree,
+  inspectCommitHistory,
   inspectProjectWorktrees,
   inspectWorktreeDiffSummary,
   removeInspectedWorktree,
@@ -2282,6 +2284,35 @@ export class ProjectService {
       baseHead: captured.baseHead,
       tipHead: captured.tipHead,
     };
+  }
+
+  async listCommitHistory(repoId: string, taskId: string | null, limit?: number): Promise<ProjectCommitHistory> {
+    const state = await this.loadState();
+    const repo = state.repos[repoId];
+    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+
+    if (!taskId) {
+      await assertDirectory(repo.repoRoot);
+      return inspectCommitHistory({
+        repoId,
+        cwd: repo.repoRoot,
+        taskId: null,
+        ...(limit !== undefined ? { limit } : {}),
+      });
+    }
+
+    const task = state.tasks[taskId];
+    if (!task || task.repoId !== repoId) throw new Error(`Unknown task: ${taskId}`);
+
+    const worktree = await stat(task.worktreePath).catch(() => null);
+    const cwd = worktree?.isDirectory() ? task.worktreePath : repo.repoRoot;
+
+    return inspectCommitHistory({
+      repoId,
+      cwd,
+      taskId,
+      ...(limit !== undefined ? { limit } : {}),
+    });
   }
 
   private async readLiveDiffLedger(

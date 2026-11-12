@@ -59,6 +59,7 @@ export const SECTION_ORDER: readonly string[] = [
   "project-home",
   "project-context",
   "worktree-manager",
+  "commit-history",
   "reminders",
   "task-search",
   "floor",
