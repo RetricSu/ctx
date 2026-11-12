@@ -4,7 +4,9 @@ import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-const QUICK_TUNNEL_URL = /https:\/\/[a-z0-9-]+\.trycloudflare\.com\b/i;
+// Provisioning failures also contain a trycloudflare URL: the API is never a
+// phone endpoint. In particular, it must not settle start() as successful.
+const QUICK_TUNNEL_URL = /https:\/\/(?!api\.)[a-z0-9-]+\.trycloudflare\.com\b/i;
 const START_TIMEOUT_MS = 30_000;
 const RESTART_BASE_DELAY_MS = 1_000;
 const RESTART_MAX_DELAY_MS = 30_000;
@@ -266,6 +268,14 @@ function installCommand(platform: NodeJS.Platform): string {
 
 function quickTunnelFailure(output: string, code: number | null, signal: NodeJS.Signals | null): string {
   if (/config\.ya?ml|quick tunnel.*config/i.test(output)) return "Quick Tunnel cannot start while a default cloudflared config file is active.";
+  if (/failed to request quick Tunnel/i.test(output)) {
+    if (/context deadline exceeded|timeout|timed out/i.test(output)) {
+      return "Cloudflare timed out while creating the phone address. Check your network, VPN or firewall. If you use a proxy, cloudflared may need VPN/TUN mode to reach api.trycloudflare.com.";
+    }
+    if (/no such host|lookup .*trycloudflare|name resolution/i.test(output)) {
+      return "Could not resolve api.trycloudflare.com to create the phone address. Check your DNS and VPN settings.";
+    }
+  }
   const line = output.split(/\r?\n/).map((value) => value.trim()).filter(Boolean).at(-1);
   if (line) return line.slice(0, 280);
   return `cloudflared exited before publishing an address (${signal ?? code ?? "unknown"}).`;

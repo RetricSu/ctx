@@ -133,3 +133,71 @@ test("missing cloudflared returns installation guidance without spawning", async
   assert.equal(status.state, "unavailable");
   assert.equal(status.installCommand, "brew install cloudflared");
 });
+
+test("provisioning errors never publish the Cloudflare API as a phone address", async (t) => {
+  for (const reason of [
+    "context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
+    "dial tcp: lookup api.trycloudflare.com: no such host",
+  ]) {
+    await t.test(reason, async () => {
+      const root = await mkdtemp(path.join(os.tmpdir(), "ctx-cloudflared-"));
+      const binary = path.join(root, "cloudflared");
+      await writeFile(binary, "#!/bin/sh\n", "utf8");
+      await chmod(binary, 0o755);
+      const observed: string[] = [];
+      const service = new PhoneTunnelService({
+        binaryPath: binary,
+        envPath: "",
+        spawn: () => {
+          const child = new FakeTunnelChild();
+          queueMicrotask(() => {
+            child.stderr.write('failed to request quick Tunnel: Post "https://api.try');
+            child.stderr.write(`cloudflare.com/tunnel": ${reason}\n`);
+            child.emit("exit", 1, null);
+          });
+          return child;
+        },
+      });
+      service.subscribe((status) => {
+        observed.push(status.state);
+        assert.equal(status.publicUrl, null);
+      });
+      try {
+        const result = await service.start("http://127.0.0.1:4100");
+        assert.equal(result.state, "failed");
+        assert.ok(!observed.includes("running"));
+        assert.match(service.status().detail, /Retrying automatically in 1s/);
+        assert.match(result.detail, reason.startsWith("dial") ? /DNS/ : /VPN\/TUN/);
+      } finally {
+        await service.stop();
+      }
+    });
+  }
+});
+
+test("the provisioning API URL does not hide a later valid tunnel address", async () => {
+  const root = await mkdtemp(path.join(os.tmpdir(), "ctx-cloudflared-"));
+  const binary = path.join(root, "cloudflared");
+  await writeFile(binary, "#!/bin/sh\n", "utf8");
+  await chmod(binary, 0o755);
+  const service = new PhoneTunnelService({
+    binaryPath: binary,
+    envPath: "",
+    spawn: () => {
+      const child = new FakeTunnelChild();
+      queueMicrotask(() => {
+        child.stderr.write("INF Requesting https://api.trycloudflare.com/tunnel\n");
+        child.stderr.write("INF Your quick Tunnel has been created https://quiet-field-");
+        child.stderr.write("ctx.trycloudflare.com\n");
+      });
+      return child;
+    },
+  });
+  try {
+    const result = await service.start("http://127.0.0.1:4100");
+    assert.equal(result.state, "running");
+    assert.equal(result.publicUrl, "https://quiet-field-ctx.trycloudflare.com");
+  } finally {
+    await service.stop();
+  }
+});
