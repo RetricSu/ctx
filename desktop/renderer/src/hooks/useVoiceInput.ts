@@ -9,14 +9,24 @@ export type VoiceInputStatus = "idle" | "checking" | "recording" | "transcribing
 export function useVoiceInput(options: {
   onTranscript(text: string): void;
   onError(message: string): void;
+  onRecordingLimit?(): void;
 }): {
   status: VoiceInputStatus;
   elapsedSeconds: number;
   /** Live partial transcript while streaming recognition is active. */
   partialText: string;
   toggle(): Promise<void>;
+  cancel(): void;
 } {
-  const [status, setStatus] = useState<VoiceInputStatus>("idle");
+  const optionsRef = useRef(options);
+  optionsRef.current = options;
+  const generationRef = useRef(0);
+  const [status, setStatusState] = useState<VoiceInputStatus>("idle");
+  const statusRef = useRef<VoiceInputStatus>("idle");
+  const setStatus = useCallback((value: VoiceInputStatus) => {
+    statusRef.current = value;
+    setStatusState(value);
+  }, []);
   const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [partialText, setPartialText] = useState("");
   const recorderRef = useRef<MediaRecorder | null>(null);
@@ -39,20 +49,21 @@ export function useVoiceInput(options: {
     limitRef.current = null;
   }, []);
 
-  const stopCapture = useCallback(() => {
+  const stopCapture = useCallback((stopTracks = true) => {
     processorRef.current?.disconnect();
     sourceRef.current?.disconnect();
     processorRef.current = null;
     sourceRef.current = null;
     void audioContextRef.current?.close().catch(() => undefined);
     audioContextRef.current = null;
-    streamRef.current?.getTracks().forEach((track) => track.stop());
+    if (stopTracks) streamRef.current?.getTracks().forEach((track) => track.stop());
     streamRef.current = null;
     unsubscribePartialRef.current?.();
     unsubscribePartialRef.current = null;
   }, []);
 
   const finishStreamingRecording = useCallback(async () => {
+    const generation = generationRef.current;
     streamingRef.current = false;
     stopCapture();
     clearTimers();
@@ -61,19 +72,20 @@ export function useVoiceInput(options: {
       const api = window.ctxDesktop;
       if (!api) throw new Error("Desktop speech API is unavailable.");
       const result = await api.endSpeechStream();
-      if (mountedRef.current) options.onTranscript(result.text);
+      if (mountedRef.current && generation === generationRef.current) optionsRef.current.onTranscript(result.text);
     } catch (error) {
-      if (mountedRef.current) options.onError(errorMessage(error));
+      if (mountedRef.current && generation === generationRef.current) optionsRef.current.onError(errorMessage(error));
     } finally {
-      if (mountedRef.current) {
+      if (mountedRef.current && generation === generationRef.current) {
         setStatus("idle");
         setElapsedSeconds(0);
         setPartialText("");
       }
     }
-  }, [clearTimers, options, stopCapture]);
+  }, [clearTimers, stopCapture]);
 
   const finishLegacyRecording = useCallback(async () => {
+    const generation = generationRef.current;
     const recorder = recorderRef.current;
     if (!recorder || recorder.state === "inactive") return;
     recorderRef.current = null;
@@ -97,17 +109,17 @@ export function useVoiceInput(options: {
         mimeType: "audio/wav",
         language: "auto",
       });
-      if (mountedRef.current) options.onTranscript(result.text);
+      if (mountedRef.current && generation === generationRef.current) optionsRef.current.onTranscript(result.text);
     } catch (error) {
-      if (mountedRef.current) options.onError(errorMessage(error));
+      if (mountedRef.current && generation === generationRef.current) optionsRef.current.onError(errorMessage(error));
     } finally {
       chunksRef.current = [];
-      if (mountedRef.current) {
+      if (mountedRef.current && generation === generationRef.current) {
         setStatus("idle");
         setElapsedSeconds(0);
       }
     }
-  }, [clearTimers, options]);
+  }, [clearTimers]);
 
   const finishRecording = useCallback(async () => {
     if (streamingRef.current) {
@@ -121,7 +133,12 @@ export function useVoiceInput(options: {
   const startStreamingCapture = useCallback(async (stream: MediaStream) => {
     const api = window.ctxDesktop;
     if (!api) throw new Error("Desktop speech API is unavailable.");
+    const generation = generationRef.current;
     await api.startSpeechStream({ language: "auto" });
+    if (!mountedRef.current || generation !== generationRef.current) {
+      await api.cancelSpeechStream();
+      throw new DOMException("Recording cancelled", "AbortError");
+    }
     unsubscribePartialRef.current = api.onSpeechStreamEvent((event) => {
       if (event.kind === "partial" && mountedRef.current) setPartialText(event.text);
     });
@@ -129,8 +146,11 @@ export function useVoiceInput(options: {
     // 16 kHz; ScriptProcessorNode is deprecated but remains the only capture
     // path that needs no extra worklet asset inside the sandboxed renderer.
     const context = new AudioContext({ sampleRate: TARGET_SAMPLE_RATE });
+    audioContextRef.current = context;
     const source = context.createMediaStreamSource(stream);
+    sourceRef.current = source;
     const processor = context.createScriptProcessor(PROCESSOR_BUFFER_SIZE, 1, 1);
+    processorRef.current = processor;
     const silent = context.createGain();
     silent.gain.value = 0;
     processor.onaudioprocess = (event) => {
@@ -141,9 +161,6 @@ export function useVoiceInput(options: {
     source.connect(processor);
     processor.connect(silent);
     silent.connect(context.destination);
-    audioContextRef.current = context;
-    sourceRef.current = source;
-    processorRef.current = processor;
     streamRef.current = stream;
     streamingRef.current = true;
   }, []);
@@ -152,6 +169,7 @@ export function useVoiceInput(options: {
     const api = window.ctxDesktop;
     if (!api) throw new Error("Desktop speech API is unavailable.");
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone capture is unavailable in this environment.");
+    const generation = ++generationRef.current;
     setStatus("checking");
     const streamPromise = navigator.mediaDevices.getUserMedia({
       audio: {
@@ -161,7 +179,15 @@ export function useVoiceInput(options: {
         autoGainControl: true,
       },
       video: false,
+    }).then((stream) => {
+      // Permission can resolve before inspection. Keep the tracks cancellable
+      // immediately, including when inspection itself is still pending.
+      if (!mountedRef.current || generation !== generationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+      } else streamRef.current = stream;
+      return stream;
     });
+    void streamPromise.catch(() => undefined);
     try {
       const inspection = await api.inspectSpeech();
       if (!inspection.transcription.ready) throw new Error(inspection.transcription.detail);
@@ -170,17 +196,33 @@ export function useVoiceInput(options: {
       throw error;
     }
     const stream = await streamPromise;
+    if (!mountedRef.current || generation !== generationRef.current) {
+      stream.getTracks().forEach((track) => track.stop());
+      return;
+    }
+    streamRef.current = stream;
     setPartialText("");
     // Prefer streaming recognition; providers without streaming support (e.g. a
     // user-hosted whisper.cpp endpoint) fall back to batch transcription.
     try {
       await startStreamingCapture(stream);
+      if (!mountedRef.current || generation !== generationRef.current) {
+        streamingRef.current = false;
+        stopCapture();
+        await api.cancelSpeechStream();
+        return;
+      }
     } catch {
       streamingRef.current = false;
-      stopCapture();
+      stopCapture(false);
       // startSpeechStream may have succeeded while a later capture step failed;
       // never leave a dangling stream session in the main process.
       void api.cancelSpeechStream().catch(() => undefined);
+      if (!mountedRef.current || generation !== generationRef.current) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      streamRef.current = stream;
       const mimeType = preferredRecordingMimeType();
       const recorder = new MediaRecorder(stream, mimeType ? { mimeType } : undefined);
       chunksRef.current = [];
@@ -196,17 +238,26 @@ export function useVoiceInput(options: {
     intervalRef.current = setInterval(() => {
       setElapsedSeconds(Math.floor((Date.now() - startedAtRef.current) / 1_000));
     }, 250);
-    limitRef.current = setTimeout(() => void finishRecording(), MAX_RECORDING_MS);
+    limitRef.current = setTimeout(() => {
+      if (optionsRef.current.onRecordingLimit) optionsRef.current.onRecordingLimit();
+      else void finishRecording();
+    }, MAX_RECORDING_MS);
   }, [finishRecording, startStreamingCapture, stopCapture]);
 
   const toggle = useCallback(async () => {
+    let generation = generationRef.current;
     try {
-      if (status === "recording") {
+      if (statusRef.current === "recording") {
         await finishRecording();
         return;
       }
-      if (status === "idle") await startRecording();
+      if (statusRef.current === "idle") {
+        const started = startRecording();
+        generation = generationRef.current;
+        await started;
+      }
     } catch (error) {
+      if (!mountedRef.current || generation !== generationRef.current) return;
       streamingRef.current = false;
       stopCapture();
       recorderRef.current?.stream.getTracks().forEach((track) => track.stop());
@@ -218,27 +269,40 @@ export function useVoiceInput(options: {
         setStatus("idle");
         setElapsedSeconds(0);
         setPartialText("");
-        options.onError(errorMessage(error));
+        optionsRef.current.onError(errorMessage(error));
       }
     }
-  }, [clearTimers, finishRecording, options, startRecording, status, stopCapture]);
+  }, [clearTimers, finishRecording, startRecording, stopCapture]);
+
+  const cancel = useCallback(() => {
+    generationRef.current += 1;
+    statusRef.current = "idle";
+    const wasStreaming = streamingRef.current;
+    streamingRef.current = false;
+    stopCapture();
+    clearTimers();
+    if (wasStreaming) void window.ctxDesktop?.cancelSpeechStream().catch(() => undefined);
+    const recorder = recorderRef.current;
+    recorderRef.current = null;
+    if (recorder && recorder.state !== "inactive") recorder.stop();
+    recorder?.stream.getTracks().forEach((track) => track.stop());
+    chunksRef.current = [];
+    if (mountedRef.current) {
+      setStatus("idle");
+      setElapsedSeconds(0);
+      setPartialText("");
+    }
+  }, [clearTimers, stopCapture]);
 
   useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
-      clearTimers();
-      const wasStreaming = streamingRef.current;
-      streamingRef.current = false;
-      stopCapture();
-      if (wasStreaming) void window.ctxDesktop?.cancelSpeechStream().catch(() => undefined);
-      const recorder = recorderRef.current;
-      if (recorder && recorder.state !== "inactive") recorder.stop();
-      recorder?.stream.getTracks().forEach((track) => track.stop());
+      cancel();
     };
-  }, [clearTimers, stopCapture]);
+  }, [cancel]);
 
-  return { status, elapsedSeconds, partialText, toggle };
+  return { status, elapsedSeconds, partialText, toggle, cancel };
 }
 
 function preferredRecordingMimeType(): string | undefined {

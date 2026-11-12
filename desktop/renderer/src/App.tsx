@@ -1,3 +1,4 @@
+import { managerVoiceMessage } from "./manager-voice.js";
 import { ManagerFollowups } from "./components/ManagerFollowups.js";
 import type { ManagerFollowup } from "../../shared/manager-followups.js";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
@@ -1863,6 +1864,29 @@ export function App(): ReactElement {
       });
       setDeskRuns((current) => upsertAgentRun(current, run));
       setDeskPanelOpen(true);
+    } finally {
+      endTaskAction(taskId, "desk-send");
+    }
+  }, [activeRepoId, beginTaskAction, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
+
+  const managerVoiceRepoRef = useRef(activeRepoId);
+  managerVoiceRepoRef.current = activeRepoId;
+  const sendDeskVoiceMessage = useCallback(async (text: string): Promise<string> => {
+    const api = window.ctxDesktop;
+    if (!api || !activeRepoId) throw new Error("Manager is not ready.");
+    const taskId = deskTaskId(activeRepoId);
+    beginTaskAction(taskId, "desk-send");
+    try {
+      const run = await api.sendManagerDesk({
+        repoId: activeRepoId,
+        message: managerVoiceMessage(text),
+        runtimeTarget: effectiveRuntimeTarget,
+        ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
+      });
+      if (managerVoiceRepoRef.current === activeRepoId) {
+        setDeskRuns((current) => upsertAgentRun(current, run));
+      }
+      return run.id;
     } finally {
       endTaskAction(taskId, "desk-send");
     }
@@ -3871,6 +3895,7 @@ export function App(): ReactElement {
               runtimeModelState={modelCatalogState}
               onRuntimeTargetChange={(target) => void applyComposerPatch({ kind: "runtime", runtimeTarget: target })}
               onUseInheritedRuntime={() => void applyComposerPatch({ kind: "runtime-inherit" })}
+              onVoiceSend={sendDeskVoiceMessage}
               onVoiceClick={() => { stopSpeechPlayback(); void voiceInput.toggle(); }}
             />
           ) : (

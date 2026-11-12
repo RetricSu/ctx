@@ -5,6 +5,7 @@ import { isAgentRunInProgress } from "../../../../shared/ipc.js";
 import { TaskFloor } from "../../components/TaskFloor.js";
 import type { FloorView } from "../../task-floor.js";
 import type { VoiceInputStatus } from "../../hooks/useVoiceInput.js";
+import { ManagerVoiceView, type ManagerVoicePhase } from "../../components/ManagerVoiceConversation.js";
 import { DeskComposer } from "../../components/DeskComposer.js";
 import { latestDeskExchange } from "../../desk-sessions.js";
 import type { TaskTimelineItem } from "../../task-timeline.js";
@@ -275,6 +276,7 @@ function FloorDeskPanel(props: {
         runtimeModelState="ready"
         onRuntimeTargetChange={noop}
         onUseInheritedRuntime={noop}
+        onVoiceSend={async () => "fixture-manager"}
         onVoiceClick={() => {
           if (voiceStatus === "recording") { setValue((current) => current ? `${current}\n帮我看看哪些任务需要我处理，其他的继续推进。` : "帮我看看哪些任务需要我处理，其他的继续推进。"); setVoiceStatus("idle"); }
           else setVoiceStatus("recording");
@@ -298,6 +300,22 @@ function ManagerAssistantFixture(props: Partial<Parameters<typeof FloorDeskPanel
     ] }]}
     {...props}
   />;
+}
+
+function ManagerVoiceFixture(props: { phase: ManagerVoicePhase; status?: VoiceInputStatus }): ReactElement {
+  return <section className="manager-assistant" aria-label="Manager personal assistant">
+    <div className="manager-assistant-card">
+      <header className="manager-assistant-header"><div className="manager-assistant-identity"><strong>Manager</strong><span className="manager-assistant-status"><span className="status-dot is-live" />Voice conversation</span></div></header>
+      <div className="manager-assistant-body">
+        <ManagerVoiceView phase={props.phase}
+          voice={{ status: props.status ?? "idle", partialText: props.status === "recording" ? "帮我看看哪些任务需要处理，其他的继续推进。" : "", elapsedSeconds: 12 }}
+          playbackStatus={props.phase === "speaking" ? "speaking" : "idle"}
+          transcript={props.phase === "speaking" ? "文档整理已经完成。输入框改动需要你确认范围，我会继续跟进其余任务。" : ""}
+          notice="Manager needs your response in Activity. Voice conversation is paused."
+          managerBusy={props.phase === "paused"} onAction={noop} onEnd={noop} />
+      </div>
+    </div>
+  </section>;
 }
 
 function makeFloorRun(taskId: string, durationMs: number, status: AgentRunStatus = "completed"): AgentRun {
@@ -955,6 +973,12 @@ export const section: FixtureSection = {
         />
       ),
     },
+    { id: "voice-listening", title: "Voice conversation · listening", width: 820, render: () => <ManagerVoiceFixture phase="listening" status="recording" /> },
+    { id: "voice-listening-dark", title: "Voice conversation · listening dark", width: 414, theme: "dark", render: () => <ManagerVoiceFixture phase="listening" status="recording" /> },
+    { id: "voice-waiting", title: "Voice conversation · waiting", width: 820, render: () => <ManagerVoiceFixture phase="waiting" /> },
+    { id: "voice-speaking", title: "Voice conversation · speaking", width: 820, render: () => <ManagerVoiceFixture phase="speaking" /> },
+    { id: "voice-speaking-dark", title: "Voice conversation · speaking dark", width: 414, theme: "dark", render: () => <ManagerVoiceFixture phase="speaking" /> },
+    { id: "voice-paused", title: "Voice conversation · needs response", width: 320, render: () => <ManagerVoiceFixture phase="paused" /> },
     { id: "assistant-ready", title: "Personal assistant · ready", width: 820, render: () => <ManagerAssistantFixture /> },
     { id: "assistant-ready-dark", title: "Personal assistant · dark", width: 820, theme: "dark", render: () => <ManagerAssistantFixture /> },
     { id: "assistant-320", title: "Personal assistant · 320", width: 320, render: () => <ManagerAssistantFixture /> },
