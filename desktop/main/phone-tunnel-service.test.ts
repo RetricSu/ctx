@@ -134,6 +134,45 @@ test("missing cloudflared returns installation guidance without spawning", async
   assert.equal(status.installCommand, "brew install cloudflared");
 });
 
+test("Desktop provisions cloudflared through its injected system-network fetch and releases the relay", async () => {
+  const binary = process.execPath;
+  let relayUrl = "";
+  let provisioned = false;
+  let spawns = 0;
+  const service = new PhoneTunnelService({
+    binaryPath: binary,
+    provisioningFetch: async (input) => {
+      assert.equal(String(input), "https://api.trycloudflare.com/tunnel");
+      provisioned = true;
+      return new Response('{"success":true}');
+    },
+    spawn: (_binary, args) => {
+      spawns++;
+      relayUrl = args[args.indexOf("--quick-service") + 1]!;
+      assert.match(relayUrl, /^http:\/\/127\.0\.0\.1:\d+\/[a-f0-9]+$/);
+      const child = new FakeTunnelChild();
+      void fetch(`${relayUrl}/tunnel`, { method: "POST" }).then(async (response) => {
+        assert.equal(response.status, 200);
+        assert.deepEqual(await response.json(), { success: true });
+        child.stderr.write("https://proxy-aware.trycloudflare.com\n");
+      });
+      return child;
+    },
+  });
+  try {
+    const results = await Promise.all([
+      service.start("http://127.0.0.1:4100"),
+      service.start("http://127.0.0.1:4100"),
+    ]);
+    assert.ok(results.every((status) => status.state === "running"));
+    assert.equal(spawns, 1, "Concurrent starts must share one relay and child");
+    assert.equal(provisioned, true);
+    await assert.rejects(fetch(`${relayUrl}/tunnel`, { method: "POST" }));
+  } finally {
+    await service.stop();
+  }
+});
+
 test("provisioning errors never publish the Cloudflare API as a phone address", async (t) => {
   for (const reason of [
     "context deadline exceeded (Client.Timeout exceeded while awaiting headers)",
@@ -197,6 +236,29 @@ test("the provisioning API URL does not hide a later valid tunnel address", asyn
     const result = await service.start("http://127.0.0.1:4100");
     assert.equal(result.state, "running");
     assert.equal(result.publicUrl, "https://quiet-field-ctx.trycloudflare.com");
+  } finally {
+    await service.stop();
+  }
+});
+
+test("Cloudflare rate limiting waits 30 seconds before another provisioning request", async () => {
+  const service = new PhoneTunnelService({
+    binaryPath: process.execPath,
+    spawn: () => {
+      const child = new FakeTunnelChild();
+      queueMicrotask(() => {
+        child.stderr.write("quick tunnel provisioning failed with status 429: [10000] Tunnelstore request failed\n");
+        child.emit("exit", 1, null);
+      });
+      return child;
+    },
+  });
+  try {
+    const status = await service.start("http://127.0.0.1:4100");
+    assert.equal(status.state, "failed");
+    assert.equal(status.publicUrl, null);
+    assert.match(service.status().detail, /HTTP 429/);
+    assert.match(service.status().detail, /Retrying automatically in 30s/);
   } finally {
     await service.stop();
   }
