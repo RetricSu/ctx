@@ -854,10 +854,12 @@ button.project-row {
   white-space: nowrap;
 }
 
+.project-status,
 .project-attention {
   margin-left: -2px;
 }
 
+.project-status,
 .project-attention,
 .task-state {
   width: 6px;
@@ -865,6 +867,19 @@ button.project-row {
   flex: 0 0 auto;
   border-radius: 50%;
   background: var(--warning);
+}
+
+.project-status.state-attention,
+.project-attention {
+  background: var(--warning);
+}
+
+.project-status.state-working {
+  background: var(--success);
+}
+
+.project-status.state-todo {
+  background: var(--todo);
 }
 
 .project-tasks {

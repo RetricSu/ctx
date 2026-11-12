@@ -23,7 +23,7 @@ import ctxHorizontalLogoUrl from "../assets/ctx-horizontal-logo.png";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
 import { buildReminders } from "../reminders.js";
 import { nextSidebarTaskCount, orderSidebarTasks, SIDEBAR_TASK_PAGE_SIZE } from "../task-list.js";
-import { moveProjectId, projectAttentionLabel } from "../project-list.js";
+import { moveProjectId, projectAttentionLabel, projectStatusSummary } from "../project-list.js";
 import { taskStatusLabel, taskStatusTone } from "../task-status.js";
 import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
@@ -314,7 +314,7 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
               const projectTasks = allProjectTasks.slice(0, visibleTaskCount);
               const hiddenCount = allProjectTasks.length - projectTasks.length;
               const projectDraggable = projectsReorderable && !isInboxProject(project);
-              const attentionLabel = projectAttentionLabel(project, allProjectTasks);
+              const statusInfo = projectStatusSummary(project, allProjectTasks);
               return (
                 <div
                   className={`project-group${dragProjectId === project.repoId ? " is-drag-source" : ""}${projectDropTarget?.repoId === project.repoId ? ` is-drop-${projectDropTarget.position}` : ""}`}
@@ -338,7 +338,13 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
                     <button className="project-row-main" type="button" onClick={() => props.onSelectProject(project.repoId)}>
                       {isInboxProject(project) ? <Inbox size={16} /> : <Folder size={16} />}
                       <span>{project.name}</span>
-                      {attentionLabel ? <i className="project-attention" aria-label={attentionLabel} title={attentionLabel} /> : null}
+                      {statusInfo ? (
+                        <i
+                          className={`project-status state-${statusInfo.tone}${statusInfo.tone === "attention" ? " project-attention" : ""}`}
+                          aria-label={statusInfo.label}
+                          title={statusInfo.label}
+                        />
+                      ) : null}
                     </button>
                     <div className="project-row-actions">
                       {isInboxProject(project) ? null : (

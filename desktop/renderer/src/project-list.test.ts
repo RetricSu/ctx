@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mergeSidebarProjects, moveProjectId, projectAttentionLabel } from "./project-list.js";
+import { mergeSidebarProjects, moveProjectId, projectAttentionLabel, projectStatusSummary } from "./project-list.js";
 
 test("first load keeps the incoming project order", () => {
   const next = [
@@ -126,4 +126,99 @@ test("projectAttentionLabel flags other attention tasks and ctx status", () => {
     "1 task ready for delivery review · ctx needs attention",
   );
 });
+
+test("projectStatusSummary returns null when project has no tasks or only finished tasks", () => {
+  const project = { ctxStatus: null };
+  assert.equal(projectStatusSummary(project, []), null);
+  assert.equal(
+    projectStatusSummary(project, [{ status: "accepted" }, { status: "abandoned" }]),
+    null,
+  );
+});
+
+test("projectStatusSummary flags attention status with red tone", () => {
+  const project = { ctxStatus: null };
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "delivery_review" }, { status: "running" }]),
+    { tone: "attention", label: "1 task ready for delivery review" },
+  );
+  assert.deepEqual(
+    projectStatusSummary({ ctxStatus: "needs_attention" }, [{ status: "ready_to_run" }]),
+    { tone: "attention", label: "ctx needs attention" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "context_review" }]),
+    { tone: "attention", label: "1 task needs attention" },
+  );
+});
+
+test("projectStatusSummary flags working status with green tone for running and checking tasks", () => {
+  const project = { ctxStatus: null };
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "running" }]),
+    { tone: "working", label: "1 task running" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "running" }, { status: "running" }]),
+    { tone: "working", label: "2 tasks running" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "checking" }]),
+    { tone: "working", label: "1 task checking" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "running" }, { status: "checking" }]),
+    { tone: "working", label: "1 task running · 1 task checking" },
+  );
+  // Working tone precedes queued todo tasks
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "running" }, { status: "ready_to_run" }]),
+    { tone: "working", label: "1 task running" },
+  );
+});
+
+test("projectStatusSummary flags todo status with blue tone for queued tasks", () => {
+  const project = { ctxStatus: null };
+  assert.deepEqual(
+    projectStatusSummary(project, [{ status: "ready_to_run" }]),
+    { tone: "todo", label: "1 todo task" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [
+      { status: "ready_to_run" },
+      { status: "ready_to_run" },
+      { status: "ready_to_run" },
+      { status: "accepted" },
+    ]),
+    { tone: "todo", label: "3 todo tasks" },
+  );
+});
+
+test("projectStatusSummary respects tone priority: attention > working > todo", () => {
+  const project = { ctxStatus: null };
+  assert.deepEqual(
+    projectStatusSummary(project, [
+      { status: "delivery_review" },
+      { status: "running" },
+      { status: "ready_to_run" },
+    ]),
+    { tone: "attention", label: "1 task ready for delivery review" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [
+      { status: "running" },
+      { status: "ready_to_run" },
+      { status: "accepted" },
+    ]),
+    { tone: "working", label: "1 task running" },
+  );
+  assert.deepEqual(
+    projectStatusSummary(project, [
+      { status: "ready_to_run" },
+      { status: "accepted" },
+    ]),
+    { tone: "todo", label: "1 todo task" },
+  );
+});
+
 
