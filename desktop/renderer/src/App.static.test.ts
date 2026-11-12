@@ -403,8 +403,8 @@ test("switching back to an accepting task keeps its in-progress state visible", 
 });
 
 test("delivery panel offers a small skip-check-to-accept escape hatch", () => {
-  assert.match(appSource, /onSkipCheck=\{\(\) => void finishTask\(\{ skipCheck: true \}\)\}/);
-  assert.match(appSource, /onAcceptWithoutMerge=\{\(\) => void finishTask\(\{ skipMerge: true, skipCheck: true \}\)\}/);
+  assert.match(appSource, /onSkipCheck=\{skipSelectedTaskCheck\}/);
+  assert.match(appSource, /onAcceptWithoutMerge=\{acceptSelectedTaskWithoutMerge\}/);
   assert.match(appSource, /const finishTask = useCallback\(async \(options\?: \{ skipCheck\?: boolean; skipMerge\?: boolean \}\)/);
   assert.match(appSource, /await api\.acceptDelivery\(taskId, options\)/);
   assert.match(appSource, /setDeliverySkippingCheck\(options\?\.skipCheck === true\)/);
@@ -423,7 +423,8 @@ test("acceptance failure on another task names the task and offers open or send-
   assert.match(appSource, /openAgentPanelAfterSelectRef\.current = task\.id/);
   assert.match(appSource, /openTaskFromNotice\(failed\.taskId, \{ openAgentPanel: true \}\)/);
   assert.match(appSource, /sendDeliveryFeedback\(failed\.taskId, failed\.feedback, failed\.taskTitle\)/);
-  assert.match(appSource, /onSendDeliveryFeedback=\{\(message\) => void sendDeliveryFeedback\(selectedTask\.id, message\)\}/);
+  assert.match(appSource, /onSendDeliveryFeedback=\{sendSelectedTaskDeliveryFeedback\}/);
+  assert.match(appSource, /void sendDeliveryFeedback\(selectedTask\.id, message\)/);
   assert.match(appSource, /<NotificationToast/);
   assert.match(appSource, /title=\{acceptanceFailure\.taskTitle\}/);
   assert.match(appSource, /setAcceptanceFailure\(\(current\) => current\?\.taskId === task\.id \? null : current\)/);

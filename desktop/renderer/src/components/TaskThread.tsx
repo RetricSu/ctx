@@ -398,15 +398,16 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       nextMember += 1;
     }
   };
-  const lastSwitchNoticeId = [...props.timeline].reverse().find((item) => (
-    item.kind === "run" && item.event.kind === "status" && isCompletedRuntimeSwitchStatus(item.event.message)
-  ))?.id ?? null;
-  // A restored event supersedes the earlier live notice. Keep only the latest
-  // reconnect state visible so a successful recovery cannot leave an old
-  // spinner stranded above the rest of the conversation.
-  const lastReconnectNoticeId = [...props.timeline].reverse().find((item) => (
-    item.kind === "run" && item.event.kind === "status" && isReconnectStatus(item.event.message)
-  ))?.id ?? null;
+  let lastSwitchNoticeId: string | null = null;
+  let lastReconnectNoticeId: string | null = null;
+  // One backwards scan replaces two cloned/reversed full timelines per token.
+  for (let index = props.timeline.length - 1; index >= 0; index -= 1) {
+    const item = props.timeline[index]!;
+    if (item.kind !== "run" || item.event.kind !== "status") continue;
+    if (lastSwitchNoticeId === null && isCompletedRuntimeSwitchStatus(item.event.message)) lastSwitchNoticeId = item.id;
+    if (lastReconnectNoticeId === null && isReconnectStatus(item.event.message)) lastReconnectNoticeId = item.id;
+    if (lastSwitchNoticeId !== null && lastReconnectNoticeId !== null) break;
+  }
   const timings = buildMessageTimings(props.timeline, props.agentRuns, props.task);
   let textBuffer = "";
   let textKey = "";
@@ -455,7 +456,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
   };
 
   const renderSideSource = (text: string | null): ReactElement | null => {
-    if (!text) return null;
+    if (!text || (!text.startsWith("Side chat from ") && !text.startsWith("Direct conversation "))) return null;
     const target = sideChatForwardTarget(text, props.sideChatForwards);
     if (target) {
       return (

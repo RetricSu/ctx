@@ -220,6 +220,7 @@ type ComposerPatch =
 
 const LAST_PROJECT_KEY = "ctx-desktop:last-project";
 const EMPTY_IMAGE_ATTACHMENTS: ImageAttachmentMetadata[] = [];
+const EMPTY_QUEUED_FOLLOWUPS: Array<{ messageId: string; message: string; attachments: ImageAttachmentMetadata[] }> = [];
 const SIDE_CHAT_BUSY_ACTIONS = new Set(["side-chat", "side-chat-message", "send-side-chat"]);
 const DIRECT_FORWARD_BUSY_ACTIONS = new Set(["send-direct-forward"]);
 
@@ -370,6 +371,12 @@ export function App(): ReactElement {
   const endTaskAction = useCallback((taskId: string, action: string) => {
     setTaskBusyActions((current) => clearTaskBusy(current, taskId, action));
   }, []);
+
+  const handleEditingInitialMessageChange = useCallback((editing: boolean) => {
+    setEditingInitialMessageTaskId((current) => (
+      editing ? selectedTaskId : current === selectedTaskId ? null : current
+    ));
+  }, [selectedTaskId]);
 
   const clearComposerImageAttachments = useCallback(() => {
     setComposerImageAttachments((current) => {
@@ -568,7 +575,7 @@ export function App(): ReactElement {
   const selectedTimeline = useMemo(() => selectedTask
     ? taskTimeline.filter((item) => item.taskId === selectedTask.id
       && !(item.kind === "run" && item.event.runId != null && (sideRunIds.has(item.event.runId) || memberRunIds.has(item.event.runId) || directRunIds.has(item.event.runId) || pairRunIds.has(item.event.runId))))
-    : [], [selectedTask, sideRunIds, memberRunIds, directRunIds, pairRunIds, taskTimeline]);
+    : [], [selectedTask?.id, sideRunIds, memberRunIds, directRunIds, pairRunIds, taskTimeline]);
   const sideChatRun = useMemo(() => {
     if (!selectedTask) return null;
     const runId = sideChatByTask[selectedTask.id];
@@ -580,6 +587,12 @@ export function App(): ReactElement {
       ? item.taskId === sideChatRun.taskId
       : item.event.runId === sideChatRun.id)
     : [], [sideChatRun, sideTimeline]);
+  const sideRepliedPermissionIds = useMemo(() => new Set(selectedSideTimeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []
+  ))), [selectedSideTimeline]);
+  const sideRepliedQuestionIds = useMemo(() => new Set(selectedSideTimeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []
+  ))), [selectedSideTimeline]);
   const hiddenLiveSideRun = useMemo(() => {
     if (!selectedTask || startingSideChat?.taskId === selectedTask.id) return null;
     const session = liveSessions.find((item) => item.taskId === selectedTask.id && item.lane === "side");
@@ -617,13 +630,18 @@ export function App(): ReactElement {
     return forwards;
   }, [selectedTask, sideTimeline, sideRuns]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
-  const queuedFollowups = useMemo(() => selectedTimeline.flatMap((item) => (
-    item.kind === "local" && item.queued
-      ? [{ messageId: item.id, message: item.text, attachments: item.attachments ?? [] }]
-      : item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
-      ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
-      : []
-  )), [selectedTimeline]);
+  const queuedFollowups = useMemo(() => {
+    const queued: typeof EMPTY_QUEUED_FOLLOWUPS = [];
+    for (const item of selectedTimeline) {
+      if (item.kind === "local" && item.queued) {
+        queued.push({ messageId: item.id, message: item.text, attachments: item.attachments ?? [] });
+      } else if (item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued"
+        && (item.event.source === "followup" || item.event.source == null)) {
+        queued.push({ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] });
+      }
+    }
+    return queued.length > 0 ? queued : EMPTY_QUEUED_FOLLOWUPS;
+  }, [selectedTimeline]);
   const selectedRunIds = useMemo(() => agentRuns.map((run) => run.id).join("\0"), [agentRuns]);
   const canStartTask = selectedTask ? ["ready_to_run", "needs_attention"].includes(selectedTask.status) : false;
   const deskId = activeRepoId ? deskTaskId(activeRepoId) : null;
@@ -654,6 +672,12 @@ export function App(): ReactElement {
     return live ? deskRuns.find((run) => run.id === live.runId) ?? null : null;
   }, [deskId, deskRuns, liveSessions]);
   const canStopDesk = Boolean(deskLive && deskLiveRun && isAgentRunInProgress(deskLiveRun.status));
+  const deskRepliedPermissionIds = useMemo(() => new Set(deskTimeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []
+  ))), [deskTimeline]);
+  const deskRepliedQuestionIds = useMemo(() => new Set(deskTimeline.flatMap((item) => (
+    item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []
+  ))), [deskTimeline]);
   // Split the floor from the desk only when there is a desk thread to show;
   // collapsed by default — the desk is a strip above the composer until opened.
   const deskHasContent = floorOpen && (deskTimeline.length > 0 || deskLive || deskRunsLoading || deskHistoryLoading);
@@ -662,13 +686,18 @@ export function App(): ReactElement {
   // being sent — an idle live desk is waiting for the next message, not working.
   const deskWorking = Boolean(deskLiveRun && isAgentRunInProgress(deskLiveRun.status))
     || taskBusyAction(taskBusyActions, deskId) === "desk-send";
-  const deskQueuedFollowups = useMemo(() => deskTimeline.flatMap((item) => (
-    item.kind === "local" && item.queued
-      ? [{ messageId: item.id, message: item.text, attachments: item.attachments ?? [] }]
-      : item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued" && (item.event.source === "followup" || item.event.source == null)
-      ? [{ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] }]
-      : []
-  )), [deskTimeline]);
+  const deskQueuedFollowups = useMemo(() => {
+    const queued: typeof EMPTY_QUEUED_FOLLOWUPS = [];
+    for (const item of deskTimeline) {
+      if (item.kind === "local" && item.queued) {
+        queued.push({ messageId: item.id, message: item.text, attachments: item.attachments ?? [] });
+      } else if (item.kind === "run" && item.event.kind === "followup" && item.event.status === "queued"
+        && (item.event.source === "followup" || item.event.source == null)) {
+        queued.push({ messageId: item.event.messageId, message: item.event.message, attachments: item.event.attachments ?? [] });
+      }
+    }
+    return queued.length > 0 ? queued : EMPTY_QUEUED_FOLLOWUPS;
+  }, [deskTimeline]);
   const canStopTask = Boolean(selectedTask
     && latestMainRun
     && isAgentRunInProgress(latestMainRun.status)
@@ -685,13 +714,20 @@ export function App(): ReactElement {
   const hiddenSideSendBusy = Boolean(selectedTask && selectedTaskBusyAction === "send-side-chat");
   const deliveryAccepting = selectedTaskBusyAction === "finish-task";
   const mainThreadBusyAction = selectedTaskBusyAction && SIDE_CHAT_BUSY_ACTIONS.has(selectedTaskBusyAction) ? null : selectedTaskBusyAction;
-  const repliedPermissionIds = useMemo(() => new Set(
-    [...selectedTimeline, ...memberTimeline]
-      .flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []),
-  ), [selectedTimeline, memberTimeline]);
-  const repliedQuestionIds = useMemo(() => new Set(
-    [...selectedTimeline, ...memberTimeline].flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []),
-  ), [selectedTimeline, memberTimeline]);
+  const repliedPermissionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of [...selectedTimeline, ...memberTimeline]) {
+      if (item.kind === "run" && item.event.kind === "permission-replied") ids.add(item.event.requestId);
+    }
+    return ids;
+  }, [selectedTimeline, memberTimeline]);
+  const repliedQuestionIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const item of [...selectedTimeline, ...memberTimeline]) {
+      if (item.kind === "run" && item.event.kind === "question-replied") ids.add(item.event.requestId);
+    }
+    return ids;
+  }, [selectedTimeline, memberTimeline]);
 
   activeRepoRef.current = activeRepoId;
   selectedTaskIdRef.current = selectedTaskId;
@@ -1103,6 +1139,13 @@ export function App(): ReactElement {
     setQuestionNotice((current) => current?.taskId === task.id ? null : current);
     setAcceptanceFailure((current) => current?.taskId === task.id ? null : current);
     window.localStorage.setItem(LAST_PROJECT_KEY, task.repoId);
+  }, []);
+  const openTaskSearch = useCallback(() => setTaskSearchOpen(true), []);
+  const openAgentManager = useCallback(() => setAgentManagerOpen(true), []);
+  const openWorktreeManager = useCallback(() => {
+    setContextPanelOpen(false);
+    setAgentPanelOpen(false);
+    setWorktreePanelOpen(true);
   }, []);
 
   useEffect(() => {
@@ -2682,6 +2725,10 @@ export function App(): ReactElement {
     }
   }, [activeRepoId, beginTaskAction, endTaskAction, refreshWorkspace, selectedTask, selectedTaskId]);
 
+  const deleteSelectedTask = useCallback(() => {
+    void deleteTask();
+  }, [deleteTask]);
+
   useEffect(() => {
     void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings(), loadPhoneBridge()]);
   }, [inspectRuntime, loadAppInfo, loadAppSettings, loadPhoneBridge, refreshWorkspace]);
@@ -3356,6 +3403,38 @@ export function App(): ReactElement {
     setFocusedAgentRunId(runId ?? null);
     setAgentPanelOpen(true);
   }, []);
+  const handleAgentPanelOpenChange = useCallback((open: boolean) => {
+    setAgentPanelOpen(open);
+    if (!open) setFocusedAgentRunId(null);
+    if (open) {
+      setContextPanelOpen(false);
+      setWorktreePanelOpen(false);
+    }
+  }, []);
+  const openRunInThread = useCallback((runId: string) => {
+    setAgentPanelOpen(false);
+    setFocusedAgentRunId(null);
+    requestAnimationFrame(() => {
+      const scroller = scrollRef.current;
+      if (!scroller) return;
+      const target = Array.from(scroller.querySelectorAll<HTMLElement>("[data-run-id]"))
+        .find((element) => element.dataset.runId === runId);
+      if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
+      else scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    });
+  }, []);
+  const selectLinkedTask = useCallback((taskId: string) => {
+    const linked = tasks.find((task) => task.id === taskId);
+    if (linked) selectTask(linked);
+  }, [selectTask, tasks]);
+  const acceptSelectedTask = useCallback(() => { void finishTask(); }, [finishTask]);
+  const skipSelectedTaskCheck = useCallback(() => { void finishTask({ skipCheck: true }); }, [finishTask]);
+  const acceptSelectedTaskWithoutMerge = useCallback(() => {
+    void finishTask({ skipMerge: true, skipCheck: true });
+  }, [finishTask]);
+  const sendSelectedTaskDeliveryFeedback = useCallback((message: string) => {
+    if (selectedTask) void sendDeliveryFeedback(selectedTask.id, message);
+  }, [selectedTask, sendDeliveryFeedback]);
   const openWorktreeReview = useCallback(() => {
     setChangesReviewOpen(true);
   }, []);
@@ -3417,37 +3496,33 @@ export function App(): ReactElement {
         squads={squads}
         defaultOwner={agentPreferences?.defaultOwner ?? null}
         collapsed={sidebarCollapsed}
-        onNewProject={() => void openNewProjectDialog()}
-        onOpenProject={() => void chooseProject()}
+        onNewProject={openNewProjectDialog}
+        onOpenProject={chooseProject}
         onSelectProject={(repoId) => void selectProject(repoId)}
         onRevealProject={(repoId) => void revealProject(repoId)}
         onRemoveProject={(repoId) => void removeProject(repoId)}
         onReorderProjects={(repoIds) => void reorderProjects(repoIds)}
-        onUpdateAcceptCheck={(repoId, acceptCheck, acceptCheckTimeoutMs) => void updateAcceptCheck(repoId, acceptCheck, acceptCheckTimeoutMs)}
-        onUpdateAppSettings={(settings) => void updateAppSettings(settings)}
-        onUpdatePhoneBridge={(input) => void updatePhoneBridge(input)}
-        onStartPhoneTunnel={() => void startPhoneTunnel()}
-        onStopPhoneTunnel={() => void stopPhoneTunnel()}
+        onUpdateAcceptCheck={updateAcceptCheck}
+        onUpdateAppSettings={updateAppSettings}
+        onUpdatePhoneBridge={updatePhoneBridge}
+        onStartPhoneTunnel={startPhoneTunnel}
+        onStopPhoneTunnel={stopPhoneTunnel}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
-        onOpenTaskSearch={() => setTaskSearchOpen(true)}
+        onOpenTaskSearch={openTaskSearch}
         onOpenContext={openContext}
-        onInspectRuntime={() => void inspectRuntime()}
-        onSetDefaultAgent={(agentId) => void setDefaultAgent(agentId)}
-        onSetDefaultOwner={(owner) => void setDefaultOwner(owner)}
-        onManageAgents={() => setAgentManagerOpen(true)}
-        onManageWorktrees={() => {
-          setContextPanelOpen(false);
-          setAgentPanelOpen(false);
-          setWorktreePanelOpen(true);
-        }}
+        onInspectRuntime={inspectRuntime}
+        onSetDefaultAgent={setDefaultAgent}
+        onSetDefaultOwner={setDefaultOwner}
+        onManageAgents={openAgentManager}
+        onManageWorktrees={openWorktreeManager}
         onOpenTaskFromNotice={openTaskFromNotice}
         onOpenProjectContext={openProjectContext}
         onOpenProjectReview={openProjectReview}
         usage={usageSnapshot}
         usageLoading={usageLoading}
-        onOpenUsage={() => void inspectUsage()}
-        onRefreshUsage={() => void refreshUsage()}
+        onOpenUsage={inspectUsage}
+        onRefreshUsage={refreshUsage}
         onConnectUsage={(providerId, secret) => void connectUsage(providerId, secret)}
       />
 
@@ -3499,46 +3574,25 @@ export function App(): ReactElement {
                 runtimeInventory={runtime.inspection}
                 open={agentPanelOpen}
                 focusedRunId={focusedAgentRunId}
-                onOpenChange={(open) => {
-                  setAgentPanelOpen(open);
-                  if (!open) setFocusedAgentRunId(null);
-                  if (open) {
-                    setContextPanelOpen(false);
-                    setWorktreePanelOpen(false);
-                  }
-                }}
-                onStartSideChat={(agentId, message, runtimeTarget) => void startSideChat(agentId, message, runtimeTarget)}
-                onStartPairWatch={(agentId, message) => void startPairWatch(agentId, message)}
-                onCreateHandoffTask={(agentId, note, runtimeTarget) => void createHandoffTask(agentId, note, runtimeTarget)}
+                onOpenChange={handleAgentPanelOpenChange}
+                onStartSideChat={startSideChat}
+                onStartPairWatch={startPairWatch}
+                onCreateHandoffTask={createHandoffTask}
                 onOpenSideChat={openSideChat}
                 sideChatSnippets={sideChatSnippets}
-                onSendSideChatToMain={(runId) => void sendSideChatToMain(runId)}
-                onOpenRun={(runId) => {
-                  setAgentPanelOpen(false);
-                  setFocusedAgentRunId(null);
-                  requestAnimationFrame(() => {
-                    const scroller = scrollRef.current;
-                    if (!scroller) return;
-                    const target = Array.from(scroller.querySelectorAll<HTMLElement>("[data-run-id]"))
-                      .find((element) => element.dataset.runId === runId);
-                    if (target) target.scrollIntoView({ behavior: "smooth", block: "center" });
-                    else scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
-                  });
-                }}
-                onSelectLinkedTask={(taskId) => {
-                  const linked = tasks.find((task) => task.id === taskId);
-                  if (linked) selectTask(linked);
-                }}
-                onRetry={(runId) => void retryRun(runId)}
-                onStop={(runId) => void stopRun(runId)}
-                onDelete={() => void deleteTask()}
-                onAbandon={() => void abandonTask()}
-                onVerifyImpact={(claimId) => void verifyImpact(claimId)}
-                onRequestClaimUpdate={(impact) => void requestClaimUpdate(impact)}
-                onFinish={() => void finishTask()}
-                onSkipCheck={() => void finishTask({ skipCheck: true })}
-                onAcceptWithoutMerge={() => void finishTask({ skipMerge: true, skipCheck: true })}
-                onSendDeliveryFeedback={(message) => void sendDeliveryFeedback(selectedTask.id, message)}
+                onSendSideChatToMain={sendSideChatToMain}
+                onOpenRun={openRunInThread}
+                onSelectLinkedTask={selectLinkedTask}
+                onRetry={retryRun}
+                onStop={stopRun}
+                onDelete={deleteSelectedTask}
+                onAbandon={abandonTask}
+                onVerifyImpact={verifyImpact}
+                onRequestClaimUpdate={requestClaimUpdate}
+                onFinish={acceptSelectedTask}
+                onSkipCheck={skipSelectedTaskCheck}
+                onAcceptWithoutMerge={acceptSelectedTaskWithoutMerge}
+                onSendDeliveryFeedback={sendSelectedTaskDeliveryFeedback}
                 onStopDeliveryCheck={() => void stopDeliveryCheck()}
               />
             ) : null}
@@ -3685,7 +3739,7 @@ export function App(): ReactElement {
               onSendDirectToOwner={sendDirectForwardToOwner}
               assignments={assignments}
               liveSessions={liveSessions}
-              onStopMember={(runId) => void stopRun(runId)}
+              onStopMember={stopRun}
               onStartInterview={startMemoryInterview}
               onSkipQuestion={skipMemoryQuestion}
               onFinishInterview={finishMemoryInterview}
@@ -3696,12 +3750,10 @@ export function App(): ReactElement {
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
-              onDeleteTask={canDeleteTask(selectedTask) ? () => void deleteTask() : undefined}
+              onDeleteTask={canDeleteTask(selectedTask) ? deleteSelectedTask : undefined}
               onUpdateSchedule={canDeleteTask(selectedTask) ? updateSelectedTaskSchedule : undefined}
               onEditInitialMessage={canDeleteTask(selectedTask) ? editSelectedTaskInitialMessage : undefined}
-              onEditingInitialMessageChange={(editing) => setEditingInitialMessageTaskId((current) => (
-                editing ? selectedTask.id : current === selectedTask.id ? null : current
-              ))}
+              onEditingInitialMessageChange={handleEditingInitialMessageChange}
               sideChatForwards={sideChatForwards}
               onOpenSideChatRun={openSideChat}
               onAbortToolCall={abortToolCall}
@@ -3836,8 +3888,8 @@ export function App(): ReactElement {
               agentName={managerAgent?.name ?? "Manager"}
               agentColor={managerAgent?.color ?? null}
               busyAction={deskId ? taskBusyAction(taskBusyActions, deskId) : null}
-              repliedPermissionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
-              repliedQuestionIds={new Set(deskTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
+              repliedPermissionIds={deskRepliedPermissionIds}
+              repliedQuestionIds={deskRepliedQuestionIds}
               onPermission={respondPermission}
               onQuestion={respondQuestion}
               onQuoteMessage={quoteMessage}
@@ -4005,8 +4057,8 @@ export function App(): ReactElement {
             agent={agents.find((agent) => agent.id === sideChatRun.agent.agentId) ?? null}
             timeline={selectedSideTimeline}
             busy={selectedTaskBusy}
-            repliedPermissionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "permission-replied" ? [item.event.requestId] : []))}
-            repliedQuestionIds={new Set(selectedSideTimeline.flatMap((item) => item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []))}
+            repliedPermissionIds={sideRepliedPermissionIds}
+            repliedQuestionIds={sideRepliedQuestionIds}
             draft={sideChatDraftByTask[selectedTask.id] ?? ""}
             onDraftChange={(value) => setSideChatDraftByTask((current) => ({ ...current, [selectedTask.id]: value }))}
             onClose={() => {

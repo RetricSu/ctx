@@ -112,7 +112,17 @@ export function useCopiedFeedback(timeoutMs = 1_500): [boolean, () => void] {
   return [copied, () => setCopied(true)];
 }
 
-export function ThreadMessage(props: {
+function sameThreadMessageChildren(left: ReactNode, right: ReactNode): boolean {
+  if (left === right) return true;
+  // User followups create a fresh <MarkdownMessage> element on each App render.
+  // Compare its text instead of forcing the whole Markdown subtree to reconcile.
+  if (React.isValidElement<{ text: string }>(left) && React.isValidElement<{ text: string }>(right)) {
+    return left.type === MarkdownMessage && right.type === MarkdownMessage && left.props.text === right.props.text;
+  }
+  return false;
+}
+
+export const ThreadMessage = memo(function ThreadMessage(props: {
   role?: "user" | "assistant" | "system";
   icon?: "ctx" | "success" | "warning";
   runId?: string | null;
@@ -172,16 +182,29 @@ export function ThreadMessage(props: {
       </div>
     </article>
   );
-}
+}, (previous, next) => (
+  previous.role === next.role
+  && previous.icon === next.icon
+  && previous.runId === next.runId
+  && previous.model === next.model
+  && previous.agent === next.agent
+  && previous.copyText === next.copyText
+  && previous.onQuote === next.onQuote
+  && previous.onOpenDetails === next.onOpenDetails
+  && previous.timing?.startedAt === next.timing?.startedAt
+  && previous.timing?.completedAt === next.timing?.completedAt
+  && previous.timing?.state === next.timing?.state
+  && sameThreadMessageChildren(previous.children, next.children)
+));
 
-export function FollowupDelivered(): ReactElement {
+export const FollowupDelivered = memo(function FollowupDelivered(): ReactElement {
   return (
     <span className="followup-status">
       <Check size={12} aria-hidden="true" />
       <span className="sr-only">Delivered</span>
     </span>
   );
-}
+});
 
 // Keep completed message subtrees out of new-token renders. Timing fields and
 // the details callback stay separate so callers need no fresh object/closure.
@@ -955,7 +978,7 @@ function ToolEventDuration(props: { timing: MessageTiming }): ReactElement {
   return <span className="tool-event-duration" aria-label={`took ${duration}`}>{duration}</span>;
 }
 
-export function ToolEvent(props: {
+export const ToolEvent = memo(function ToolEvent(props: {
   tool: string;
   title?: string | null | undefined;
   detail?: string | null | undefined;
@@ -972,9 +995,15 @@ export function ToolEvent(props: {
   const isRunning = props.status === "running";
   const hasDetails = sections.length > 0 || detail.length > 0 || isRunning;
   const [open, setOpen] = useState(props.defaultOpen === true || props.status === "error");
+  const [detailsMounted, setDetailsMounted] = useState(open);
   useEffect(() => {
     if (props.status === "error") setOpen(true);
   }, [props.status]);
+  useEffect(() => {
+    // Mount expensive output on first expansion, then keep its local UI state
+    // (for example "show full output") across later collapse/expand toggles.
+    if (open) setDetailsMounted(true);
+  }, [open]);
   return (
     <details className={`tool-event status-${props.status ?? "pending"}`} open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary>
@@ -984,7 +1013,7 @@ export function ToolEvent(props: {
         <small>{status.icon}<span>{status.label}</span>{props.timing ? <ToolEventDuration timing={props.timing} /> : null}</small>
         {hasDetails ? <ChevronRight className="tool-event-chevron" size={13} /> : <span />}
       </summary>
-      {hasDetails ? (
+      {hasDetails && detailsMounted ? (
         <div className="tool-event-content">
           {sections.map((section, index) => renderToolSection(section, index, props.tool))}
           {detail ? (
@@ -1020,7 +1049,19 @@ export function ToolEvent(props: {
       ) : null}
     </details>
   );
-}
+}, (previous, next) => (
+  previous.tool === next.tool
+  && previous.title === next.title
+  && previous.detail === next.detail
+  && previous.status === next.status
+  && previous.abortScope === next.abortScope
+  && previous.defaultOpen === next.defaultOpen
+  && previous.timing?.startedAt === next.timing?.startedAt
+  && previous.timing?.completedAt === next.timing?.completedAt
+  && previous.timing?.state === next.timing?.state
+  // The abort closure only matters while its button is visible.
+  && (next.status !== "running" || previous.onAbort === next.onAbort)
+));
 
 function todoItems(sections: ParsedToolSection[]): ToolTodo[] {
   return sections.flatMap((section) => todosFromData(section.data));

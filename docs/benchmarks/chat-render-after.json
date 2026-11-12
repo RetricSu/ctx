@@ -1,17 +1,17 @@
 [
   {
     "fixture": "chat-latency/short",
-    "origin": "http://127.0.0.1:52973",
-    "readyMs": 2658,
+    "origin": "http://127.0.0.1:52974",
+    "readyMs": 2574,
     "navigationMs": {
-      "domContentLoaded": 300,
-      "load": 304
+      "domContentLoaded": 225,
+      "load": 228
     },
     "frames": {
-      "samples": 148,
-      "longestGapMs": 77,
+      "samples": 146,
+      "longestGapMs": 64,
       "frozenFrames": 3,
-      "frozenMs": 197
+      "frozenMs": 180
     },
     "dom": {
       "elements": 2185,
@@ -26,204 +26,209 @@
       "historySize": 0,
       "samples": [
         {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 14.5,
+          "handlerMs": 0.19999980926513672,
+          "domMs": 15.300000190734863,
           "paintOpportunityMs": 32.30000019073486,
           "inViewport": true
         },
         {
-          "handlerMs": 0.10000038146972656,
+          "handlerMs": 0,
           "domMs": 13.40000057220459,
-          "paintOpportunityMs": 33.80000019073486,
+          "paintOpportunityMs": 33.69999980926514,
           "inViewport": true
         },
         {
           "handlerMs": 0.10000038146972656,
-          "domMs": 12.800000190734863,
+          "domMs": 13.800000190734863,
+          "paintOpportunityMs": 32.40000057220459,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 3.6000003814697266,
           "paintOpportunityMs": 32.80000019073486,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
           "domMs": 3.8000001907348633,
-          "paintOpportunityMs": 33.30000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 3.8000001907348633,
-          "paintOpportunityMs": 32.60000038146973,
+          "paintOpportunityMs": 33.10000038146973,
           "inViewport": true
         },
         {
           "handlerMs": 0.09999942779541016,
           "domMs": 3.8000001907348633,
-          "paintOpportunityMs": 33.19999980926514,
+          "paintOpportunityMs": 32.69999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 3.6000003814697266,
+          "paintOpportunityMs": 32.60000038146973,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0,
+          "domMs": 14.699999809265137,
+          "paintOpportunityMs": 32.80000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 13.899999618530273,
+          "paintOpportunityMs": 33.30000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0,
+          "domMs": 16.100000381469727,
+          "paintOpportunityMs": 33.5,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 15.5,
+          "paintOpportunityMs": 34,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 16.100000381469727,
+          "paintOpportunityMs": 33.60000038146973,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 16.59999942779541,
+          "paintOpportunityMs": 33.30000019073486,
           "inViewport": true
         },
         {
           "handlerMs": 0.10000038146972656,
           "domMs": 14.5,
-          "paintOpportunityMs": 34.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0,
-          "domMs": 14.800000190734863,
-          "paintOpportunityMs": 34.10000038146973,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 15.300000190734863,
-          "paintOpportunityMs": 33.30000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 16.90000057220459,
-          "paintOpportunityMs": 33.40000057220459,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 15.800000190734863,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 11.700000762939453,
-          "paintOpportunityMs": 33.70000076293945,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 4.799999237060547,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0,
-          "domMs": 4.59999942779541,
-          "paintOpportunityMs": 33.30000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 5.200000762939453,
-          "paintOpportunityMs": 33.20000076293945,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 4.799999237060547,
           "paintOpportunityMs": 32.69999980926514,
           "inViewport": true
         },
         {
-          "handlerMs": 0,
-          "domMs": 5.199999809265137,
-          "paintOpportunityMs": 32.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0,
-          "domMs": 5.600000381469727,
-          "paintOpportunityMs": 33.30000019073486,
-          "inViewport": true
-        },
-        {
           "handlerMs": 0.09999942779541016,
-          "domMs": 6.199999809265137,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0,
-          "domMs": 6.899999618530273,
-          "paintOpportunityMs": 33,
+          "domMs": 4.59999942779541,
+          "paintOpportunityMs": 32.5,
           "inViewport": true
         },
         {
           "handlerMs": 0.10000038146972656,
-          "domMs": 6.600000381469727,
+          "domMs": 4.300000190734863,
+          "paintOpportunityMs": 32.40000057220459,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 4.600000381469727,
           "paintOpportunityMs": 33.5,
           "inViewport": true
         },
         {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 24.5,
-          "paintOpportunityMs": 33.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 18.699999809265137,
-          "paintOpportunityMs": 33.10000038146973,
-          "inViewport": true
-        },
-        {
           "handlerMs": 0,
-          "domMs": 19.100000381469727,
-          "paintOpportunityMs": 33.10000038146973,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0,
-          "domMs": 19.09999942779541,
-          "paintOpportunityMs": 33.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 19.5,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 5.199999809265137,
+          "domMs": 5.300000190734863,
           "paintOpportunityMs": 33.30000019073486,
           "inViewport": true
         },
         {
           "handlerMs": 0,
-          "domMs": 5.09999942779541,
+          "domMs": 5.5,
           "paintOpportunityMs": 33.09999942779541,
           "inViewport": true
         },
         {
-          "handlerMs": 0.10000038146972656,
-          "domMs": 5.699999809265137,
-          "paintOpportunityMs": 32.69999980926514,
+          "handlerMs": 0.19999980926513672,
+          "domMs": 4.5,
+          "paintOpportunityMs": 33.30000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 6.09999942779541,
+          "paintOpportunityMs": 33.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0,
+          "domMs": 7,
+          "paintOpportunityMs": 34.09999942779541,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0,
+          "domMs": 5.199999809265137,
+          "paintOpportunityMs": 34.09999942779541,
           "inViewport": true
         },
         {
           "handlerMs": 0.10000038146972656,
-          "domMs": 6.5,
-          "paintOpportunityMs": 33.20000076293945,
+          "domMs": 19.200000762939453,
+          "paintOpportunityMs": 34,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 17.800000190734863,
+          "paintOpportunityMs": 32.89999961853027,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 17.600000381469727,
+          "paintOpportunityMs": 32.90000057220459,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0,
+          "domMs": 17.699999809265137,
+          "paintOpportunityMs": 33.39999961853027,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0,
+          "domMs": 17.59999942779541,
+          "paintOpportunityMs": 34,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 13.699999809265137,
+          "paintOpportunityMs": 33.29999923706055,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.20000076293945312,
+          "domMs": 5,
+          "paintOpportunityMs": 33.60000038146973,
           "inViewport": true
         }
       ],
-      "submitToApiMs": 0.5,
+      "submitToApiMs": 0.39999961853027344,
+      "behaviorChecks": {
+        "streamingUpdate": true,
+        "copyAction": true,
+        "quoteToComposer": true
+      },
       "domElements": 2185,
       "note": "DOM commit and two animation frames are paint opportunities, not a compositor pixel timestamp; fake Desktop API excludes Electron IPC."
     }
   },
   {
     "fixture": "chat-latency/history-400",
-    "origin": "http://127.0.0.1:52973",
-    "readyMs": 2788,
+    "origin": "http://127.0.0.1:52974",
+    "readyMs": 2799,
     "navigationMs": {
-      "domContentLoaded": 225,
-      "load": 227
+      "domContentLoaded": 267,
+      "load": 269
     },
     "frames": {
-      "samples": 146,
-      "longestGapMs": 141,
-      "frozenFrames": 8,
-      "frozenMs": 514
+      "samples": 149,
+      "longestGapMs": 142,
+      "frozenFrames": 4,
+      "frozenMs": 306
     },
     "dom": {
       "elements": 10585,
@@ -239,203 +244,208 @@
       "samples": [
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 12.40000057220459,
-          "paintOpportunityMs": 34.10000038146973,
+          "domMs": 7.899999618530273,
+          "paintOpportunityMs": 32.69999980926514,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 12.5,
+          "domMs": 7.90000057220459,
+          "paintOpportunityMs": 33,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 7.90000057220459,
+          "paintOpportunityMs": 32.90000057220459,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.300000190734863,
+          "paintOpportunityMs": 33.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.3000001907348633,
+          "domMs": 7.200000762939453,
+          "paintOpportunityMs": 33.30000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 33.79999923706055,
+          "paintOpportunityMs": 37.59999942779541,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.2999992370605469,
+          "domMs": 33.5,
+          "paintOpportunityMs": 37,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 27.399999618530273,
+          "paintOpportunityMs": 31.199999809265137,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.100000381469727,
+          "paintOpportunityMs": 32.30000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.20000076293945312,
+          "domMs": 7,
+          "paintOpportunityMs": 33.90000057220459,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.399999618530273,
+          "paintOpportunityMs": 33.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.899999618530273,
+          "paintOpportunityMs": 34.09999942779541,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.59999942779541,
+          "paintOpportunityMs": 32.69999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.800000190734863,
+          "paintOpportunityMs": 33.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 8.299999237060547,
           "paintOpportunityMs": 33.09999942779541,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 11.800000190734863,
-          "paintOpportunityMs": 34.10000038146973,
+          "domMs": 7.399999618530273,
+          "paintOpportunityMs": 32.19999980926514,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 10.800000190734863,
+          "domMs": 7.600000381469727,
+          "paintOpportunityMs": 33.5,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.19999980926513672,
+          "domMs": 7.300000190734863,
+          "paintOpportunityMs": 33.89999961853027,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.20000076293945312,
+          "domMs": 7.800000190734863,
           "paintOpportunityMs": 34.10000038146973,
           "inViewport": true
         },
         {
           "handlerMs": 0.3000001907348633,
-          "domMs": 12.300000190734863,
-          "paintOpportunityMs": 33.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.899999618530273,
-          "paintOpportunityMs": 33.19999980926514,
+          "domMs": 8.09999942779541,
+          "paintOpportunityMs": 32.19999980926514,
           "inViewport": true
         },
         {
           "handlerMs": 0.10000038146972656,
-          "domMs": 52,
-          "paintOpportunityMs": 57.30000019073486,
+          "domMs": 35.5,
+          "paintOpportunityMs": 39.40000057220459,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 36.69999980926514,
+          "paintOpportunityMs": 40.39999961853027,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 19.100000381469727,
+          "paintOpportunityMs": 22.800000190734863,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 10.90000057220459,
-          "paintOpportunityMs": 20.199999809265137,
+          "domMs": 7.600000381469727,
+          "paintOpportunityMs": 33.5,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.09999942779541016,
+          "domMs": 8.399999618530273,
+          "paintOpportunityMs": 33.09999942779541,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.10000038146972656,
+          "domMs": 8.5,
+          "paintOpportunityMs": 33.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.3000001907348633,
+          "domMs": 7.699999809265137,
+          "paintOpportunityMs": 32.80000019073486,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 11.699999809265137,
+          "domMs": 8.199999809265137,
           "paintOpportunityMs": 34.19999980926514,
           "inViewport": true
         },
         {
           "handlerMs": 0.19999980926513672,
-          "domMs": 12.199999809265137,
-          "paintOpportunityMs": 34.10000038146973,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.5,
-          "paintOpportunityMs": 29,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.20000076293945312,
-          "domMs": 11.700000762939453,
-          "paintOpportunityMs": 33.70000076293945,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 11.899999618530273,
-          "paintOpportunityMs": 33.59999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.20000076293945312,
-          "domMs": 11.90000057220459,
-          "paintOpportunityMs": 34,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 11.699999809265137,
-          "paintOpportunityMs": 34.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 11.699999809265137,
+          "domMs": 7.5,
           "paintOpportunityMs": 33.19999980926514,
           "inViewport": true
         },
         {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 12.300000190734863,
-          "paintOpportunityMs": 32.30000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.2999992370605469,
-          "domMs": 13.5,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.699999809265137,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.300000190734863,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 53.79999923706055,
-          "paintOpportunityMs": 58.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 10.5,
-          "paintOpportunityMs": 22.699999809265137,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.20000076293945312,
-          "domMs": 11.800000190734863,
-          "paintOpportunityMs": 34.20000076293945,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.2999992370605469,
-          "domMs": 12.399999618530273,
-          "paintOpportunityMs": 34.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.600000381469727,
-          "paintOpportunityMs": 33.30000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.2999992370605469,
-          "domMs": 13.59999942779541,
-          "paintOpportunityMs": 32.59999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.699999809265137,
-          "paintOpportunityMs": 33.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.3000001907348633,
-          "domMs": 14.399999618530273,
-          "paintOpportunityMs": 32.5,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.09999942779541016,
-          "domMs": 13.799999237060547,
-          "paintOpportunityMs": 33,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.19999980926513672,
-          "domMs": 12.699999809265137,
-          "paintOpportunityMs": 33,
+          "handlerMs": 0.10000038146972656,
+          "domMs": 7.700000762939453,
+          "paintOpportunityMs": 32.40000057220459,
           "inViewport": true
         }
       ],
-      "submitToApiMs": 0.6999998092651367,
+      "submitToApiMs": 0.39999961853027344,
+      "behaviorChecks": {
+        "streamingUpdate": true,
+        "copyAction": true,
+        "quoteToComposer": true
+      },
       "domElements": 10585,
       "note": "DOM commit and two animation frames are paint opportunities, not a compositor pixel timestamp; fake Desktop API excludes Electron IPC."
     }
   },
   {
     "fixture": "chat-latency/history-2000",
-    "origin": "http://127.0.0.1:52973",
-    "readyMs": 4847,
+    "origin": "http://127.0.0.1:52974",
+    "readyMs": 3600,
     "navigationMs": {
-      "domContentLoaded": 215,
-      "load": 216
+      "domContentLoaded": 259,
+      "load": 262
     },
     "frames": {
-      "samples": 145,
-      "longestGapMs": 465,
-      "frozenFrames": 10,
-      "frozenMs": 1379
+      "samples": 149,
+      "longestGapMs": 459,
+      "frozenFrames": 11,
+      "frozenMs": 1259
     },
     "dom": {
       "elements": 44185,
@@ -450,187 +460,192 @@
       "historySize": 2000,
       "samples": [
         {
-          "handlerMs": 0.39999961853027344,
-          "domMs": 38.89999961853027,
-          "paintOpportunityMs": 52,
+          "handlerMs": 0.6000003814697266,
+          "domMs": 16.5,
+          "paintOpportunityMs": 29.800000190734863,
           "inViewport": true
         },
         {
           "handlerMs": 0.5,
-          "domMs": 38.59999942779541,
-          "paintOpportunityMs": 51.80000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 36,
-          "paintOpportunityMs": 85.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 36.10000038146973,
-          "paintOpportunityMs": 49.10000038146973,
+          "domMs": 15.800000190734863,
+          "paintOpportunityMs": 33.10000038146973,
           "inViewport": true
         },
         {
           "handlerMs": 0.6999998092651367,
-          "domMs": 48.89999961853027,
-          "paintOpportunityMs": 72.69999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6999998092651367,
-          "domMs": 37,
-          "paintOpportunityMs": 49.69999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 34.90000057220459,
-          "paintOpportunityMs": 47.90000057220459,
+          "domMs": 16.899999618530273,
+          "paintOpportunityMs": 33.69999980926514,
           "inViewport": true
         },
         {
           "handlerMs": 0.6000003814697266,
-          "domMs": 36.30000019073486,
-          "paintOpportunityMs": 49.19999980926514,
+          "domMs": 16.199999809265137,
+          "paintOpportunityMs": 34.10000038146973,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6999998092651367,
+          "domMs": 17.90000057220459,
+          "paintOpportunityMs": 31.300000190734863,
           "inViewport": true
         },
         {
           "handlerMs": 0.5,
-          "domMs": 161.60000038146973,
-          "paintOpportunityMs": 176.89999961853027,
+          "domMs": 15.300000190734863,
+          "paintOpportunityMs": 28.300000190734863,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5,
+          "domMs": 16.09999942779541,
+          "paintOpportunityMs": 34.09999942779541,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 16.300000190734863,
+          "paintOpportunityMs": 34.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6999998092651367,
+          "domMs": 16.300000190734863,
+          "paintOpportunityMs": 32.30000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 16.699999809265137,
+          "paintOpportunityMs": 33.30000019073486,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6999998092651367,
+          "domMs": 15.699999809265137,
+          "paintOpportunityMs": 33.69999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6000003814697266,
+          "domMs": 17.199999809265137,
+          "paintOpportunityMs": 33.69999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6000003814697266,
+          "domMs": 23.199999809265137,
+          "paintOpportunityMs": 37.69999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6000003814697266,
+          "domMs": 87.10000038146973,
+          "paintOpportunityMs": 100.60000038146973,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.6000003814697266,
+          "domMs": 16.100000381469727,
+          "paintOpportunityMs": 30.800000190734863,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 16.59999942779541,
+          "paintOpportunityMs": 33,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 15,
+          "paintOpportunityMs": 33.5,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5,
+          "domMs": 16.40000057220459,
+          "paintOpportunityMs": 33.10000038146973,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5,
+          "domMs": 15.800000190734863,
+          "paintOpportunityMs": 33.20000076293945,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 17.299999237060547,
+          "paintOpportunityMs": 32.69999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 18,
+          "paintOpportunityMs": 34.29999923706055,
           "inViewport": true
         },
         {
           "handlerMs": 0.8000001907348633,
-          "domMs": 37.19999980926514,
-          "paintOpportunityMs": 51.80000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6000003814697266,
-          "domMs": 37.39999961853027,
-          "paintOpportunityMs": 52.10000038146973,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5999994277954102,
-          "domMs": 37.5,
-          "paintOpportunityMs": 51.09999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5999994277954102,
-          "domMs": 37.5,
-          "paintOpportunityMs": 50.79999923706055,
+          "domMs": 19.100000381469727,
+          "paintOpportunityMs": 35.5,
           "inViewport": true
         },
         {
           "handlerMs": 0.6999998092651367,
-          "domMs": 35.19999980926514,
-          "paintOpportunityMs": 48.29999923706055,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6999998092651367,
-          "domMs": 36,
-          "paintOpportunityMs": 50.59999942779541,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6999998092651367,
-          "domMs": 37.10000038146973,
-          "paintOpportunityMs": 50.60000038146973,
+          "domMs": 17,
+          "paintOpportunityMs": 34.30000019073486,
           "inViewport": true
         },
         {
           "handlerMs": 0.6000003814697266,
-          "domMs": 40.5,
-          "paintOpportunityMs": 54.60000038146973,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 38,
-          "paintOpportunityMs": 51.40000057220459,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 37.39999961853027,
-          "paintOpportunityMs": 51.80000019073486,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 42.70000076293945,
-          "paintOpportunityMs": 58,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6999998092651367,
-          "domMs": 39.69999980926514,
-          "paintOpportunityMs": 55.5,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6000003814697266,
-          "domMs": 38.5,
-          "paintOpportunityMs": 53.40000057220459,
+          "domMs": 16.199999809265137,
+          "paintOpportunityMs": 35.80000019073486,
           "inViewport": true
         },
         {
           "handlerMs": 0.5999994277954102,
-          "domMs": 38.09999942779541,
-          "paintOpportunityMs": 51.89999961853027,
+          "domMs": 16.800000190734863,
+          "paintOpportunityMs": 34.39999961853027,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.7000007629394531,
+          "domMs": 18.40000057220459,
+          "paintOpportunityMs": 33.10000038146973,
           "inViewport": true
         },
         {
           "handlerMs": 0.6000003814697266,
-          "domMs": 39.10000038146973,
-          "paintOpportunityMs": 55.60000038146973,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 36.10000038146973,
-          "paintOpportunityMs": 51,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.39999961853027344,
-          "domMs": 38.5,
-          "paintOpportunityMs": 52.19999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 38,
-          "paintOpportunityMs": 52.69999980926514,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.6000003814697266,
-          "domMs": 37.39999961853027,
-          "paintOpportunityMs": 50.89999961853027,
-          "inViewport": true
-        },
-        {
-          "handlerMs": 0.5,
-          "domMs": 38.89999961853027,
-          "paintOpportunityMs": 52.29999923706055,
+          "domMs": 88.60000038146973,
+          "paintOpportunityMs": 103.5,
           "inViewport": true
         },
         {
           "handlerMs": 0.5999994277954102,
-          "domMs": 38.19999980926514,
-          "paintOpportunityMs": 52,
+          "domMs": 15.799999237060547,
+          "paintOpportunityMs": 32,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5,
+          "domMs": 16.300000190734863,
+          "paintOpportunityMs": 35.19999980926514,
+          "inViewport": true
+        },
+        {
+          "handlerMs": 0.5999994277954102,
+          "domMs": 16.800000190734863,
+          "paintOpportunityMs": 33.80000019073486,
           "inViewport": true
         }
       ],
-      "submitToApiMs": 0.8000001907348633,
+      "submitToApiMs": 1,
+      "behaviorChecks": {
+        "streamingUpdate": true,
+        "copyAction": true,
+        "quoteToComposer": true
+      },
       "domElements": 44185,
       "note": "DOM commit and two animation frames are paint opportunities, not a compositor pixel timestamp; fake Desktop API excludes Electron IPC."
     }

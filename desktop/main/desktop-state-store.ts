@@ -102,6 +102,11 @@ export class DesktopStateStore {
   private tail: Promise<void> = Promise.resolve();
   private cached: DesktopStateV4 | null = null;
 
+  /** Current in-memory snapshot for synchronous eligibility checks. */
+  get cachedState(): DesktopStateV4 | null {
+    return this.cached;
+  }
+
   constructor(options: DesktopStateStoreOptions) {
     this.stateRoot = options.stateRoot;
     this.statePath = path.join(options.stateRoot, "desktop-state.json");
@@ -125,7 +130,9 @@ export class DesktopStateStore {
       if (loaded.needsWrite) await this.write(loaded.state);
       const state = this.requireCache();
       const snapshot = structuredClone(state);
-      this.baselines.set(snapshot, structuredClone(state));
+      // The cached state is never mutated in place; retain it as the immutable
+      // merge baseline instead of deep-cloning the entire workspace twice.
+      this.baselines.set(snapshot, state);
       return snapshot;
     });
   }
@@ -136,7 +143,7 @@ export class DesktopStateStore {
       const draft = structuredClone(state);
       const result = await mutator(draft);
       assertDesktopStateV4(draft);
-      await this.write(draft);
+      if (!isDeepStrictEqual(draft, state)) await this.write(draft);
       return result;
     });
   }

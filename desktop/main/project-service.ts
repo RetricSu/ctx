@@ -772,6 +772,7 @@ export class ProjectService {
     const state = await this.loadState();
     const task = state.tasks[taskId];
     if (!task) throw new Error(`Unknown task: ${taskId}`);
+    if (metadata.length === 0 && (task.pendingInitialAttachments?.length ?? 0) === 0) return task;
     const updated: TaskRecord = { ...task, updatedAt: this.isoNow() };
     if (metadata.length) updated.pendingInitialAttachments = metadata;
     else delete updated.pendingInitialAttachments;
@@ -1091,22 +1092,11 @@ export class ProjectService {
       return task;
     }
 
-    const taskHead = await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"])
-      .then((value) => value.trim())
-      .catch(() => "");
-    if (!taskHead) {
-      return task;
-    }
-
-    // Check if the primary HEAD has advanced from the task's base commit.
-    const primaryAdvancedFromBase = await git(repoRoot, [
-      "merge-base",
-      "--is-ancestor",
-      task.baseHead,
-      primaryHead,
-    ]).then(() => true).catch(() => false);
-
-    if (!primaryAdvancedFromBase) {
+    const [taskHead, primaryAdvancedFromBase] = await Promise.all([
+      git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => ""),
+      git(repoRoot, ["merge-base", "--is-ancestor", task.baseHead, primaryHead]).then(() => true).catch(() => false),
+    ]);
+    if (!taskHead || !primaryAdvancedFromBase) {
       return task;
     }
 
@@ -1731,14 +1721,28 @@ export class ProjectService {
   }
 
   async getWorktreeFingerprint(taskId: string): Promise<string> {
-    const task = await this.requireTask(taskId);
-    await assertDirectory(task.worktreePath);
     const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    await assertDirectory(task.worktreePath);
     const repo = state.repos[task.repoId];
-    const diffBaseHead = repo
-      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot)
+    // Start all independent reads together. The HEAD read is also the first
+    // step of baseline resolution, so an unchanged base avoids another spawn.
+    const taskHeadRequest = git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => "");
+    const prefetched = {
+      status: git(task.worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch((error) => String(error)),
+      untracked: git(task.worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => ""),
+      diff: git(task.worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", task.baseHead, "--"]).catch((error) => String(error)),
+    };
+    const taskHead = await taskHeadRequest;
+    const diffBaseHead = repo && path.resolve(task.worktreePath) !== path.resolve(repo.repoRoot)
+      ? await this.resolveTaskDiffBaseHead(task, repo.repoRoot, taskHead)
       : task.baseHead;
-    return computeWorktreeFingerprint(task.worktreePath, diffBaseHead);
+    return computeWorktreeFingerprint(task.worktreePath, diffBaseHead, {
+      status: prefetched.status,
+      untracked: prefetched.untracked,
+      ...(diffBaseHead === task.baseHead ? { diff: prefetched.diff } : {}),
+    });
   }
 
   async captureDeliverySnapshot(taskId: string): Promise<CapturedDeliverySnapshot> {
@@ -2207,7 +2211,16 @@ export class ProjectService {
 
     const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
     const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot);
-    const captured = await this.readLiveDiffLedger(task, source, diffBaseHead);
+    const [captured, tree] = await Promise.all([
+      this.readLiveDiffLedger(task, source, diffBaseHead),
+      inspectProjectFileTree({
+        repoId,
+        cwd: task.worktreePath,
+        rootName: repo.name,
+        baseHead: diffBaseHead,
+        view: view ?? "changes",
+      }),
+    ]);
     const baseChanged = diffBaseHead !== task.baseHead;
     if (captured && (cold || baseChanged || !taskDiffLedgerPayloadEqual(task.diffLedger, captured))) {
       state.tasks[taskId] = {
@@ -2218,13 +2231,7 @@ export class ProjectService {
       await this.saveState(state);
     }
 
-    return inspectProjectFileTree({
-      repoId,
-      cwd: task.worktreePath,
-      rootName: repo.name,
-      baseHead: diffBaseHead,
-      view: view ?? "changes",
-    });
+    return tree;
   }
 
   async listWorktreeDiffSummary(repoId: string, taskId: string | null): Promise<WorktreeDiffSummary> {
@@ -2323,10 +2330,10 @@ export class ProjectService {
     };
   }
 
-  private async resolveTaskDiffBaseHead(task: TaskRecord, repoRoot: string): Promise<string> {
+  private async resolveTaskDiffBaseHead(task: TaskRecord, repoRoot: string, knownTaskHead?: string): Promise<string> {
     if (path.resolve(task.worktreePath) === path.resolve(repoRoot)) return task.baseHead;
 
-    const taskHead = await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"])
+    const taskHead = knownTaskHead ?? await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"])
       .then((value) => value.trim())
       .catch(() => "");
     if (!taskHead) return task.baseHead;

@@ -104,3 +104,59 @@ CTX_FIXTURES_PORT=52973 pnpm ui:perf chat-latency/history-2000 --json
 - 本次不覆盖真实 CLI 初始化、模型等待、Electron IPC、全新任务创建、后台并发负载或真实大仓库。
 - 长历史仍有大 DOM 和 O(n) 的 timeline 遍历，尚未引入分页或虚拟列表。
 - 未执行完整桌面套件，发布前仍需补跑。
+
+## 第二轮：被动读取、Git 并行与历史消息更新
+
+基线：`59f75f3`，同日、同一台机器。仍使用上述假 CLI 与完整 App 夹具，未请求模型。
+本轮 `chat-local-latency-after.jsonl` 和 `chat-render-after.json` 已被第二轮新样本覆盖；
+下表的“上一版”指上一轮文档中的优化后数值，不是 `chat-render-before.json` 的最初基线。
+
+### 改动
+
+- 工作树指纹的 status、diff、untracked 查询及未跟踪文件读取改为只读并行；
+  首次任务启动的 Agent 准备与指纹计算并行，重复的空附件状态写入被省略。
+  交付快照的 changed-files/stat/diff/content-fingerprint 并行，HEAD 与快照的先后一致性检查保持原顺序。
+- 文件树的 ledger 与 tree 查询、文件预览的独立 Git 查询、worktree 列表的独立查询并行；
+  单文件 diff 查询限定到该 path，不再扫描全仓库。worktree 与任务的 realpath 匹配预先建表。
+- `DesktopStateStore.read()` 不再为 merge baseline 再复制一次完整状态；无实际变化的 update 不写盘。
+  任务被选择时，先检查是否存在可能 stale 的 run/assignment；普通 main run 不再为被动历史读取
+  无条件计算 Git 指纹。确有候选但指纹未变时也不重写 desktop-state.json。
+- 流式文本从尾部查找当前 record，已排序的 timeline 不再每个 token 全量排序。
+  空 queued-followups 保持稳定引用，任务/Agent 控制回调保持稳定，Sidebar 与 AgentControlPanel 可跳过无关渲染。
+  用户消息和工具卡按内容 memo；工具详情在第一次展开时才挂载，之后保留展开状态。
+  这些修改不减少历史消息，未引入虚拟列表或改变交付/权限边界。
+
+### 第二轮测量
+
+主进程本地发送准备（中位数，ms）：
+
+| 场景/相位 | 上一版 | 第二轮 |
+| --- | ---: | ---: |
+| 普通任务首次启动 beforeSend | 661.19 | 109.94 |
+| rebaseTaskWorktree | 约 109 | 22.64 |
+| getWorktreeFingerprint | 489.44 | 49.76 |
+| 普通任务热续聊 beforeSend | 4.78 | 2.70 |
+| Manager 新 session beforeSend | 38.52 | 37.58 |
+
+首文本到 DOM 提交（中位数，ms）：
+
+| 历史事件 | 上一版 | 第二轮 | 第二轮 p95 |
+| --- | ---: | ---: | ---: |
+| 0 | 6.75 | 13.70 | 17.80 |
+| 400 | 12.35 | 7.90 | 35.50 |
+| 2000 | 37.75 | 16.60 | 87.10 |
+
+第二轮主要收益在长历史的更新路径；短会话本轮没有变快，2000 事件 p95 也没有优于上一版，
+不能据此声称所有尾延迟都改善。三个场景 DOM 数仍为 2185、10585、44185，初次载入大 DOM 的成本仍在。
+流式更新、复制、引用、Send 和可视区域行为探针均通过。
+
+### 第二轮检查
+
+- `pnpm run test:desktop`：930/930 通过，含工具卡首次展开才挂载详情的覆盖。
+- `node --import tsx --test desktop/main/run-service.test.ts`：148/148 通过。
+- `pnpm run typecheck:desktop`：通过。
+- `zsh scripts/accept-check-fast.sh`：通过（core 与桌面快测 930/930）。
+- `pnpm run build:desktop`：通过；`node dist/cli.js check --ci`：8 条 claim，无错误、警告或未解决影响。
+- 项目/工作流/文件树/时间线等定向回归曾运行 306 项；两条仅绑定 JSX 写法的断言按新稳定回调更新，
+  其余 304 项通过。托盘工具详情改为显式展开验证，未删除内容完整性覆盖。
+- 本轮仍不覆盖真实供应商 TTFT、Electron IPC、真实大仓库与初次加载虚拟化；未运行完整桌面套件，发布前仍需补跑。

@@ -394,9 +394,11 @@ function killProcessGroup(pid: number | undefined): void {
 }
 
 async function listChangedFiles(worktreePath: string, baseHead: string): Promise<ChangedFileSummary[]> {
-  const tracked = await git(worktreePath, ["diff", "--name-status", baseHead, "--"]).catch(() => "");
-  const untracked = await git(worktreePath, ["ls-files", "--others", "--exclude-standard"]).catch(() => "");
-  const numstat = await git(worktreePath, ["diff", "--numstat", baseHead, "--"]).catch(() => "");
+  const [tracked, untracked, numstat] = await Promise.all([
+    git(worktreePath, ["diff", "--name-status", baseHead, "--"]).catch(() => ""),
+    git(worktreePath, ["ls-files", "--others", "--exclude-standard"]).catch(() => ""),
+    git(worktreePath, ["diff", "--numstat", baseHead, "--"]).catch(() => ""),
+  ]);
   const binaryTracked = new Set(
     numstat
       .split(/\r?\n/)
@@ -405,36 +407,36 @@ async function listChangedFiles(worktreePath: string, baseHead: string): Promise
       .map((line) => line.split("\t").at(-1))
       .filter((value): value is string => Boolean(value)),
   );
-  const output: ChangedFileSummary[] = [];
+  const output = await Promise.all([
+    ...tracked.split(/\r?\n/).filter(Boolean).map(async (line): Promise<ChangedFileSummary | null> => {
+      const [statusCode, ...rest] = line.split("\t");
+      const filePath = rest.at(-1);
+      if (!statusCode || !filePath) return null;
+      const bytes = await fileBytes(worktreePath, filePath);
+      return {
+        path: filePath,
+        status: statusCode,
+        tracked: true,
+        binary: binaryTracked.has(filePath),
+        bytes,
+        large: (bytes ?? 0) > 512_000,
+      };
+    }),
+    ...untracked.split(/\r?\n/).filter(Boolean).map(async (filePath): Promise<ChangedFileSummary> => {
+      const bytes = await fileBytes(worktreePath, filePath);
+      return {
+        path: filePath,
+        status: "??",
+        tracked: false,
+        binary: await isLikelyBinary(path.join(worktreePath, filePath)),
+        bytes,
+        large: (bytes ?? 0) > 512_000,
+      };
+    }),
+  ]);
 
-  for (const line of tracked.split(/\r?\n/).filter(Boolean)) {
-    const [statusCode, ...rest] = line.split("\t");
-    const filePath = rest.at(-1);
-    if (!statusCode || !filePath) continue;
-    const bytes = await fileBytes(worktreePath, filePath);
-    output.push({
-      path: filePath,
-      status: statusCode,
-      tracked: true,
-      binary: binaryTracked.has(filePath),
-      bytes,
-      large: (bytes ?? 0) > 512_000,
-    });
-  }
-
-  for (const filePath of untracked.split(/\r?\n/).filter(Boolean)) {
-    const bytes = await fileBytes(worktreePath, filePath);
-    output.push({
-      path: filePath,
-      status: "??",
-      tracked: false,
-      binary: await isLikelyBinary(path.join(worktreePath, filePath)),
-      bytes,
-      large: (bytes ?? 0) > 512_000,
-    });
-  }
-
-  return output.sort((left, right) => left.path.localeCompare(right.path));
+  return output.filter((file): file is ChangedFileSummary => file !== null)
+    .sort((left, right) => left.path.localeCompare(right.path));
 }
 
 export async function collectDeliverySnapshot(
@@ -452,11 +454,14 @@ export async function collectDeliverySnapshot(
 }> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const before = await computeWorktreeFingerprint(worktreePath, baseHead);
-    const changedFiles = await listChangedFiles(worktreePath, baseHead);
-    const diffStat = await git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error));
-    const diffText = await collectExactDiffText(worktreePath, baseHead, changedFiles);
-    const ctx = await deliveryCtxState(worktreePath, allowMissingCtx);
-    const contentFingerprint = await computeDeliveryContentFingerprint(worktreePath, baseHead);
+    const changedFilesRequest = listChangedFiles(worktreePath, baseHead);
+    const [changedFiles, diffStat, diffText, ctx, contentFingerprint] = await Promise.all([
+      changedFilesRequest,
+      git(worktreePath, ["diff", "--stat", baseHead, "--"]).catch((error) => String(error)),
+      changedFilesRequest.then((files) => collectExactDiffText(worktreePath, baseHead, files)),
+      deliveryCtxState(worktreePath, allowMissingCtx),
+      computeDeliveryContentFingerprint(worktreePath, baseHead),
+    ]);
     const after = await computeWorktreeFingerprint(worktreePath, baseHead);
     if (before === after) {
       return { changedFiles, diffStat, diffText, ctx, fingerprint: after, contentFingerprint, stable: true };
@@ -610,12 +615,12 @@ export function deliveryAcceptBlockers(
 // Compare delivered bytes and file modes independently of staging/commit state.
 // In particular, adding a previously untracked file must not change this hash.
 export async function computeDeliveryContentFingerprint(worktreePath: string, baseHead: string): Promise<string> {
-  const changed = await git(worktreePath, ["diff", "--name-only", "--no-renames", "-z", baseHead, "--"]);
-  const untracked = await git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]);
+  const [changed, untracked] = await Promise.all([
+    git(worktreePath, ["diff", "--name-only", "--no-renames", "-z", baseHead, "--"]),
+    git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]),
+  ]);
   const paths = [...new Set(`${changed}\0${untracked}`.split("\0").filter(Boolean))].sort();
-  const hash = createHash("sha256");
-  hash.update(`base\0${baseHead}\0`);
-  for (const repoPath of paths) {
+  const entries = await Promise.all(paths.map(async (repoPath) => {
     const absolute = path.join(worktreePath, repoPath);
     const entry = await lstat(absolute).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
@@ -626,31 +631,39 @@ export async function computeDeliveryContentFingerprint(worktreePath: string, ba
       : entry?.isFile() ? await readFile(absolute)
       : entry?.isDirectory() ? await computeWorktreeFingerprint(absolute, (await git(absolute, ["rev-parse", "HEAD"])).trim()) : "";
     const digest = createHash("sha256").update(contents).digest("hex");
-    hash.update(JSON.stringify([repoPath, kind, entry ? entry.mode & 0o111 : 0, digest]));
-  }
+    return JSON.stringify([repoPath, kind, entry ? entry.mode & 0o111 : 0, digest]);
+  }));
+  const hash = createHash("sha256");
+  hash.update(`base\0${baseHead}\0`);
+  for (const entry of entries) hash.update(entry);
   return `sha256:${hash.digest("hex")}`;
 }
 
-export async function computeWorktreeFingerprint(worktreePath: string, baseHead: string): Promise<string> {
+export async function computeWorktreeFingerprint(
+  worktreePath: string,
+  baseHead: string,
+  prefetched: { status?: Promise<string>; diff?: Promise<string>; untracked?: Promise<string> } = {},
+): Promise<string> {
+  const [status, diff, untracked] = await Promise.all([
+    (prefetched.status ?? git(worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"])).catch((error) => String(error)),
+    (prefetched.diff ?? git(worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", baseHead, "--"])).catch((error) => String(error)),
+    (prefetched.untracked ?? git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"])).catch(() => ""),
+  ]);
+  const paths = untracked.split("\0").filter(Boolean).sort();
+  const contents = await Promise.all(paths.map(async (repoPath) => {
+    const absolute = path.join(worktreePath, repoPath);
+    const entry = await stat(absolute).catch(() => null);
+    return entry?.isFile() ? fs.promises.readFile(absolute) : "missing";
+  }));
   const hash = createHash("sha256");
   hash.update(`base\0${baseHead}\0`);
-  const status = await git(worktreePath, ["status", "--porcelain=v1", "-z", "--untracked-files=all"]).catch((error) => String(error));
   hash.update("status\0");
   hash.update(status);
   hash.update("\0diff\0");
-  const diff = await git(worktreePath, ["diff", "--binary", "--full-index", "--no-ext-diff", baseHead, "--"]).catch((error) => String(error));
   hash.update(diff);
-  const untracked = await git(worktreePath, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => "");
-  const paths = untracked.split("\0").filter(Boolean).sort();
-  for (const repoPath of paths) {
-    hash.update(`\0untracked\0${repoPath}\0`);
-    const absolute = path.join(worktreePath, repoPath);
-    const entry = await stat(absolute).catch(() => null);
-    if (!entry?.isFile()) {
-      hash.update("missing");
-      continue;
-    }
-    hash.update(await fs.promises.readFile(absolute));
+  for (let index = 0; index < paths.length; index += 1) {
+    hash.update(`\0untracked\0${paths[index]}\0`);
+    hash.update(contents[index]!);
   }
   return `sha256:${hash.digest("hex")}`;
 }

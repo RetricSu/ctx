@@ -178,7 +178,16 @@ export function appendRunEvent(
 ): TaskTimelineItem[] {
   const stableId = event.recordId ? `persisted-${event.recordId}` : id;
   if (event.recordId) {
-    const existingIndex = current.findIndex((item) => item.kind === "run" && item.event.recordId === event.recordId);
+    let existingIndex = -1;
+    // Streaming text repeatedly updates the latest bubble. Scan backwards so
+    // token deltas do not walk the entire restored conversation.
+    for (let index = current.length - 1; index >= 0; index -= 1) {
+      const item = current[index];
+      if (item?.kind === "run" && item.event.recordId === event.recordId) {
+        existingIndex = index;
+        break;
+      }
+    }
     if (existingIndex >= 0) {
       const existing = current[existingIndex];
       if (existing?.kind === "run" && event.kind === "text" && existing.event.kind === "text" && event.text.length > existing.event.text.length) {
@@ -574,9 +583,18 @@ function followupSentAnchor(
 }
 
 function sortTimeline(items: TaskTimelineItem[]): TaskTimelineItem[] {
-  return [...items].sort((left, right) => {
-    return timelineOrder(left.sequence, left.createdAt) - timelineOrder(right.sequence, right.createdAt);
-  });
+  // Nearly all appends and same-record text updates are already ordered. Avoid
+  // cloning and sorting thousands of messages for every streamed token.
+  for (let index = 1; index < items.length; index += 1) {
+    const previous = items[index - 1]!;
+    const current = items[index]!;
+    if (timelineOrder(previous.sequence, previous.createdAt) > timelineOrder(current.sequence, current.createdAt)) {
+      return [...items].sort((left, right) => {
+        return timelineOrder(left.sequence, left.createdAt) - timelineOrder(right.sequence, right.createdAt);
+      });
+    }
+  }
+  return items;
 }
 
 function earliestSequence(left: number | undefined, right: number | undefined): number | undefined {

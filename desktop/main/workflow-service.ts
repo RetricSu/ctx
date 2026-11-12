@@ -228,7 +228,19 @@ export class WorkflowService {
     return run;
   }
 
+  /** Cheap in-memory gate before a passive task read spawns Git processes. */
+  hasStalenessCandidates(taskId: string, skipRunIds?: ReadonlySet<string>): boolean {
+    const state = this.store.cachedState;
+    if (!state) return false;
+    return Object.values(state.agentRuns).some((run) => run.taskId === taskId
+      && !skipRunIds?.has(run.id) && shouldMarkRunStale(run))
+      || Object.values(state.squadAssignments).some((assignment) => assignment.taskId === taskId
+        && assignment.status === "completed"
+        && (assignment.memberRunId ? state.agentRuns[assignment.memberRunId]?.agent.workspaceMode === "read_only" : false));
+  }
+
   async refreshStaleness(taskId: string, currentFingerprint: string, skipRunIds?: ReadonlySet<string>): Promise<AgentRun[]> {
+    if (this.store.cachedState && !this.hasStalenessCandidates(taskId, skipRunIds)) return [];
     const changed = await this.store.update((state) => {
       const stale: AgentRun[] = [];
       const now = this.isoNow();
@@ -250,6 +262,9 @@ export class WorkflowService {
       }
       return stale;
     });
+    // A passive read with an unchanged fingerprint must not rewrite the whole
+    // desktop state (and must not trigger another workspace refresh).
+    if (changed.length === 0) return [];
     for (const run of changed) this.emit({ kind: "agent-run", taskId, agentRun: run });
     return changed;
   }

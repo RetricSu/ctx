@@ -6463,6 +6463,7 @@ test("owner text @mentions spawn direct runs once the turn is idle; code blocks 
   assert.equal(directRuns.length, 1);
   assert.equal(directRuns[0]?.agent.agentId, "agent_builder");
   assert.equal(directRuns[0]?.invitedBy, "Generalist");
+  await waitForCondition(() => (services[1]?.prompts.length ?? 0) > 0);
   const builderDirect = services[1]!;
   assert.match(builderDirect.prompts[0]?.prompt ?? "", /过一遍边界/);
   assert.match(builderDirect.prompts[0]?.prompt ?? "", /Generalist, the owning Agent of this task, mentioned you/);

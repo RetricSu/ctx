@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent, ReactElement } from "react";
 import QRCode from "qrcode";
 import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, LoaderCircle, Moon, Phone, Plus, Radio, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
@@ -86,7 +86,7 @@ function taskHandoffLabel(task: TaskRecord): string | null {
   return null;
 }
 
-export function Sidebar(props: SidebarProps): ReactElement {
+export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement {
   const agentDockRef = useRef<HTMLDetailsElement>(null);
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
@@ -639,7 +639,7 @@ export function Sidebar(props: SidebarProps): ReactElement {
       />
     </>
   );
-}
+});
 
 function PhoneBridgeSettings(props: {
   status: PhoneBridgeStatus;

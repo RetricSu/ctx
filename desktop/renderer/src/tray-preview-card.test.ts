@@ -5,6 +5,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { TrayPreview } from "../../shared/ipc.js";
 import { TrayPreviewCard } from "./components/TrayPreviewCard.js";
+import { ToolEvent } from "./components/Conversation.js";
 
 // The CLI test runner uses classic JSX; Vite uses the automatic JSX runtime.
 Object.assign(globalThis, { React });
@@ -33,7 +34,14 @@ test("tray renders full long text and shared running/completed/error tool detail
   assert.match(html, /status-running/);
   assert.match(html, /status-completed/);
   assert.match(html, /status-error/);
-  assert.equal((html.match(/END_OF_TOOL/g) ?? []).length, 6);
+  // Error cards auto-open; the other cards mount their full output on expansion.
+  assert.equal((html.match(/END_OF_TOOL/g) ?? []).length, 2);
+  for (const status of ["running", "completed", "error"]) {
+    const expanded = renderToStaticMarkup(createElement(ToolEvent, {
+      tool: "bash", status, title: "pnpm test", detail: `Output:\n${status} result END_OF_TOOL`, defaultOpen: true,
+    }));
+    assert.equal((expanded.match(/END_OF_TOOL/g) ?? []).length, 2);
+  }
 });
 
 test("tray preview card renders a resize separator for user height adjustment", () => {
