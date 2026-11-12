@@ -61,7 +61,58 @@ CLI 启动、session 创建及 prompt 发送，然后才是运行时和模型返
 prompt 之后仍可能包含运行时准备、网络、供应商排队与模型处理，不能全部记为模型计算。
 本次没有真实供应商 TTFT 或 renderer 展示延迟数据，未量化这些部分，也未做提前启动或进程池改造。
 
-## 检查
+## Manager 专项源码复查
+
+本节对应“Manager 为什么响应慢”的排查，基线为 `13e9135`。
+这里只确认等待的结构，没有真实发送计时，也没有 Grok 的实现或对照实验；
+不能据此认定某一段是主要瓶颈，或声称与 Grok 的差距来自模型本身。
+
+### 文字消息
+
+- 新对话：`sendManagerDesk` → inventory → `prepareDeskRun` → 创建 run →
+  `executeDeskRun` → 工具 session → runtime 启动 → 创建模型 session → `service.prompt`。
+  Manager 使用仓库根目录，不创建施工 worktree，也不走施工任务的 briefing 路径。
+- 已有 live session：`sendDeskFollowup` → 排队及持久化 → `dispatchNextFollowup` →
+  同一 session 的 `service.prompt`。前一轮未 idle 时会等待；不会每条消息重启 CLI。
+  切换会话、runtime 或恢复已释放的 session 是另一条路径，不能当作普通续聊。
+- 模型选择来自显式 runtime override、Manager 默认值或应用 fallback；
+  没有从源码证明用户当前使用哪个模型或推理强度。
+  以 Codex 适配器为例，所选 `reasoningEffort` 会传给 `turn/start`；
+  未指定时不能假定运行时默认低推理。
+- Codex 的 `item/agentMessage/delta` 会立即发出 text 事件；
+  `RuntimeEventQueue` 只合并已经积压的文本，没有 debounce 定时器。
+  `handleServiceEvent` / `recordAndEmit` 等待事件存储追加后才广播；
+  renderer 的 `onTaskEvent` 随事件更新 timeline，没有主动等待整段回答结束。
+  这不等于已证明磁盘排队或渲染耗时可忽略。
+- Manager prompt 允许按需查项目和调用管理工具，没有强制每轮先扫任务板。
+  工具轮次是否导致本次慢，需要实际事件证据，不能仅看工具列表推断。
+
+### 如果指的是电话语音
+
+`PhoneBridgeService` 当前不是直接音频进、音频出的链路，而是：
+结束说话 → 流式 ASR 收尾 → 离线精修 → Manager 文字响应 → 文本分段 → TTS → 手机播放。
+
+`phone-bridge-service.ts` 明确调用 `endStream({ refine: true })`；
+`speech-worker.ts` 在流式结果之后尝试对整段录音做 SenseVoice 离线识别，完成或回退后才提交给 Manager。
+这是一段确定存在的串行工作，但没有测定其耗时。
+首个 TTS 片段通常等待至少 10 个字符后的标点，或达到 32 字符的切分窗口；
+不足的尾段在 idle 时发送。语音合成分段串行执行，PCM 就绪后流式发送。
+另外，在 `sendManagerDesk` 返回 run id 之前，电话端暂存 Manager 事件；
+此处边界应单独测量，不能把所有首音等待都算作模型 TTFT。
+
+### 下一次测量应如何判因
+
+分别录制新对话、空闲续聊、忙碌排队三种文字情况，并保留 runtime、model、
+reasoning effort、首次工具事件和首次文本事件；首工具不等于首条人类可读回答。
+用单调时钟记录提交、实际 prompt 调用、runtime 首文本、持久化完成和 renderer 首次展示。
+电话再加说话结束、ASR 收尾完成、精修完成、首段 TTS 提交、首 PCM 和客户端开始播放。
+应比较同一模型和配置下的多轮分布，不能把一次冷启动与一次热会话直接对比。
+
+若主要成本在精修，可评估现有 `refine: false` 路径，但先比较转写质量，
+尤其是项目名和任务名；若在 prompt 后，则再拆运行时、网络、供应商和工具轮次。
+本次只补充诊断记录，未改变模型、精修策略、权限或 Context 流程。
+
+## 先前启动优化的检查记录
 
 - `zsh scripts/accept-check-fast.sh`：core 22/22、desktop typecheck、桌面快测 919/919 通过。
 - `pnpm run build:desktop`：通过。
