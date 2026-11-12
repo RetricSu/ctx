@@ -19,10 +19,16 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   } = {}) {}
 
   async inspectAll(options: { refresh?: boolean } = {}): Promise<RuntimeInventory> {
+    if (this.closing) throw new Error("Agent runtimes are shutting down.");
     const now = this.options.now ?? Date.now;
     // Starts still validate their selected binary. Reuse only the inventory used
     // for routing, so concurrent sends do not spawn five version probes apiece.
-    if (!options.refresh && this.inventory && now() < this.inventory.expiresAt) {
+    if (!options.refresh && this.inventory) {
+      if (now() >= this.inventory.expiresAt) {
+        // Keep sends off the probe path once warm. Explicit refresh still waits
+        // for fresh results; failed background refreshes retain the last inventory.
+        void this.inspectAll({ refresh: true }).catch(() => undefined);
+      }
       return structuredClone(this.inventory.value);
     }
     if (!this.inspection) {

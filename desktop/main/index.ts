@@ -297,6 +297,9 @@ function focusTaskFromTray(taskId: string | null): void {
 }
 
 app.whenReady().then(async () => {
+  void runtimeRegistry.inspectAll().catch(() => {
+    console.warn("Runtime inventory preload failed; the next inspection will retry.");
+  });
   const appIconPath = path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png");
   if (process.platform === "darwin") app.dock?.setIcon(appIconPath);
   const developmentRenderer = Boolean(process.env.ELECTRON_RENDERER_URL);

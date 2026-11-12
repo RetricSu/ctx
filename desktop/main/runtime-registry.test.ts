@@ -12,7 +12,7 @@ test("RuntimeRegistry creates the shared Pi service for Oh My Pi", async () => {
   await registry.shutdown();
 });
 
-test("inventory reuses recent probes, isolates callers, and expires after completion", async () => {
+test("inventory reuses recent probes, isolates callers, and refreshes after expiry", async () => {
   let now = 0;
   let probes = 0;
   const registry = new RuntimeRegistry({
@@ -30,6 +30,8 @@ test("inventory reuses recent probes, isolates callers, and expires after comple
   assert.equal(probes, 1);
   now = 31_000;
   await registry.inspectAll();
+  assert.equal(probes, 2);
+  await registry.inspectAll({ refresh: true }); // Join the background probe.
   assert.equal(probes, 2);
   await registry.inspectAll({ refresh: true });
   assert.equal(probes, 3);
@@ -65,4 +67,62 @@ test("failed inventory refresh does not poison subsequent probes", async () => {
   await assert.rejects(registry.inspectAll(), /probe failed/);
   assert.deepEqual(await registry.inspectAll(), { runtimes: [] });
   assert.equal(probes, 2);
+});
+
+test("stale sends return immediately while a shared background refresh updates inventory", async () => {
+  let now = 0;
+  let probes = 0;
+  let complete!: (value: RuntimeInventory) => void;
+  const updated: RuntimeInventory = { runtimes: [{
+    id: "codex", label: "Codex CLI", installed: true, compatible: true,
+    expectedVersion: "1.0.0", binaryPath: "/fake/codex", version: "1.0.0",
+    issue: null, profiles: [],
+  }] };
+  const registry = new RuntimeRegistry({
+    now: () => now,
+    inspect: async () => {
+      if (++probes === 1) return { runtimes: [] };
+      return new Promise((resolve) => { complete = resolve; });
+    },
+  });
+  await registry.inspectAll(); // App startup preload.
+  now = 60_000;
+  // These must settle even though the background probe has not completed.
+  assert.deepEqual(await registry.inspectAll(), { runtimes: [] });
+  assert.deepEqual(await registry.inspectAll(), { runtimes: [] });
+  assert.equal(probes, 2);
+  const explicitRefresh = registry.inspectAll({ refresh: true });
+  complete(updated);
+  assert.deepEqual(await explicitRefresh, updated);
+  assert.deepEqual(await registry.inspectAll(), updated);
+  assert.equal(probes, 2);
+});
+
+test("background refresh failure keeps inventory usable and allows retry", async () => {
+  let now = 0;
+  let probes = 0;
+  const registry = new RuntimeRegistry({
+    now: () => now,
+    inspect: async () => {
+      if (++probes === 2) throw new Error("background probe failed");
+      return { runtimes: [] };
+    },
+  });
+  await registry.inspectAll();
+  now = 60_000;
+  assert.deepEqual(await registry.inspectAll(), { runtimes: [] });
+  await assert.rejects(registry.inspectAll({ refresh: true }), /background probe failed/);
+  assert.deepEqual(await registry.inspectAll({ refresh: true }), { runtimes: [] });
+  assert.equal(probes, 3);
+});
+
+test("shutdown prevents new inventory probes", async () => {
+  let probes = 0;
+  const registry = new RuntimeRegistry({ inspect: async () => {
+    probes++;
+    return { runtimes: [] };
+  } });
+  await registry.shutdown();
+  await assert.rejects(registry.inspectAll(), /shutting down/);
+  assert.equal(probes, 0);
 });

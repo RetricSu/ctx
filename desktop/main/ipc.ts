@@ -201,9 +201,10 @@ export function registerDesktopIpc(
     return phoneBridge.stopTunnel();
   });
 
-  ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event) => {
+  ipcMain.handle(DESKTOP_IPC.inspectRuntimes, async (event, refresh: unknown) => {
     assertTrustedSender(event);
-    return runService.inspectRuntimes();
+    if (refresh !== undefined && typeof refresh !== "boolean") throw new Error("refresh must be boolean");
+    return runService.inspectRuntimes(refresh);
   });
 
   ipcMain.handle(DESKTOP_IPC.listRuntimeModels, async (event, input: unknown) => {

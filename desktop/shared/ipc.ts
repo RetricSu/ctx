@@ -472,7 +472,7 @@ export interface DesktopApi {
   startPhoneTunnel(): Promise<PhoneBridgeStatus>;
   stopPhoneTunnel(): Promise<PhoneBridgeStatus>;
   onPhoneBridgeEvent(listener: (status: PhoneBridgeStatus) => void): () => void;
-  inspectRuntimes(): Promise<RuntimeInventory>;
+  inspectRuntimes(refresh?: boolean): Promise<RuntimeInventory>;
   listRuntimeModels(input: ListRuntimeModelsInput): Promise<RuntimeModelCatalog>;
   inspectUsage(input: InspectUsageInput): Promise<UsageSnapshot>;
   refreshUsage(): Promise<void>;
