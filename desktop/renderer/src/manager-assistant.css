@@ -465,3 +465,18 @@
     font-size: var(--text-xs);
   }
 }
+
+.manager-voice-conversation {
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  width: 100%;
+}
+@container manager (max-width: 540px) {
+  .manager-voice-conversation {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-5);
+  }
+}

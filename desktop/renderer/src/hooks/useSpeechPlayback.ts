@@ -61,7 +61,7 @@ export function useSpeechPlayback(onError: (message: string) => void): {
         if (requestRef.current !== requestId) return;
         releaseAudio();
         setStatus("idle");
-        onError("Could not play the locally generated kickoff question.");
+        onError("Could not play the locally generated speech.");
       }, { once: true });
       await audio.play();
     }).catch((error) => {

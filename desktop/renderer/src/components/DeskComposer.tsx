@@ -43,6 +43,7 @@ import type {
 } from "./Composer.js";
 import { DeskConversation } from "./DeskConversation.js";
 import { DeskPanel } from "./DeskPanel.js";
+import { ManagerVoiceConversation } from "./ManagerVoiceConversation.js";
 import { DeskStrip } from "./DeskStrip.js";
 import { ImagePreview } from "./ImagePreview.js";
 import { RuntimeTargetPicker, targetLabel } from "./RuntimeTargetPicker.js";
@@ -124,6 +125,7 @@ interface DeskComposerProps {
   runtimeModelState: ComposerModelState;
   onRuntimeTargetChange(value: RuntimeTarget): void;
   onUseInheritedRuntime(): void;
+  onVoiceSend?: ((text: string) => Promise<string>) | undefined;
   onVoiceClick(): void;
 }
 
@@ -135,6 +137,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   const activityId = useId();
   const composingRef = useRef(false);
   const lastEmittedValueRef = useRef(props.value);
+  const [voiceConversation, setVoiceConversation] = useState(false);
   const [dragDepth, setDragDepth] = useState(0);
 
   useLayoutEffect(() => {
@@ -248,7 +251,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   };
 
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (attachmentsDisabled) return;
+    if (attachmentsDisabled || voiceConversation) return;
     const files = Array.from(event.clipboardData.files);
     if (files.length === 0) return;
     event.preventDefault();
@@ -256,14 +259,14 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   };
 
   const onDragEnter = (event: DragEvent<HTMLDivElement>) => {
-    if (attachmentsDisabled || !dataTransferHasFiles(event.dataTransfer))
+    if (voiceConversation || attachmentsDisabled || !dataTransferHasFiles(event.dataTransfer))
       return;
     event.preventDefault();
     setDragDepth((depth) => depth + 1);
   };
 
   const onDragOver = (event: DragEvent<HTMLDivElement>) => {
-    if (attachmentsDisabled || !dataTransferHasFiles(event.dataTransfer))
+    if (voiceConversation || attachmentsDisabled || !dataTransferHasFiles(event.dataTransfer))
       return;
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
@@ -276,7 +279,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
     setDragDepth(0);
-    if (attachmentsDisabled) return;
+    if (attachmentsDisabled || voiceConversation) return;
     const files = filesFromDataTransfer(event.dataTransfer);
     if (files.length > 0) props.onAddFiles(files);
   };
@@ -394,7 +397,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                   runtimeInventory={props.runtimeInventory}
                   runtimeTarget={props.runtimeTarget}
                   modelCatalog={props.modelCatalog}
-                  disabled={props.runtimeDisabled === true}
+                  disabled={props.runtimeDisabled === true || voiceConversation}
                   modelState={props.runtimeModelState}
                   summaryLabel={runtimeLabel}
                   summaryMode={props.runtimeInherited ? "default" : "custom"}
@@ -449,6 +452,14 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           </div>
         </header>
         <div className="manager-assistant-body">
+          {voiceConversation && props.onVoiceSend ? <ManagerVoiceConversation
+            timeline={props.timeline}
+            runs={props.runs}
+            onSend={props.onVoiceSend}
+            onRecover={(text) => props.onChange(props.value.trim() ? `${props.value}\n${text}` : text)}
+            onEnd={() => setVoiceConversation(false)}
+            onActivity={() => props.onToggleOpen(true)}
+          /> : <>
           {props.voiceStatus !== "idle" ? (
             <div className="manager-overview">
               <p className="manager-overview-heading">
@@ -479,13 +490,16 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             <button
               className={`manager-voice-button state-${props.voiceStatus}`}
               type="button"
-              aria-label={voiceLabel(
+              aria-label={props.onVoiceSend && !recording ? "Start voice conversation with Manager" : voiceLabel(
                 props.voiceStatus,
                 props.voiceElapsedSeconds,
               )}
               aria-pressed={recording}
-              onClick={props.onVoiceClick}
-              disabled={voiceBusy || (props.voiceDisabled && !recording)}
+              onClick={() => {
+                if (props.onVoiceSend && !recording) setVoiceConversation(true);
+                else props.onVoiceClick();
+              }}
+              disabled={voiceBusy || (props.voiceDisabled && !recording) || Boolean(props.onVoiceSend && !recording && (props.working || props.busy || props.value.trim() || hasAttachments || props.queuedFollowups.length > 0))}
             >
               {recording ? (
                 <Square size={15} fill="currentColor" />
@@ -499,7 +513,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                   ? "Finish dictation"
                   : voiceBusy
                     ? "Please wait"
-                    : "Talk to Manager"}
+                    : props.onVoiceSend ? "Voice conversation" : "Talk to Manager"}
               </span>
             </button>
             <span className="manager-voice-note">
@@ -509,10 +523,12 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                   {formatDuration(props.voiceElapsedSeconds)}
                 </>
               ) : (
-                "Voice → review → send"
+                props.onVoiceSend ? (props.value.trim() || hasAttachments ? "Send or clear your draft to start" : props.working ? "Available when Manager finishes" : "Tap to send · Replies spoken aloud") : "Voice → review → send"
               )}
             </span>
+            {props.onVoiceSend && !recording ? <button className="button-quiet" type="button" disabled={voiceBusy || props.voiceDisabled} onClick={props.onVoiceClick}>Dictate a draft</button> : null}
           </div>
+          </>}
         </div>
         {props.runtimeHandoffNotice ? (
           <p className="manager-handoff-notice" role="status">
@@ -581,7 +597,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             multiple
             tabIndex={-1}
             aria-hidden="true"
-            disabled={attachmentsDisabled}
+            disabled={attachmentsDisabled || voiceConversation}
             onChange={(event) => {
               const files = Array.from(event.target.files ?? []);
               event.target.value = "";
@@ -593,7 +609,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             type="button"
             aria-label="Attach files"
             title="Attach files"
-            disabled={attachmentsDisabled}
+            disabled={attachmentsDisabled || voiceConversation}
             onClick={() => fileInputRef.current?.click()}
           >
             <Plus size={18} />
@@ -601,7 +617,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           <textarea
             ref={textareaRef}
             aria-label="Instruction for Manager"
-            disabled={props.disabled}
+            disabled={props.disabled || voiceConversation}
             onChange={(event) => {
               lastEmittedValueRef.current = event.target.value;
               syncTextareaHeight(event.currentTarget, 26, 140);
@@ -628,7 +644,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             aria-label="Send to Manager"
             title="Send to Manager"
             onClick={props.onSubmit}
-            disabled={!canSubmit}
+            disabled={!canSubmit || voiceConversation}
           >
             <ArrowUp size={18} />
           </button>
