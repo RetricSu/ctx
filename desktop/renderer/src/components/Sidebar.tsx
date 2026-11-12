@@ -650,10 +650,18 @@ function PhoneBridgeSettings(props: {
 }): ReactElement {
   const [port, setPort] = useState(String(props.status.port));
   const [qrCode, setQrCode] = useState<string | null>(null);
-  const installUrl = phoneInstallUrl(props.status.tunnel.publicUrl, props.repoId);
+  const [qrAddress, setQrAddress] = useState("");
+  const publicUrl = phoneInstallUrl(props.status.tunnel.publicUrl, props.repoId);
+  const addresses = [
+    ...(publicUrl ? [{ url: publicUrl, label: "Remote · HTTPS" }] : []),
+    ...props.status.lanUrls.map((url) => ({ url: phoneInstallUrl(url, props.repoId)!, label: `Same Wi-Fi · ${new URL(url).hostname}` })),
+  ];
+  const installUrl = addresses.find(({ url }) => url === qrAddress)?.url ?? addresses[0]?.url ?? null;
+  const isLan = Boolean(installUrl && new URL(installUrl).protocol === "http:");
   useEffect(() => setPort(String(props.status.port)), [props.status.port]);
   useEffect(() => {
     let active = true;
+    setQrCode(null);
     if (!installUrl) { setQrCode(null); return () => { active = false; }; }
     void QRCode.toDataURL(installUrl, { width: 176, margin: 1, errorCorrectionLevel: "M" })
       .then((value) => { if (active) setQrCode(value); })
@@ -680,19 +688,26 @@ function PhoneBridgeSettings(props: {
       {props.status.enabled ? (
         <div className="phone-settings-details">
           <label><span>Port</span><input value={port} inputMode="numeric" onChange={(event) => setPort(event.target.value)} onBlur={commitPort} onKeyDown={(event) => { if (event.key === "Enter") event.currentTarget.blur(); }} /></label>
-          <div className="phone-setting-value"><span>Address</span><code>{props.status.localUrl}</code><button className="icon-button compact" type="button" aria-label="Copy phone line address" title="Copy address" onClick={() => void navigator.clipboard.writeText(props.status.localUrl)}><Copy size={14} /></button></div>
+          <div className="phone-setting-value"><span>This Mac</span><code>{props.status.localUrl}</code><button className="icon-button compact" type="button" aria-label="Copy phone line address" title="Copy address" onClick={() => void navigator.clipboard.writeText(props.status.localUrl)}><Copy size={14} /></button></div>
           <div className="phone-setting-value"><span>PIN</span><code className="phone-pin">{props.status.pin}</code><button className="icon-button compact" type="button" aria-label="Reset phone line PIN" title="Reset PIN" onClick={() => props.onUpdate({ resetPin: true })}><RotateCcw size={14} /></button></div>
           <small className={props.status.error ? "phone-setting-error" : undefined}>{props.status.error ?? (props.status.activeCall ? "Call in progress" : "Ready for a secure connection")}</small>
           <div className="phone-tunnel-divider" />
+          {props.status.lanUrls.map((url) => (
+            <div className="phone-setting-value phone-lan-address" key={url}><span>LAN</span><code>{url}</code><button className="icon-button compact" type="button" aria-label={`Copy LAN phone address ${url}`} title="Copy LAN address" onClick={() => void navigator.clipboard.writeText(phoneInstallUrl(url, props.repoId)!)}><Copy size={14} /></button></div>
+          ))}
+          <small>{props.status.lanUrls.length ? "Use the same local network. HTTP opens the page, but microphone access requires trusted HTTPS." : "No local network address found. Connect this Mac to Wi-Fi or Ethernet."}</small>
+          {addresses.length ? (
+            <label><span>QR code</span><select aria-label="Phone QR connection" value={installUrl ?? ""} onChange={(event) => setQrAddress(event.target.value)}>{addresses.map(({ url, label }) => <option value={url} key={url}>{label}</option>)}</select></label>
+          ) : null}
           {installUrl && qrCode ? (
             <div className="phone-install">
               <img src={qrCode} alt="QR code for the Manager phone line" />
-              <strong>Scan to install</strong>
-              <span>Open in Safari or Chrome, enter the PIN, then add Manager to the Home Screen.</span>
+              <strong>{isLan ? "Scan on the same Wi-Fi" : "Scan to install"}</strong>
+              <span>{isLan ? "Open the local page in Safari or Chrome and enter the PIN. Voice calls require HTTPS." : "Open in Safari or Chrome, enter the PIN, then add Manager to the Home Screen."}</span>
             </div>
           ) : null}
-          {installUrl ? (
-            <div className="phone-setting-value"><span>Public</span><code>{installUrl}</code><button className="icon-button compact" type="button" aria-label="Copy public phone address" title="Copy public address" onClick={() => void navigator.clipboard.writeText(installUrl)}><Copy size={14} /></button></div>
+          {publicUrl ? (
+            <div className="phone-setting-value"><span>Public</span><code>{publicUrl}</code><button className="icon-button compact" type="button" aria-label="Copy public phone address" title="Copy public address" onClick={() => void navigator.clipboard.writeText(publicUrl)}><Copy size={14} /></button></div>
           ) : null}
           {props.status.tunnel.state === "unavailable" ? (
             <div className="phone-install-help">

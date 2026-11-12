@@ -3,6 +3,7 @@ import { constants } from "node:fs";
 import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { createPhoneTunnelProvisioner } from "./phone-tunnel-provisioner.js";
 
 // Provisioning failures also contain a trycloudflare URL: the API is never a
 // phone endpoint. In particular, it must not settle start() as successful.
@@ -39,6 +40,8 @@ export class PhoneTunnelService {
   private localUrl: string | null = null;
   private restartTimer: ReturnType<typeof setTimeout> | null = null;
   private restartAttempts = 0;
+  private provisioner: Awaited<ReturnType<typeof createPhoneTunnelProvisioner>> | null = null;
+  private startPromise: Promise<PhoneTunnelStatus> | null = null;
   private readonly listeners = new Set<(status: PhoneTunnelStatus) => void>();
 
   constructor(private readonly options: {
@@ -48,6 +51,7 @@ export class PhoneTunnelService {
     spawn?: (binaryPath: string, args: string[]) => TunnelChild;
     startTimeoutMs?: number;
     restartBaseDelayMs?: number;
+    provisioningFetch?: typeof globalThis.fetch;
   } = {}) {}
 
   async inspect(): Promise<PhoneTunnelStatus> {
@@ -81,6 +85,17 @@ export class PhoneTunnelService {
   }
 
   async start(localUrl: string): Promise<PhoneTunnelStatus> {
+    if (this.startPromise) return this.startPromise;
+    const attempt = this.startAttempt(localUrl);
+    this.startPromise = attempt;
+    try {
+      return await attempt;
+    } finally {
+      this.startPromise = null;
+    }
+  }
+
+  private async startAttempt(localUrl: string): Promise<PhoneTunnelStatus> {
     this.localUrl = localUrl;
     this.wantsRunning = true;
     this.stopping = false;
@@ -100,13 +115,22 @@ export class PhoneTunnelService {
 
     let child: TunnelChild;
     try {
+      if (this.options.provisioningFetch) {
+        this.provisioner = await createPhoneTunnelProvisioner(this.options.provisioningFetch);
+        if (!this.wantsRunning) {
+          this.closeProvisioner();
+          return this.status();
+        }
+      }
       child = (this.options.spawn ?? spawnCloudflared)(this.binaryPath, [
         "tunnel",
         "--no-autoupdate",
+        ...(this.provisioner ? ["--quick-service", this.provisioner.url] : []),
         "--url",
         localUrl,
       ]);
     } catch (error) {
+      this.closeProvisioner();
       this.state = "failed";
       this.detail = error instanceof Error ? error.message : String(error);
       this.scheduleRestart();
@@ -121,6 +145,7 @@ export class PhoneTunnelService {
       const settle = (status: PhoneTunnelStatus) => {
         if (settled) return;
         settled = true;
+        this.closeProvisioner();
         if (timer) clearTimeout(timer);
         resolve(status);
       };
@@ -159,7 +184,7 @@ export class PhoneTunnelService {
           this.detail = quickTunnelFailure(output, code, signal);
         }
         settle(this.emit());
-        if (!this.stopping) this.scheduleRestart();
+        if (!this.stopping) this.scheduleRestart(/quick tunnel provisioning failed with status 429/i.test(output) ? 30_000 : 0);
       });
       timer = setTimeout(() => {
         if (this.child !== child) return;
@@ -175,11 +200,11 @@ export class PhoneTunnelService {
     });
   }
 
-  private scheduleRestart(): void {
+  private scheduleRestart(minDelay = 0): void {
     if (!this.wantsRunning || !this.localUrl || !this.binaryPath || this.child || this.restartTimer) return;
     this.restartAttempts++;
     const baseDelay = this.options.restartBaseDelayMs ?? RESTART_BASE_DELAY_MS;
-    const delay = Math.min(RESTART_MAX_DELAY_MS, baseDelay * 2 ** (this.restartAttempts - 1));
+    const delay = Math.min(RESTART_MAX_DELAY_MS, Math.max(minDelay, baseDelay * 2 ** (this.restartAttempts - 1)));
     this.detail = `${this.detail} Retrying automatically in ${Math.max(1, Math.round(delay / 1_000))}s.`;
     this.restartTimer = setTimeout(() => {
       this.restartTimer = null;
@@ -192,6 +217,7 @@ export class PhoneTunnelService {
 
   async stop(): Promise<PhoneTunnelStatus> {
     this.wantsRunning = false;
+    this.closeProvisioner();
     this.stopping = true;
     if (this.restartTimer) {
       clearTimeout(this.restartTimer);
@@ -231,6 +257,11 @@ export class PhoneTunnelService {
     for (const listener of this.listeners) listener(status);
     return status;
   }
+
+  private closeProvisioner(): void {
+    this.provisioner?.close();
+    this.provisioner = null;
+  }
 }
 
 export async function findCloudflared(options: {
@@ -268,6 +299,13 @@ function installCommand(platform: NodeJS.Platform): string {
 
 function quickTunnelFailure(output: string, code: number | null, signal: NodeJS.Signals | null): string {
   if (/config\.ya?ml|quick tunnel.*config/i.test(output)) return "Quick Tunnel cannot start while a default cloudflared config file is active.";
+  const serviceFailure = output.match(/quick tunnel provisioning failed with status (429|5\d\d)/i);
+  if (serviceFailure) {
+    if (/Desktop could not reach the Cloudflare API/i.test(output)) {
+      return "Desktop could not reach the Cloudflare API through the system network proxy. Check the proxy connection and rules for api.trycloudflare.com.";
+    }
+    return `Cloudflare's temporary-address service rejected the request (HTTP ${serviceFailure[1]}). The API was reached; this may be a service error or rate limit. Retrying may help.`;
+  }
   if (/failed to request quick Tunnel/i.test(output)) {
     if (/context deadline exceeded|timeout|timed out/i.test(output)) {
       return "Cloudflare timed out while creating the phone address. Check your network, VPN or firewall. If you use a proxy, cloudflared may need VPN/TUN mode to reach api.trycloudflare.com.";

@@ -1,4 +1,4 @@
-import { app, BrowserWindow, Menu, nativeImage, powerMonitor, powerSaveBlocker, screen, session, Tray } from "electron";
+import { app, BrowserWindow, Menu, nativeImage, net, powerMonitor, powerSaveBlocker, screen, session, Tray } from "electron";
 import path from "node:path";
 import { rendererContentSecurityPolicy } from "./content-security-policy.js";
 import { DESKTOP_IPC } from "../shared/ipc.js";
@@ -23,6 +23,7 @@ import {
 import { TerminalService } from "./terminal-service.js";
 import { loadConfiguredUsageSecrets, UsageService } from "./usage-service.js";
 import { PhoneBridgeService } from "./phone-bridge-service.js";
+import { PhoneTunnelService } from "./phone-tunnel-service.js";
 
 let mainWindow: BrowserWindow | null = null;
 let unregisterIpc: (() => void) | null = null;
@@ -373,6 +374,7 @@ app.whenReady().then(async () => {
   );
   const phoneSynthesis = new PocketSpeechProvider(workerSpeechProvider);
   phoneBridge = new PhoneBridgeService({
+    tunnelService: new PhoneTunnelService({ provisioningFetch: (input, init) => net.fetch(input instanceof URL ? input.href : input, init) }),
     stateRoot,
     iconPath: path.join(app.getAppPath(), "desktop", "resources", "ctx-logo.png"),
     projectService,

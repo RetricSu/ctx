@@ -261,6 +261,7 @@ function setupPwaHarness(options?: {
   customResume?: () => Promise<void>;
   customWakeLock?: () => Promise<any>;
   customFetch?: (url: string, opts?: any) => Promise<any>;
+  isSecureContext?: boolean;
 }) {
   MockWebSocket.instances = [];
   const elements = new Map<string, any>();
@@ -284,6 +285,7 @@ function setupPwaHarness(options?: {
   const docListeners = new Map<string, Array<() => void>>();
 
   const mockWindow = {
+    isSecureContext: options?.isSecureContext ?? true,
     addEventListener: (evt: string, fn: () => void) => {
       if (!windowListeners.has(evt)) windowListeners.set(evt, []);
       windowListeners.get(evt)!.push(fn);
@@ -462,6 +464,18 @@ function setupPwaHarness(options?: {
     getAudioContextState: () => audioContextState,
   };
 }
+
+test("phone PWA refuses microphone calls on insecure LAN pages before opening a socket", async () => {
+  const harness = setupPwaHarness({ initialRepoId: "inbox", isSecureContext: false });
+  await harness.timers.flush();
+  harness.getElem("call").onclick();
+  await harness.timers.flush();
+  assert.equal(MockWebSocket.instances.length, 0);
+  assert.equal(harness.createdStreams.length, 0);
+  assert.match(harness.getElem("stateError").textContent, /HTTPS/);
+  await harness.timers.tick(30_000);
+  assert.equal(MockWebSocket.instances.length, 0, "An insecure origin cannot recover by reconnecting");
+});
 
 test("phone PWA behavioral: dial timeout on unresponsive connection triggers bounded backoff retry", async () => {
   const harness = setupPwaHarness({ initialRepoId: "inbox" });

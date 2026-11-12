@@ -2,6 +2,7 @@ import { createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { readFile, writeFile, mkdir } from "node:fs/promises";
 import path from "node:path";
+import { networkInterfaces } from "node:os";
 import { WebSocket, WebSocketServer } from "ws";
 import { deskTaskId, type TaskRunEvent } from "../shared/ipc.js";
 import type { ProjectService } from "./project-service.js";
@@ -25,6 +26,7 @@ export interface PhoneBridgeStatus {
   listening: boolean;
   port: number;
   localUrl: string;
+  lanUrls: string[];
   pin: string;
   activeCall: boolean;
   error: string | null;
@@ -107,6 +109,7 @@ export class PhoneBridgeService {
       listening: Boolean(this.server?.listening),
       port: this.config.port,
       localUrl: `http://127.0.0.1:${this.config.port}`,
+      lanUrls: this.server?.listening ? phoneLanUrls(this.config.port, networkInterfaces(), this.options.host) : [],
       pin: this.config.pin,
       activeCall: this.activeSocket?.readyState === WebSocket.OPEN,
       error: this.error,
@@ -686,6 +689,22 @@ function splitSpeechChunks(text: string, firstChunk: boolean): { chunks: string[
   return { chunks: chunks.filter(Boolean), rest };
 }
 function errorMessage(error: unknown): string { return error instanceof Error ? error.message : String(error); }
+
+export function phoneLanUrls(port: number, interfaces: ReturnType<typeof networkInterfaces>, host = "0.0.0.0"): string[] {
+  const addresses = new Set<string>();
+  for (const [name, entries] of Object.entries(interfaces)) {
+    // VPN/TUN adapters are not a same-Wi-Fi connection. Include all physical
+    // adapters rather than guessing which Ethernet/Wi-Fi interface is active.
+    if (/^(?:utun|tun|tap|wg|tailscale)\d*/i.test(name)) continue;
+    for (const entry of entries ?? []) {
+      if (entry.internal || entry.family !== "IPv4") continue;
+      if (host !== "0.0.0.0" && entry.address !== host) continue;
+      if (!/^(?:10\.|192\.168\.|172\.(?:1[6-9]|2\d|3[01])\.)/.test(entry.address)) continue;
+      addresses.add(`http://${entry.address}:${port}`);
+    }
+  }
+  return [...addresses].sort();
+}
 
 export interface TextDeltaState {
   lastRecordId: string | null;

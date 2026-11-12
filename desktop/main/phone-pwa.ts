@@ -1382,6 +1382,7 @@ export const PHONE_PWA_HTML = String.raw`<!doctype html>
   };
   const connect=async(isReconnect=false)=>{
     if(!repoId)throw new Error("请先选择项目");
+    if(window.isSecureContext===false)throw new Error("当前局域网地址使用 HTTP，浏览器无法访问麦克风。语音通话需要受信任的 HTTPS 地址。");
     isExplicitHangup=false;
     const currentEpoch=++sessionEpoch;
     cleanupCallResources();
