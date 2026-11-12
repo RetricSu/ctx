@@ -40,6 +40,9 @@ interface ComposerProps {
   taskId?: string | null;
   /** Fixture override. When set, live git polling is skipped. */
   diffSummary?: WorktreeDiffSummary | null;
+  diffLoading?: boolean;
+  initialDiffSummary?: WorktreeDiffSummary | null;
+  diffRefreshKey?: unknown;
   onOpenFileTree?(): void;
   value: string;
   placeholder: string;
@@ -246,14 +249,16 @@ export function Composer(props: ComposerProps): ReactElement {
       textareaRef.current?.focus();
     }
   }, [props.taskId, props.disabled]);
-  const liveDiffSummary = useWorktreeDiffSummary(
+  const liveDiff = useWorktreeDiffSummary(
     props.diffSummary !== undefined ? null : props.repoId,
     props.taskId,
-    props.busy,
+    props.diffRefreshKey !== undefined ? props.diffRefreshKey : props.busy,
+    props.initialDiffSummary,
   );
-  const diffSummary = props.diffSummary !== undefined ? props.diffSummary : liveDiffSummary;
+  const diffSummary = props.diffSummary !== undefined ? props.diffSummary : liveDiff.summary;
+  const diffLoading = props.diffLoading !== undefined ? props.diffLoading : liveDiff.loading;
   const attachmentsDisabled = props.attachmentsDisabled === true || props.disabled === true;
-  const currentCommit = props.commit ?? diffSummary?.tipHead ?? diffSummary?.baseHead ?? null;
+  const currentCommit = diffSummary?.tipHead ?? props.commit ?? diffSummary?.baseHead ?? null;
   const commitLabel = currentCommit
     ? currentCommit.slice(0, 7)
     : props.hasCommit === false
@@ -380,7 +385,7 @@ export function Composer(props: ComposerProps): ReactElement {
             </span>
           )}
           <span><GitBranch size={17} /><span className="composer-context-name" title={props.branch ?? "current branch"}>{props.branch ?? "current branch"}</span></span>
-          <WorktreeDiffBadge summary={diffSummary} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
+          <WorktreeDiffBadge summary={diffSummary} loading={diffLoading} {...(props.onOpenFileTree ? { onOpen: props.onOpenFileTree } : {})} />
         </div>
       ) : null}
       <div className={`composer-card${dragDepth > 0 ? " is-drop-target" : ""}`}>
@@ -616,13 +621,31 @@ export function Composer(props: ComposerProps): ReactElement {
 
 function WorktreeDiffBadge(props: {
   summary: WorktreeDiffSummary | null;
+  loading?: boolean;
   onOpen?(): void;
 }): ReactElement | null {
+  if (props.loading && !props.summary) {
+    return (
+      <span className="composer-diff is-loading" role="status" aria-label="Loading diff summary" title="Loading diff summary…">
+        <LoaderCircle size={13} className="spin composer-diff-spinner" aria-hidden="true" />
+      </span>
+    );
+  }
   if (!props.summary) return null;
   const summary = props.summary;
-  if (summary.changed === 0 && summary.untracked === 0) return null;
+  if (summary.changed === 0 && summary.untracked === 0) {
+    if (props.loading) {
+      return (
+        <span className="composer-diff is-loading" role="status" aria-label="Loading diff summary" title="Loading diff summary…">
+          <LoaderCircle size={13} className="spin composer-diff-spinner" aria-hidden="true" />
+        </span>
+      );
+    }
+    return null;
+  }
   const label = worktreeDiffLabel(summary);
   const hasLineDiff = summary.additions > 0 || summary.deletions > 0;
+  const loadingClass = props.loading ? " is-refreshing" : "";
   const inner = (
     <>
       {summary.dirty
@@ -641,16 +664,17 @@ function WorktreeDiffBadge(props: {
           <span className="composer-diff-untracked">{summary.untracked}</span>
         </>
       ) : null}
+      {props.loading ? <LoaderCircle size={11} className="spin composer-diff-spinner" aria-hidden="true" /> : null}
     </>
   );
   if (props.onOpen) {
     return (
-      <button className="composer-diff" type="button" aria-label={label} title={label} onClick={props.onOpen}>
+      <button className={`composer-diff${loadingClass}`} type="button" aria-label={label} title={label} onClick={props.onOpen}>
         {inner}
       </button>
     );
   }
-  return <span className="composer-diff" aria-label={label} title={label}>{inner}</span>;
+  return <span className={`composer-diff${loadingClass}`} aria-label={label} title={label}>{inner}</span>;
 }
 
 function worktreeDiffLabel(summary: WorktreeDiffSummary): string {

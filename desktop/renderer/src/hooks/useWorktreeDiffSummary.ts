@@ -1,41 +1,58 @@
 import { useEffect, useState } from "react";
 import type { WorktreeDiffSummary } from "../../../shared/ipc.js";
+import { createSingleFlight } from "../../../shared/single-flight.js";
+
+export interface WorktreeDiffSummaryState {
+  summary: WorktreeDiffSummary | null;
+  loading: boolean;
+}
 
 export function useWorktreeDiffSummary(
   repoId: string | null | undefined,
   taskId: string | null | undefined,
   refreshKey?: unknown,
-): WorktreeDiffSummary | null {
-  const [summary, setSummary] = useState<WorktreeDiffSummary | null>(null);
+  initialSummary?: WorktreeDiffSummary | null,
+): WorktreeDiffSummaryState {
+  const [summary, setSummary] = useState<WorktreeDiffSummary | null>(initialSummary ?? null);
+  const [loading, setLoading] = useState<boolean>(Boolean(repoId));
 
   useEffect(() => {
-    setSummary(null);
+    setSummary(initialSummary ?? null);
+    setLoading(Boolean(repoId));
   }, [repoId, taskId]);
 
   useEffect(() => {
-    if (!repoId) return;
+    if (!repoId) {
+      setLoading(false);
+      return;
+    }
 
     let cancelled = false;
-    let seq = 0;
 
-    const load = async () => {
+    const performLoad = async () => {
       if (document.hidden) return;
       const api = window.ctxDesktop;
       if (!api) return;
-      const current = ++seq;
+      setLoading(true);
       try {
         const next = await api.listWorktreeDiffSummary({
           repoId,
           ...(taskId ? { taskId } : {}),
         });
-        if (!cancelled && current === seq) setSummary(next);
+        if (!cancelled) {
+          setSummary(next);
+        }
       } catch {
-        if (!cancelled && current === seq) setSummary(null);
+        if (!cancelled) setSummary(null);
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     };
 
-    void load();
-    const onWake = () => { void load(); };
+    const singleFlightLoad = createSingleFlight(performLoad);
+
+    void singleFlightLoad();
+    const onWake = () => { void singleFlightLoad(); };
     window.addEventListener("focus", onWake);
     document.addEventListener("visibilitychange", onWake);
     return () => {
@@ -45,5 +62,5 @@ export function useWorktreeDiffSummary(
     };
   }, [repoId, taskId, refreshKey]);
 
-  return summary;
+  return { summary, loading };
 }

@@ -89,6 +89,7 @@ function ComposerPanel(props: {
   mentionModelOpen?: boolean;
   mentionModelCustom?: boolean;
   diffSummary?: WorktreeDiffSummary | null;
+  diffLoading?: boolean;
   beforeComposer?: ReactNode;
   showContext?: boolean;
   mentionCandidates?: AgentDefinition[];
@@ -141,11 +142,12 @@ function ComposerPanel(props: {
       <Composer
         projectName={props.projectName ?? "ctx"}
         branch={props.branch ?? "ctx/task-fixture"}
-        commit={props.commit !== undefined ? props.commit : "59f75f3"}
+        commit={props.commit !== undefined ? props.commit : (props.diffSummary ? (props.diffSummary.tipHead ?? props.diffSummary.baseHead ?? "59f75f3") : "59f75f3")}
         onOpenCommitHistory={props.onOpenCommitHistory ?? noop}
         {...(props.diffSummary !== undefined
           ? { diffSummary: props.diffSummary, onOpenFileTree: noop }
           : {})}
+        {...(props.diffLoading !== undefined ? { diffLoading: props.diffLoading } : {})}
         value={props.value ?? ""}
         placeholder={props.placeholder ?? "Ask for a change or send a follow-up"}
         {...(props.showContext !== undefined ? { showContext: props.showContext } : {})}
@@ -390,6 +392,22 @@ export const section: FixtureSection = {
       width: 520,
       frame: "composer",
       render: () => <ComposerPanel diffSummary={diffSummaryFrozen} />,
+    },
+    {
+      id: "diff-loading",
+      title: "Diff loading",
+      note: "spinner while checking git worktree",
+      width: 520,
+      frame: "composer",
+      render: () => <ComposerPanel diffSummary={null} diffLoading />,
+    },
+    {
+      id: "diff-refreshing",
+      title: "Diff refreshing",
+      note: "counts visible with refresh indicator",
+      width: 520,
+      frame: "composer",
+      render: () => <ComposerPanel diffSummary={diffSummaryDirty} diffLoading />,
     },
     {
       id: "files",
