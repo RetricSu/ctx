@@ -184,3 +184,36 @@ test("latestDeskExchange falls back to the user message and flags failed runs", 
   assert.equal(summary?.failed, true);
   assert.equal(latestDeskExchange([], []), null);
 });
+
+test("latest exchange assembles a streamed response and excludes earlier tool commentary", () => {
+  const timeline = [
+    followup("run-1", "check my tasks"),
+    text("run-1", "Let me inspect the board."),
+    item("run-1", { kind: "tool", tool: "list_tasks", title: "List tasks", status: "completed" }),
+    text("run-1", "**Docs** is "),
+    text("run-1", "running. "),
+    text("run-1", "The input task needs you."),
+  ];
+  const summary = latestDeskExchange(timeline, [run("run-1")]);
+  assert.equal(summary?.text, "Docs is running. The input task needs you.");
+  assert.equal(summary?.source, "assistant");
+});
+
+test("an unanswered instruction replaces the previous response in the overview", () => {
+  const timeline = [followup("run-1", "old request"), text("run-1", "old answer"), followup("run-1", "new request")];
+  const summary = latestDeskExchange(timeline, [run("run-1")]);
+  assert.equal(summary?.text, "new request");
+  assert.equal(summary?.source, "user");
+});
+
+test("queued instructions do not hide the latest response", () => {
+  const timeline = [followup("run-1", "request"), text("run-1", "current update"), { ...local("queued request"), queued: true }];
+  const summary = latestDeskExchange(timeline, [run("run-1")]);
+  assert.equal(summary?.text, "current update");
+  assert.equal(summary?.source, "assistant");
+});
+
+test("private continuity proposals stay out of the assistant overview", () => {
+  const timeline = [followup("run-1", "request"), text("run-1", 'Done.\nAGENT_CONTINUITY_CANDIDATES: [{"kind":"role_lesson","text":"private proposal"}]')];
+  assert.equal(latestDeskExchange(timeline, [run("run-1")])?.text, "Done.");
+});

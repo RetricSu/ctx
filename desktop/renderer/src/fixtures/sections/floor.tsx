@@ -4,8 +4,9 @@ import type { AgentDefinition, AgentRun, AgentRunStatus, FollowupSource, LiveAge
 import { isAgentRunInProgress } from "../../../../shared/ipc.js";
 import { TaskFloor } from "../../components/TaskFloor.js";
 import type { FloorView } from "../../task-floor.js";
+import type { VoiceInputStatus } from "../../hooks/useVoiceInput.js";
 import { DeskComposer } from "../../components/DeskComposer.js";
-import { DESK_LOCAL_SESSION_KEY, groupDeskSessions, latestDeskExchange } from "../../desk-sessions.js";
+import { latestDeskExchange } from "../../desk-sessions.js";
 import type { TaskTimelineItem } from "../../task-timeline.js";
 import type { FixtureSection } from "../types.js";
 import { now, runtimeTarget, generalist, reviewer, makeFloorTask, makeRun, noop } from "../shared.js";
@@ -122,16 +123,21 @@ function FloorDeskPanel(props: {
     statusNotices?: Array<{ message: string }>;
   }>;
   deskOpen?: boolean;
-  /** Preset the selected conversation key; omitted defaults to the latest run. */
-  selectedKey?: string;
-  /** Preset the new-conversation state: no run selected, next send starts fresh. */
-  newConversation?: boolean;
-  /** Show the panel even when there is no history yet (loading/no-conversation states). */
-  forcePanel?: boolean;
+  voiceStatus?: VoiceInputStatus;
+  value?: string;
+  disabled?: boolean;
+  settingsOpen?: boolean;
+  pendingQuestion?: boolean;
   /** Runs are still being fetched — show the loading line instead of empty copy. */
   loading?: boolean;
   runtimeHandoffNotice?: string | null;
 }): ReactElement {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [value, setValue] = useState(props.value ?? "");
+  const [voiceStatus, setVoiceStatus] = useState<VoiceInputStatus>(props.voiceStatus ?? "idle");
+  const [submitted, setSubmitted] = useState<TaskTimelineItem[]>([]);
+  const [repliedQuestions, setRepliedQuestions] = useState<Set<string>>(new Set());
+  const threadRef = useRef<HTMLDivElement>(null);
   const deskTask = "desk:repo-fixture";
   let minute = 0;
   const timeline: TaskTimelineItem[] = [];
@@ -167,6 +173,13 @@ function FloorDeskPanel(props: {
       });
     }
   }
+  timeline.push(...submitted);
+  if (props.pendingQuestion) timeline.push({
+    id: "manager-question", kind: "run", taskId: deskTask, sequence: ++minute, createdAt: now, updatedAt: now,
+    event: { taskId: deskTask, runId: props.sessions.at(-1)?.id ?? "manager-ongoing", kind: "question", request: {
+      requestId: "manager-question", sessionId: "manager-session", questions: [{ id: "priority", header: "Priority", question: "Which task should I move forward first?", options: [{ label: "Docs", description: "Finish the docs pass." }, { label: "Composer", description: "Finish the input improvements." }], multiple: false, custom: true }],
+    } },
+  });
   const deskRuns = props.sessions.map((session, index) => {
     const status = session.status ?? "idle";
     const done = !isAgentRunInProgress(status);
@@ -182,17 +195,22 @@ function FloorDeskPanel(props: {
     });
   });
   const deskRunning = deskRuns.some((run) => isAgentRunInProgress(run.status));
-  const hasContent = timeline.length > 0 || deskRunning;
   const exchange = latestDeskExchange(timeline, deskRuns);
-  const deskSessions = groupDeskSessions(timeline, deskRuns);
   const [deskOpen, setDeskOpen] = useState(props.deskOpen ?? false);
   useEffect(() => {
-    setDeskOpen(props.deskOpen ?? false);
+    if (props.deskOpen !== undefined) setDeskOpen(props.deskOpen);
   }, [props.deskOpen]);
-  const [selectedKey, setSelectedKey] = useState<string>(() => props.selectedKey
-    ?? (props.newConversation ? DESK_LOCAL_SESSION_KEY : (deskRuns.at(-1)?.id ?? DESK_LOCAL_SESSION_KEY)));
+  useLayoutEffect(() => {
+    if (props.settingsOpen) {
+      const settings = containerRef.current?.querySelector<HTMLDetailsElement>(".manager-settings");
+      if (settings) settings.open = true;
+      const runtime = containerRef.current?.querySelector<HTMLDetailsElement>(".runtime-picker");
+      if (runtime) runtime.open = true;
+    }
+    if (props.deskOpen && threadRef.current) threadRef.current.scrollTop = threadRef.current.scrollHeight;
+  }, [props.settingsOpen, props.deskOpen]);
   return (
-    <div className="floor-dispatch">
+    <div className="floor-dispatch" ref={containerRef}>
       <div className="floor-workspace">
         <FloorPanel
           tasks={props.tasks}
@@ -203,15 +221,12 @@ function FloorDeskPanel(props: {
           onFloorClick={() => setDeskOpen(false)}
         />
       </div>
+      <div className="composer-dock">
       <DeskComposer
-        hasContent={hasContent || props.forcePanel === true}
+        threadRef={threadRef}
         open={deskOpen}
         onToggleOpen={setDeskOpen}
         loading={props.loading === true}
-        sessions={deskSessions}
-        selectedKey={selectedKey}
-        onSelectSession={(key) => setSelectedKey(key)}
-        onNewConversation={() => setSelectedKey(DESK_LOCAL_SESSION_KEY)}
         supervisorMode={props.supervisorMode}
         supervisorTargetRunId={props.supervisorTargetRunId}
         onToggleSupervisor={props.onToggleSupervisor}
@@ -222,29 +237,35 @@ function FloorDeskPanel(props: {
         agentColor={manager.color || null}
         busyAction={null}
         repliedPermissionIds={new Set()}
-        repliedQuestionIds={new Set()}
+        repliedQuestionIds={repliedQuestions}
         onPermission={noop}
-        onQuestion={noop}
+        onQuestion={(event) => setRepliedQuestions((current) => new Set([...current, event.request.requestId]))}
         onQuoteMessage={noop}
         onOpenAgentDetails={noop}
         exchange={exchange}
         working={deskRunning}
-        value=""
-        placeholder={selectedKey === DESK_LOCAL_SESSION_KEY ? "Talk to the project Manager" : "Ask the Manager for a change or send a follow-up"}
+        value={value}
+        disabled={props.disabled === true || props.loading === true}
+        voiceDisabled={props.disabled === true || props.loading === true}
         canStop={deskRunning}
-        voiceStatus="idle"
-        voiceElapsedSeconds={0}
+        voiceStatus={voiceStatus}
+        voiceElapsedSeconds={voiceStatus === "recording" ? 12 : 0}
+        voicePartial={voiceStatus === "recording" ? "帮我看看哪些任务需要我处理，其他的继续推进。" : ""}
         imageAttachments={[]}
         fileAttachments={[]}
         queuedFollowups={[]}
         onSteerQueuedFollowup={noop}
         onDiscardQueuedFollowup={noop}
         onEditQueuedFollowup={noop}
-        onChange={noop}
+        onChange={setValue}
         onAddFiles={noop}
         onRemoveImageAttachment={noop}
         onRemoveFileAttachment={noop}
-        onSubmit={noop}
+        onSubmit={() => {
+          if (!value.trim()) return;
+          setSubmitted((items) => [...items, { id: `fixture-local-${items.length}`, taskId: deskTask, kind: "local", text: value, createdAt: now, updatedAt: now }]);
+          setValue("");
+        }}
         onStop={noop}
         runtimeInventory={null}
         runtimeTarget={runtimeTarget}
@@ -254,10 +275,29 @@ function FloorDeskPanel(props: {
         runtimeModelState="ready"
         onRuntimeTargetChange={noop}
         onUseInheritedRuntime={noop}
-        onVoiceClick={noop}
+        onVoiceClick={() => {
+          if (voiceStatus === "recording") { setValue((current) => current ? `${current}\n帮我看看哪些任务需要我处理，其他的继续推进。` : "帮我看看哪些任务需要我处理，其他的继续推进。"); setVoiceStatus("idle"); }
+          else setVoiceStatus("recording");
+        }}
       />
+      </div>
     </div>
   );
+}
+
+function ManagerAssistantFixture(props: Partial<Parameters<typeof FloorDeskPanel>[0]>): ReactElement {
+  return <FloorDeskPanel
+    tasks={[
+      makeFloorTask("assistant-docs", "running", "整理项目文档"),
+      makeFloorTask("assistant-input", "needs_input", "简化输入框交互"),
+    ]}
+    runs={[makeFloorRun("assistant-docs", 12 * 60_000, "running")]}
+    sessions={[{ id: "manager-ongoing", messages: [
+      { role: "user", text: "帮我盯一下当前的任务，遇到卡点再找我。" },
+      { role: "assistant", text: "文档整理正在推进。输入框改动需要你确认范围，我会继续跟进其余任务。" },
+    ] }]}
+    {...props}
+  />;
 }
 
 function makeFloorRun(taskId: string, durationMs: number, status: AgentRunStatus = "completed"): AgentRun {
@@ -275,7 +315,7 @@ export const section: FixtureSection = {
   id: "floor",
   title: "Task floor",
   component: "TaskFloor",
-  files: ["TaskFloor.tsx"],
+  files: ["TaskFloor.tsx", "DeskComposer.tsx", "DeskConversation.tsx", "manager-assistant.css"],
   fixtures: [
     {
       id: "empty",
@@ -618,7 +658,7 @@ export const section: FixtureSection = {
     {
       id: "desk",
       title: "Manager desk",
-      note: "default: desk history collapses into a strip above the composer",
+      note: "One assistant with a visible update, voice action, and shared instruction draft",
       width: 720,
       render: () => (
         <FloorDeskPanel
@@ -647,7 +687,7 @@ export const section: FixtureSection = {
     {
       id: "desk-open",
       title: "Manager desk open",
-      note: "panel and composer are one fused card: state up top, history selector, thread, then input",
+      note: "Activity is secondary; voice and the ongoing assistant remain available below",
       width: 720,
       render: () => (
         <FloorDeskPanel
@@ -676,13 +716,12 @@ export const section: FixtureSection = {
     },
     {
       id: "desk-switch",
-      title: "Manager desk · session switch",
-      note: "an older conversation is selected: only that thread renders and it is the send target",
+      title: "Manager · continuous activity",
+      note: "Historical runs form one activity record; instructions continue the same assistant",
       width: 720,
       render: () => (
         <FloorDeskPanel
           deskOpen
-          selectedKey="desk-run-1"
           tasks={[
             makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
             makeFloorTask("run-1", "running", "Wire the composer queue"),
@@ -826,7 +865,6 @@ export const section: FixtureSection = {
       render: () => (
         <FloorDeskPanel
           deskOpen
-          forcePanel
           tasks={[
             makeFloorTask("run-1", "running", "Wire the composer queue"),
           ]}
@@ -844,7 +882,6 @@ export const section: FixtureSection = {
       render: () => (
         <FloorDeskPanel
           deskOpen
-          forcePanel
           loading
           tasks={[
             makeFloorTask("run-1", "running", "Wire the composer queue"),
@@ -857,13 +894,12 @@ export const section: FixtureSection = {
     },
     {
       id: "desk-new",
-      title: "Manager desk · new conversation",
+      title: "Manager · ongoing assistant",
       note: "the live conversation is parked; the next message starts a fresh run",
       width: 720,
       render: () => (
         <FloorDeskPanel
           deskOpen
-          newConversation
           tasks={[
             makeFloorTask("d1", "delivery_review", "Accept the sidebar rename"),
             makeFloorTask("run-1", "running", "Wire the composer queue"),
@@ -919,6 +955,22 @@ export const section: FixtureSection = {
         />
       ),
     },
+    { id: "assistant-ready", title: "Personal assistant · ready", width: 820, render: () => <ManagerAssistantFixture /> },
+    { id: "assistant-ready-dark", title: "Personal assistant · dark", width: 820, theme: "dark", render: () => <ManagerAssistantFixture /> },
+    { id: "assistant-320", title: "Personal assistant · 320", width: 320, render: () => <ManagerAssistantFixture /> },
+    { id: "assistant-375", title: "Personal assistant · 375", width: 375, render: () => <ManagerAssistantFixture /> },
+    { id: "assistant-414", title: "Personal assistant · 414", width: 414, render: () => <ManagerAssistantFixture /> },
+    { id: "assistant-768", title: "Personal assistant · 768", width: 768, render: () => <ManagerAssistantFixture /> },
+    { id: "assistant-empty", title: "Personal assistant · first instruction", width: 820, render: () => <ManagerAssistantFixture tasks={[]} runs={[]} sessions={[]} /> },
+    { id: "assistant-recording", title: "Personal assistant · listening", width: 820, render: () => <ManagerAssistantFixture voiceStatus="recording" /> },
+    { id: "assistant-recording-dark", title: "Personal assistant · listening dark", width: 414, theme: "dark", render: () => <ManagerAssistantFixture voiceStatus="recording" /> },
+    { id: "assistant-checking", title: "Personal assistant · microphone preparation", width: 820, render: () => <ManagerAssistantFixture voiceStatus="checking" /> },
+    { id: "assistant-transcribing", title: "Personal assistant · transcribing", width: 820, render: () => <ManagerAssistantFixture voiceStatus="transcribing" /> },
+    { id: "assistant-draft", title: "Personal assistant · review voice instruction", width: 820, render: () => <ManagerAssistantFixture value="帮我看看哪些任务需要我处理，其他的继续推进。" /> },
+    { id: "assistant-disabled", title: "Personal assistant · unavailable", width: 820, render: () => <ManagerAssistantFixture disabled /> },
+    { id: "assistant-needs-input", title: "Personal assistant · response required", width: 820, render: () => <ManagerAssistantFixture pendingQuestion /> },
+    { id: "assistant-settings", title: "Personal assistant · settings", width: 820, render: () => <ManagerAssistantFixture settingsOpen /> },
+    { id: "assistant-activity-dark", title: "Personal assistant · activity dark", width: 820, theme: "dark", render: () => <ManagerAssistantFixture deskOpen /> },
     {
       id: "desk-running",
       title: "Manager desk running",
