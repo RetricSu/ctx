@@ -2250,8 +2250,9 @@ export class ProjectService {
     if (cold && task.diffLedger) return worktreeDiffSummaryFromLedger(task, task.diffLedger);
 
     const source = cold ? (task.status === "accepted" ? "accept" : "abandon") : "inspect";
-    const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot);
-    const captured = await this.readLiveDiffLedger(task, source, diffBaseHead);
+    const taskHead = (await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => "")) || null;
+    const diffBaseHead = await this.resolveTaskDiffBaseHead(task, repo.repoRoot, taskHead ?? undefined);
+    const captured = await this.readLiveDiffLedger(task, source, diffBaseHead, false, taskHead);
     if (!captured) {
       if (task.diffLedger) return worktreeDiffSummaryFromLedger(task, task.diffLedger);
       return {
@@ -2327,10 +2328,13 @@ export class ProjectService {
     source: TaskDiffLedger["source"],
     baseHead = task.baseHead,
     persistPreviews = false,
+    knownTipHead?: string | null,
   ): Promise<TaskDiffLedger | null> {
     const worktree = await stat(task.worktreePath).catch(() => null);
     if (!worktree?.isDirectory()) return null;
-    const tipHead = (await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => "")) || null;
+    const tipHead = knownTipHead !== undefined
+      ? knownTipHead
+      : (await git(task.worktreePath, ["rev-parse", "--verify", "HEAD"]).then((value) => value.trim()).catch(() => "")) || null;
     if (!tipHead) return null;
     const live = await inspectWorktreeDiffSummary({
       repoId: task.repoId,

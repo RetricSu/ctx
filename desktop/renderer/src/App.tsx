@@ -306,6 +306,7 @@ export function App(): ReactElement {
   const [newTaskTodoStartMode, setNewTaskTodoStartMode] = useState<TaskStartMode>("manual");
   const [newTaskScheduledAt, setNewTaskScheduledAt] = useState("");
   const [selectedAccessMode, setSelectedAccessMode] = useState<TaskAccessMode>(() => lastProjectComposerPrefs().accessMode);
+  const [diffRefreshSeq, setDiffRefreshSeq] = useState(0);
   const [sourceInventory, setSourceInventory] = useState<SourceInventory | null>(null);
   const [memoryInterview, setMemoryInterview] = useState<MemoryInterview | null>(null);
   const [memoryStage, setMemoryStage] = useState<MemoryStage>("idle");
@@ -3078,6 +3079,11 @@ export function App(): ReactElement {
       // Desk events are leader events too: status notices from Manager tool
       // calls (e.g. set_supervisor_mode) change project/task state that only a
       // workspace read surfaces in the sidebar and floor toggles.
+      if (event.taskId === selectedTaskIdRef.current) {
+        if ((event.kind === "tool" && (event.status === "completed" || event.status === "error")) || event.kind === "status" || event.kind === "delivery-review") {
+          setDiffRefreshSeq((seq) => seq + 1);
+        }
+      }
       if (isLeaderEvent && ["status", "task-renamed", "task-deleted", "permission", "permission-replied", "question", "question-replied", "delivery-review", "error"].includes(event.kind)) {
         void refreshWorkspace();
       }
@@ -3107,6 +3113,7 @@ export function App(): ReactElement {
         if (event.agentRun.lane === "pair") pairRunIdsRef.current.add(event.agentRun.id);
         if (event.taskId === selectedTaskId) {
           setAgentRuns((current) => upsertAgentRun(current, event.agentRun));
+          setDiffRefreshSeq((seq) => seq + 1);
           if (event.agentRun.lane === "side"
             && startingSideChat?.taskId === event.taskId
             && hiddenSideChatLaunchTaskRef.current !== event.taskId) {
@@ -3905,7 +3912,21 @@ export function App(): ReactElement {
           <Composer
             projectName={activeProject?.name ?? null}
             branch={composerTask?.branchName ?? activeProject?.branch ?? null}
-            commit={composerTask ? (composerTask.baseHead || null) : (activeProject?.head ?? null)}
+            commit={composerTask ? (composerTask.diffLedger?.tipHead ?? composerTask.baseHead ?? null) : (activeProject?.head ?? null)}
+            initialDiffSummary={composerTask?.diffLedger && composerTask.worktreePath ? {
+              repoId: composerTask.repoId,
+              cwd: composerTask.worktreePath,
+              changed: composerTask.diffLedger.changed,
+              untracked: composerTask.diffLedger.untracked,
+              additions: composerTask.diffLedger.additions,
+              deletions: composerTask.diffLedger.deletions,
+              dirty: composerTask.diffLedger.dirty ?? false,
+              frozen: composerTask.status === "accepted" || composerTask.status === "abandoned",
+              capturedAt: composerTask.diffLedger.capturedAt,
+              baseHead: composerTask.diffLedger.baseHead,
+              tipHead: composerTask.diffLedger.tipHead,
+            } : null}
+            diffRefreshKey={`${diffRefreshSeq}:${Boolean(selectedTaskBusy)}`}
             hasCommit={activeProject?.hasCommit}
             onOpenCommitHistory={() => setCommitHistoryOpen(true)}
             repoId={activeProject?.repoId ?? null}

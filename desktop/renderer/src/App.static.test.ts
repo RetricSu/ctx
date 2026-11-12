@@ -816,8 +816,14 @@ test("composer context bar shows a worktree diff summary that opens the changes 
   assert.match(appSource, /<CommitHistoryDialog/);
   assert.match(appSource, /setCommitHistoryOpen\(true\)/);
   assert.match(diffHookSource, /api\.listWorktreeDiffSummary/);
+  assert.match(diffHookSource, /createSingleFlight/);
   assert.doesNotMatch(diffHookSource, /setInterval|POLL_MS|setTimeout/);
+  assert.match(composerSource, /diffSummary\?\.tipHead \?\? props\.commit/);
+  assert.match(composerSource, /is-loading/);
+  assert.match(composerSource, /is-refreshing/);
   assert.match(appSource, /repoId=\{activeProject\?\.repoId \?\? null\}/);
+  assert.match(appSource, /initialDiffSummary=/);
+  assert.match(appSource, /diffRefreshKey=/);
   assert.match(appSource, /onOpenFileTree=\{openWorktreeReview\}/);
   assert.match(appSource, /setChangesReviewOpen\(true\)/);
   assert.match(appSource, /variant="review"/);

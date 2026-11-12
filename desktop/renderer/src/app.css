@@ -4045,6 +4045,20 @@ button.composer-diff {
   color: var(--warning);
 }
 
+.composer-diff.is-loading {
+  color: var(--text-faint);
+  cursor: default;
+}
+
+.composer-diff.is-refreshing {
+  opacity: 0.75;
+}
+
+.composer-diff-spinner {
+  flex-shrink: 0;
+  color: var(--text-faint);
+}
+
 .composer-diff:hover:not(:disabled) {
   color: var(--text-primary);
 }
