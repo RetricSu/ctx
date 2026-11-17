@@ -709,6 +709,9 @@ function DeliveryControl(props: {
           {residualBlockers.map((blocker) => <li key={blocker}>{blocker}</li>)}
         </ul>
       ) : null}
+      {!hasMerge && props.task.placement !== "primary" && !props.acceptingDelivery ? (
+        <p className="agent-control-warning"><TriangleAlert size={14} />Accepting keeps changes on the task branch. Configure merge in the project's Acceptance check to update the primary checkout.</p>
+      ) : null}
       <div className="agent-control-finish">
         <button className="button-primary" type="button" onClick={props.onFinish} disabled={props.busy || !props.canResolve || !props.review.canAccept}>
           {primaryLabel}

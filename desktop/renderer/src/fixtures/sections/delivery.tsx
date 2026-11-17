@@ -126,6 +126,7 @@ export const section: FixtureSection = {
   files: ["WorkflowRail.tsx"],
   fixtures: [
     { id: "no-check", title: "No check", note: "empty state", render: () => <DeliveryPanel status="delivery_review" review={makeReview(noCheck)} /> },
+    { id: "no-check-dark", title: "No check · dark", theme: "dark", note: "merge reminder before accepting an isolated task", render: () => <DeliveryPanel status="delivery_review" review={makeReview(noCheck)} /> },
     { id: "check-passed", title: "Check passed", render: () => <DeliveryPanel status="delivery_review" review={makeReview(passedCheck, { changedFiles: changedFiles.slice(0, 3) })} /> },
     { id: "check-failed", title: "Check failed", render: () => <DeliveryPanel status="delivery_review" review={failedReview} /> },
     { id: "runs-on-accept", title: "Runs on accept", note: "check not run yet", render: () => <DeliveryPanel status="delivery_review" review={makeReview(pendingCheck, { changedFiles: changedFiles.slice(0, 2) })} /> },

@@ -1,5 +1,6 @@
 import { MessagesSquare } from "lucide-react";
 import { NotificationToast } from "../../components/Notification.js";
+import { AcceptanceMergeSetupNotice } from "../../components/AcceptanceMergeSetupNotice.js";
 import type { FixtureSection } from "../types.js";
 import { noop } from "../shared.js";
 
@@ -9,6 +10,29 @@ export const section: FixtureSection = {
   component: "NotificationToast",
   files: ["Notification.tsx"],
   fixtures: [
+    {
+      id: "merge-setup-light",
+      title: "First acceptance · light",
+      note: "merge is not configured; persistent setup prompt",
+      frame: "toast",
+      render: () => (
+        <div className="notification-center">
+          <AcceptanceMergeSetupNotice projectName="New project" onConfigure={noop} onDismiss={noop} />
+        </div>
+      ),
+    },
+    {
+      id: "merge-setup-dark",
+      title: "First acceptance · dark",
+      note: "merge is not configured; persistent setup prompt",
+      frame: "toast",
+      theme: "dark",
+      render: () => (
+        <div className="notification-center">
+          <AcceptanceMergeSetupNotice projectName="New project" onConfigure={noop} onDismiss={noop} />
+        </div>
+      ),
+    },
     {
       id: "check-failed",
       title: "Check failed",

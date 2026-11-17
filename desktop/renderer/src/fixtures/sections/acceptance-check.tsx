@@ -6,8 +6,21 @@ export const section: FixtureSection = {
   id: "acceptance-check",
   title: "Acceptance check",
   component: "AcceptanceCheckDialog",
-  files: ["AcceptanceCheckDialog.tsx", "app.css"],
+  files: ["AcceptanceCheckDialog.tsx", "app.css", "fixtures.css"],
   fixtures: [
+    {
+      id: "accept-only",
+      title: "New project · accept only",
+      note: "settings opened from the first acceptance reminder",
+      width: 720,
+      render: () => (
+        <AcceptanceCheckDialog
+          project={{ ...sidebarProject, acceptCheck: "" }}
+          onClose={() => undefined}
+          onSave={() => undefined}
+        />
+      ),
+    },
     {
       id: "merge",
       title: "Merge commit preset",
