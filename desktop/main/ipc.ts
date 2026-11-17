@@ -83,6 +83,8 @@ import {
   type AppSettings,
 } from "../shared/ipc.js";
 import { parseWorkspaceRelativePath } from "./workspace-view.js";
+import { markdownDestination, type MarkdownResourceInput } from "../shared/markdown-resources.js";
+import { readMarkdownImage, resolveMarkdownFile } from "./markdown-resources.js";
 import { inspectTrayPreview } from "./tray-preview.js";
 import { ProjectService } from "./project-service.js";
 import { AgentService } from "./agent-service.js";
@@ -109,6 +111,28 @@ export function registerDesktopIpc(
   options: DesktopIpcOptions = {},
 ): () => void {
   const trayEvents = new Map<string, Promise<RunEventRecord[]>>();
+  const markdownWorkspace = async (taskId: string | null): Promise<string> => {
+    if (!taskId) throw new Error("A task is required for local Markdown files.");
+    if (isDeskTaskId(taskId)) return projectService.getRepositoryRoot(taskId.slice("desk:".length));
+    return (await projectService.getTask(taskId)).worktreePath;
+  };
+  ipcMain.handle(DESKTOP_IPC.readMarkdownImage, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertMarkdownResourceInput(input);
+    return readMarkdownImage(await markdownWorkspace(parsed.taskId), parsed.destination);
+  });
+  ipcMain.handle(DESKTOP_IPC.openMarkdownLink, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertMarkdownResourceInput(input);
+    const target = markdownDestination(parsed.destination);
+    if (target?.kind === "external") {
+      await shell.openExternal(target.value);
+    } else if (target?.kind === "local") {
+      shell.showItemInFolder(await resolveMarkdownFile(await markdownWorkspace(parsed.taskId), target.value));
+    } else {
+      throw new Error("Unsupported Markdown link.");
+    }
+  });
   let trayCachedTask: string | null = null;
   const traySelections = new Map<number, string | null>();
   const taskSubscriptions = new WeakMap<Electron.WebContents, { subscriptionId: string; encoder: TaskEventEncoder }>();
@@ -2092,6 +2116,15 @@ function assertListCommitHistoryInput(value: unknown): ListCommitHistoryInput {
     ...(taskId ? { taskId } : {}),
     ...(limit !== undefined ? { limit } : {}),
   };
+}
+
+function assertMarkdownResourceInput(value: unknown): MarkdownResourceInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error("Markdown input must be an object.");
+  const input = value as Record<string, unknown>;
+  assertString(input.destination, "destination");
+  if (input.destination.length > 16_384) throw new Error("Markdown destination is too long.");
+  if (input.taskId !== null) assertString(input.taskId, "taskId");
+  return { taskId: input.taskId as string | null, destination: input.destination };
 }
 
 function assertPreviewProjectFileInput(value: unknown): PreviewProjectFileInput {

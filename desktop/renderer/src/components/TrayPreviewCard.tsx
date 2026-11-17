@@ -1,3 +1,4 @@
+import { MarkdownTaskContext } from "./MarkdownResources.js";
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
 import { Bell, ChevronLeft, ExternalLink } from "lucide-react";
@@ -292,7 +293,7 @@ export function TrayPreviewCard(props: {
         {messages.length === 0 ? (
           <p className="tray-card-placeholder">No chat yet.</p>
         ) : visibleMessages.map((message) => (
-          <TrayMessage key={message.id} message={message} agent={agent} />
+          <MarkdownTaskContext value={task.id} key={message.id}><TrayMessage message={message} agent={agent} /></MarkdownTaskContext>
         ))}
       </div>
       {!following ? <button className="button-quiet tray-jump-latest" type="button" onClick={() => {

@@ -20,7 +20,7 @@ export function rendererContentSecurityPolicy(development: boolean): string {
     "style-src-elem 'self' 'unsafe-inline'",
     // Pasted images use short-lived blob URLs in the renderer. Without blob:
     // Chromium shows the attachment shell but refuses to decode the preview.
-    "img-src 'self' data: blob:",
+    "img-src 'self' data: blob: https: http:",
     "media-src 'self' blob:",
     "font-src 'self' data:",
     connectSource,

@@ -621,6 +621,31 @@ test("MarkdownMessage renders markdown blocks and code blocks to markup", () => 
   assert.match(markup, /<blockquote>Quote block<\/blockquote>/);
 });
 
+test("Markdown parses images and links with spaced paths, titles, formatting and balanced parentheses", () => {
+  assert.deepEqual(parseMarkdownInline('![联系卡一](</Users/test/Application Support/contact (1).png> "预览")'), [
+    { type: "image", destination: "/Users/test/Application Support/contact (1).png", title: "预览", alt: "联系卡一" },
+  ]);
+  assert.deepEqual(parseMarkdownInline("[**销售话术**与常见问答](docs/sales-copy-and-faq.md)"), [
+    { type: "link", destination: "docs/sales-copy-and-faq.md", children: [
+      { type: "strong", children: [{ type: "text", value: "销售话术" }] }, { type: "text", value: "与常见问答" },
+    ] },
+  ]);
+  assert.deepEqual(parseMarkdownInline("![plot](images/plot(2).png)"), [{ type: "image", destination: "images/plot(2).png", alt: "plot" }]);
+  assert.deepEqual(parseMarkdownInline("`![literal](a.png)`"), [{ type: "code", value: "![literal](a.png)" }]);
+  assert.equal(parseMarkdownInline("\\![literal](a.png)")[0]?.type, "text");
+  assert.deepEqual(parseMarkdownInline("![unfinished](<image.png)"), [{ type: "text", value: "![unfinished](<image.png)" }]);
+});
+
+test("Markdown links and images render semantic elements while unsafe URLs and HTML stay inert", () => {
+  const markup = renderToStaticMarkup(createElement(MarkdownMessage, { text: '[销售话术](docs/sales-copy-and-faq.md) ![diagram](https://example.com/a.png "Preview") [unsafe](javascript:alert(1)) <script>alert(1)</script>' }));
+  assert.match(markup, /<a href="docs\/sales-copy-and-faq.md"/);
+  assert.match(markup, /<img src="https:\/\/example.com\/a.png" alt="diagram"/);
+  assert.doesNotMatch(markup, /href="javascript:|<script>/);
+  assert.match(markup, /&lt;script&gt;/);
+  const unsafeImage = renderToStaticMarkup(createElement(MarkdownMessage, { text: '![unsafe](data:text/html;base64,aGVsbG8=)' }));
+  assert.doesNotMatch(unsafeImage, /<img/);
+});
+
 test("MarkdownCodeBlock renders language, value, and copy button", () => {
   const markup = renderToStaticMarkup(
     createElement(MarkdownCodeBlock, {

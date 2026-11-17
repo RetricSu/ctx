@@ -1,4 +1,5 @@
 import type { ManagerFollowup, UpdateManagerFollowupInput } from "../shared/manager-followups.js";
+import type { MarkdownResourceInput } from "../shared/markdown-resources.js";
 import { contextBridge, ipcRenderer } from "electron";
 import { TaskEventReceiver, type TaskEventEnvelope } from "../shared/task-event-transport.js";
 import {
@@ -192,6 +193,8 @@ const api: DesktopApi = Object.freeze({
   inspectAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.inspectAgentRunConversation, runId),
   revealAgentRunConversation: (runId: string) => ipcRenderer.invoke(DESKTOP_IPC.revealAgentRunConversation, runId),
   readImageAttachment: (storageId: string) => ipcRenderer.invoke(DESKTOP_IPC.readImageAttachment, storageId),
+  readMarkdownImage: (input: MarkdownResourceInput) => ipcRenderer.invoke(DESKTOP_IPC.readMarkdownImage, input),
+  openMarkdownLink: (input: MarkdownResourceInput) => ipcRenderer.invoke(DESKTOP_IPC.openMarkdownLink, input),
   startPairWatch: (input: StartPairWatchInput) => ipcRenderer.invoke(DESKTOP_IPC.startPairWatch, input),
   startSideChat: (input: StartSideChatInput) => ipcRenderer.invoke(DESKTOP_IPC.startSideChat, input),
   resumeSideChat: (input: ResumeSideChatInput) => ipcRenderer.invoke(DESKTOP_IPC.resumeSideChat, input),

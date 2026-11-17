@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import React, { useRef } from "react";
 import type { ReactElement } from "react";
 import { X } from "lucide-react";
 

@@ -6,6 +6,16 @@ import test from "node:test";
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "main", "ipc.ts"), "utf8");
 const preloadSource = readFileSync(path.join(process.cwd(), "desktop", "preload", "index.ts"), "utf8");
 
+test("Markdown resource IPC validates the sender and input before scoped file access or opening links", () => {
+  for (const endpoint of ["readMarkdownImage", "openMarkdownLink"]) {
+    const handler = ipcSource.slice(ipcSource.indexOf(`ipcMain.handle(DESKTOP_IPC.${endpoint},`));
+    assert.match(handler, /input: unknown\) => \{\s*assertTrustedSender\(event\);\s*const parsed = assertMarkdownResourceInput\(input\);/);
+    assert.match(preloadSource, new RegExp(`ipcRenderer\\.invoke\\(DESKTOP_IPC\\.${endpoint}, input\\)`));
+  }
+  assert.match(ipcSource, /readMarkdownImage\(await markdownWorkspace\(parsed\.taskId\), parsed\.destination\)/);
+  assert.match(ipcSource, /showItemInFolder\(await resolveMarkdownFile\(await markdownWorkspace\(parsed\.taskId\), target\.value\)\)/);
+});
+
 test("task text stream activation validates the sender and history waits for its live subscription", () => {
   assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.subscribeTaskEvents,[\s\S]*?assertTrustedSender\(event\);\s*assertString\(subscriptionId, "subscriptionId"\)/);
   assert.match(ipcSource, /subscriptionId\.length > 128/);

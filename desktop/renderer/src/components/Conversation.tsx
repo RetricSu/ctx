@@ -33,6 +33,7 @@ import {
 import { isTransportFailure as isTransportFailureShared } from "../../../shared/transport.js";
 import type { MessageTiming } from "../task-timeline.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
+import { MarkdownImage, MarkdownLink } from "./MarkdownResources.js";
 import {
   parseMarkdownBlocks,
   parseMarkdownInline,
@@ -922,6 +923,8 @@ function renderInline(text: string): ReactNode {
 function inlineNode(token: MarkdownInline): ReactNode {
   if (token.type === "text") return token.value;
   if (token.type === "code") return <code>{token.value}</code>;
+  if (token.type === "image") return <MarkdownImage destination={token.destination} alt={token.alt} title={token.title} />;
+  if (token.type === "link") return <MarkdownLink destination={token.destination} title={token.title}>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</MarkdownLink>;
   if (token.type === "strong") return <strong>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</strong>;
   return <em>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</em>;
 }

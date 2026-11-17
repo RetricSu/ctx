@@ -20,7 +20,7 @@ test("production CSP permits terminal style elements but blocks inline scripts a
   assert.ok(directives.includes("script-src 'self'"));
   assert.match(policy, /font-src 'self' data:/);
   assert.match(policy, /media-src 'self' blob:/);
-  assert.match(policy, /img-src 'self' data: blob:/);
+  assert.ok(directives.includes("img-src 'self' data: blob: https: http:"));
   assert.doesNotMatch(policy, /unsafe-eval/);
   assert.doesNotMatch(policy, /localhost/);
   assert.doesNotMatch(policy, /127\.0\.0\.1/);

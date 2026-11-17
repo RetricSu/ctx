@@ -5,6 +5,8 @@ import { deliveryCheckFeedback } from "../../delivery-check.js";
 import { AgentSharedText, FollowupDelivered, ManagerInterventionNotice, MarkdownMessage, ReconnectNotice, TaskStartNotice, ThreadMessage, ToolEvent } from "../../components/Conversation.js";
 import { directForwardMessage } from "../../direct-forward.js";
 import { TodoInitialMessage } from "../../components/TodoInitialMessage.js";
+import { MarkdownTaskContext } from "../../components/MarkdownResources.js";
+import markdownImageUrl from "../../assets/ctx-horizontal-logo.png?inline";
 import type { FixtureSection } from "../types.js";
 import { now, runtimeTarget, noop, noopAsyncVoid } from "../shared.js";
 
@@ -16,6 +18,37 @@ const markdownTableCopy = [
   "| inspect_usage 只读工具 | squad / `squad_fda5b4d120` | auto | isolated |",
   "| show_text 对话内预览文本 | squad / `squad_fda5b4d120` | auto | isolated |",
 ].join("\n");
+
+function MarkdownResourcesFixture(): ReactElement {
+  const [ready, setReady] = useState(false);
+  const [opened, setOpened] = useState("");
+  useLayoutEffect(() => {
+    const previous = window.ctxDesktop;
+    window.ctxDesktop = {
+      ...previous,
+      readMarkdownImage: async ({ destination }) => {
+        if (destination.includes("missing")) throw new Error("File missing");
+        const data = Uint8Array.from(atob(markdownImageUrl.split(",")[1]!), (char) => char.charCodeAt(0));
+        return { name: "contact card.png", mimeType: "image/png", data };
+      },
+      openMarkdownLink: async ({ destination }) => { setOpened(destination); },
+    } as NonNullable<typeof window.ctxDesktop>;
+    setReady(true);
+    return () => {
+      if (previous) window.ctxDesktop = previous;
+      else delete window.ctxDesktop;
+    };
+  }, []);
+  return <MarkdownTaskContext value="task-markdown-fixture">
+    <section className="thread" aria-label="Markdown images and links" style={{ minHeight: 1120 }}>
+      {ready ? <>
+        <ThreadMessage role="user"><MarkdownMessage text="[销售话术与常见问答](docs/sales-copy-and-faq.md)" /></ThreadMessage>
+        <ThreadMessage role="assistant"><MarkdownMessage text={'本地图片（路径含空格）：\n\n![联系卡一](</Users/example/Application Support/task/contact card.png> "联系卡预览")\n\n相对图片：![联系卡二](dist/contact-card.png)\n\n[销售话术与常见问答](docs/sales-copy-and-faq.md) · [产品网站](https://example.com)\n\n![缺失的图片](missing.png)\n\n代码保持原文：`![示例](image.png)`'} /></ThreadMessage>
+      </> : null}
+      {opened ? <p role="status">Opened: {opened}</p> : null}
+    </section>
+  </MarkdownTaskContext>;
+}
 
 function TodoMessageFixture(props: { editing?: boolean; dark?: boolean; failSave?: boolean }): ReactElement {
   const [message, setMessage] = useState("Design and implement the new desktop layout.\n\nKeep the sidebar compact and check both light and dark themes.");
@@ -466,6 +499,20 @@ export const section: FixtureSection = {
           </div>
         </section>
       ),
+    },
+    {
+      id: "markdown-images-links",
+      title: "Markdown images and links",
+      note: "local paths with spaces, relative files, clickable previews and missing image fallback",
+      width: 720,
+      render: () => <MarkdownResourcesFixture />,
+    },
+    {
+      id: "markdown-images-links-dark",
+      title: "Markdown images and links · dark",
+      width: 720,
+      theme: "dark",
+      render: () => <MarkdownResourcesFixture />,
     },
     {
       id: "markdown-table",

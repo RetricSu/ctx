@@ -1,3 +1,4 @@
+import { MarkdownTaskContext } from "./MarkdownResources.js";
 import type { CSSProperties, ReactElement, Ref } from "react";
 import type { AgentDefinition, AgentRun, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
 import { isAgentRunInProgress } from "../../../shared/ipc.js";
@@ -265,6 +266,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
   };
 
   return (
+    <MarkdownTaskContext value={run?.taskId ?? null}>
     <section
       className={props.agentColor ? "thread floor-desk-thread has-leader-accent" : "thread floor-desk-thread"}
       style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
@@ -291,6 +293,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
         ) : null}
       </div>
     </section>
+    </MarkdownTaskContext>
   );
 }
 
