@@ -1,5 +1,8 @@
 import { managerVoiceMessage } from "./manager-voice.js";
 import { ManagerFollowups } from "./components/ManagerFollowups.js";
+import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
+import { AcceptanceMergeSetupNotice } from "./components/AcceptanceMergeSetupNotice.js";
+import { projectsNeedingMergeSetup } from "./acceptance-merge-setup.js";
 import type { ManagerFollowup } from "../../shared/manager-followups.js";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
@@ -331,6 +334,9 @@ export function App(): ReactElement {
   const [notice, setNotice] = useState<string | null>(null);
   const [questionNotice, setQuestionNotice] = useState<TaskQuestionNotice | null>(null);
   const [acceptanceFailure, setAcceptanceFailure] = useState<AcceptanceFailureNotice | null>(null);
+  const [mergeSetupRepoIds, setMergeSetupRepoIds] = useState<string[]>([]);
+  const [mergeSetupSettingsRepoId, setMergeSetupSettingsRepoId] = useState<string | null>(null);
+  const lastWorkspaceTasksRef = useRef<TaskRecord[] | null>(null);
   const [verifyBlocker, setVerifyBlocker] = useState<{ dependencyId: string; claimId: string } | null>(null);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [taskSearchOpen, setTaskSearchOpen] = useState(false);
@@ -510,6 +516,7 @@ export function App(): ReactElement {
   } = useSpeechPlayback(reportVoiceError);
 
   const activeProject = projects.find((project) => project.repoId === activeRepoId) ?? null;
+  const mergeSetupProject = projects.find((project) => mergeSetupRepoIds.includes(project.repoId)) ?? null;
   const inboxProject = projects.find((project) => isInboxProject(project)) ?? null;
   const selectedTask = tasks.find((task) => task.id === selectedTaskId) ?? null;
   useEffect(() => {
@@ -742,6 +749,9 @@ export function App(): ReactElement {
       api.getAgentPreferences(),
     ]);
     if (requestId !== workspaceRequestRef.current) return;
+    const mergeSetup = projectsNeedingMergeSetup(lastWorkspaceTasksRef.current, nextTasks, nextProjects);
+    lastWorkspaceTasksRef.current = nextTasks;
+    setMergeSetupRepoIds((current) => [...new Set([...current, ...mergeSetup])]);
     setProjects((current) => mergeSidebarProjects(current, nextProjects));
     setTasks(nextTasks);
     setAgents(nextAgents);
@@ -1082,6 +1092,7 @@ export function App(): ReactElement {
     try {
       const updated = await api.updateProjectAcceptCheck({ repoId, acceptCheck, acceptCheckTimeoutMs });
       setProjects((current) => current.map((project) => project.repoId === repoId ? updated : project));
+      setMergeSetupRepoIds((current) => current.filter((id) => id !== repoId));
       setNotice(acceptCheck.trim() ? "Acceptance check saved. It runs when you accept delivery." : "Acceptance check disabled.");
     } catch (error) {
       setNotice(errorMessage(error));
@@ -3791,6 +3802,11 @@ export function App(): ReactElement {
           </div>
         )}
 
+        <AcceptanceCheckDialog
+          project={projects.find((project) => project.repoId === mergeSetupSettingsRepoId) ?? null}
+          onClose={() => setMergeSetupSettingsRepoId(null)}
+          onSave={updateAcceptCheck}
+        />
         <div className="notification-center" aria-label="Notifications">
           {acceptanceFailure ? (
             <NotificationToast
@@ -3823,6 +3839,14 @@ export function App(): ReactElement {
             />
           ) : notice ? (
             <NotificationToast message={notice} onDismiss={() => setNotice(null)} />
+          ) : null}
+
+          {mergeSetupProject ? (
+            <AcceptanceMergeSetupNotice
+              projectName={mergeSetupProject.name}
+              onDismiss={() => setMergeSetupRepoIds((current) => current.filter((id) => id !== mergeSetupProject.repoId))}
+              onConfigure={() => setMergeSetupSettingsRepoId(mergeSetupProject.repoId)}
+            />
           ) : null}
 
           {verifyBlocker ? (
