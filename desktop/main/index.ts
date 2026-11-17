@@ -337,6 +337,7 @@ app.whenReady().then(async () => {
   agentService = new AgentService(stateStore);
   projectService = new ProjectService({
     stateRoot,
+    withWorkspaceTeardown: (cwd, remove) => terminalService ? terminalService.withWorkspaceTeardown(cwd, remove) : remove(),
     store: stateStore,
     candidateGenerator: new RuntimeCandidateGenerator((target) => runtimeRegistry.createService(target)),
     mergeAndAcceptScriptPath: app.isPackaged

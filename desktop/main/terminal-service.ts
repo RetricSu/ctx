@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, statSync } from "node:fs";
+import { chmodSync, existsSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
 import path from "node:path";
@@ -50,7 +50,12 @@ export class TerminalService {
     outputChars: number;
     sequence: number;
     exitCode?: number;
+    exitOrder?: number;
+    stopping?: Promise<void>;
   }>();
+  private exitOrder = 0;
+  private teardownQueue = Promise.resolve();
+  private readonly removingWorkspaces = new Map<string, number>();
   private readonly activeSessions = new Map<number, string>();
 
   constructor(
@@ -69,6 +74,9 @@ export class TerminalService {
     const cols = input.cols ?? DEFAULT_COLS;
     const rows = input.rows ?? DEFAULT_ROWS;
     assertTerminalSize(cols, rows);
+    if ([...this.removingWorkspaces.keys()].some((root) => containsWorkspace(root, input.cwd))) {
+      throw new Error("This terminal workspace is being removed.");
+    }
 
     for (const [sessionId, session] of this.sessions) {
       if (
@@ -77,6 +85,7 @@ export class TerminalService {
         && session.taskId === (input.taskId ?? null)
         && session.cwd === input.cwd
       ) {
+        if (session.stopping) throw new Error("Terminal session is being stopped.");
         if (session.exitCode === undefined) session.pty.resize(cols, rows);
         this.activeSessions.set(input.webContentsId, sessionId);
         return {
@@ -89,14 +98,18 @@ export class TerminalService {
     // Finished shells can be reclaimed safely; never evict running commands.
     const windowSessions = [...this.sessions].filter(([, session]) => session.webContentsId === input.webContentsId);
     if (windowSessions.length >= MAX_SESSIONS_PER_WINDOW) {
-      for (const [sessionId, session] of windowSessions) {
-        if (session.exitCode !== undefined) await this.stop(sessionId);
-      }
+      const oldest = windowSessions.filter(([, session]) => session.exitCode !== undefined)
+        .sort((a, b) => a[1].exitOrder! - b[1].exitOrder!)[0];
+      if (oldest) await this.stop(oldest[0]);
     }
+
     if ([...this.sessions.values()].filter((session) => session.webContentsId === input.webContentsId).length >= MAX_SESSIONS_PER_WINDOW) {
       throw new Error("最多保留 16 个终端会话，请先在不再使用的终端中执行 exit 释放会话。");
     }
 
+    if ([...this.removingWorkspaces.keys()].some((root) => containsWorkspace(root, input.cwd))) {
+      throw new Error("This terminal workspace is being removed.");
+    }
     const shell = this.shellPath;
     const pty = loadPtySpawn()(shell, shellLaunchArgs(shell), {
       name: "xterm-256color",
@@ -150,8 +163,10 @@ export class TerminalService {
       const session = this.sessions.get(sessionId);
       if (!session) return;
       session.exitCode = exitCode;
+      session.exitOrder = ++this.exitOrder;
+      session.sequence += 1;
       if (this.activeSessions.get(input.webContentsId) === sessionId) {
-        this.emit(input.webContentsId, { kind: "exit", sessionId, exitCode });
+        this.emit(input.webContentsId, { kind: "exit", sessionId, exitCode, sequence: session.sequence });
       }
     });
 
@@ -192,14 +207,41 @@ export class TerminalService {
     if (webContentsId !== undefined && session.webContentsId !== webContentsId) {
       throw new Error("Terminal session is not running.");
     }
-    this.sessions.delete(sessionId);
+    if (session.stopping) return session.stopping;
     if (this.activeSessions.get(session.webContentsId) === sessionId) this.activeSessions.delete(session.webContentsId);
-    if (session.exitCode === undefined) await killPty(session.pty);
+    const stopping = session.exitCode === undefined ? killPty(session.pty) : Promise.resolve();
+    session.stopping = stopping;
+    try {
+      await stopping;
+      this.sessions.delete(sessionId);
+    } catch (error) {
+      delete session.stopping;
+      throw error;
+    }
   }
 
-  async stopMatching(input: { repoId?: string; taskId?: string; webContentsId?: number }): Promise<void> {
+  async withWorkspaceTeardown(cwd: string, remove: () => Promise<void>): Promise<void> {
+    const root = canonicalWorkspace(cwd);
+    this.removingWorkspaces.set(root, (this.removingWorkspaces.get(root) ?? 0) + 1);
+    const run = async () => {
+      await this.stopMatching({ cwd: root });
+      await remove();
+    };
+    const work = this.teardownQueue.then(run, run);
+    this.teardownQueue = work.catch(() => undefined);
+    try {
+      await work;
+    } finally {
+      const count = this.removingWorkspaces.get(root)! - 1;
+      if (count) this.removingWorkspaces.set(root, count);
+      else this.removingWorkspaces.delete(root);
+    }
+  }
+
+  async stopMatching(input: { repoId?: string; taskId?: string; webContentsId?: number; cwd?: string }): Promise<void> {
     await Promise.all([...this.sessions].filter(([, session]) =>
-      (input.repoId === undefined || session.repoId === input.repoId)
+      (input.cwd === undefined || containsWorkspace(input.cwd, session.cwd))
+      && (input.repoId === undefined || session.repoId === input.repoId)
       && (input.taskId === undefined || session.taskId === input.taskId)
       && (input.webContentsId === undefined || session.webContentsId === input.webContentsId)
     ).map(([sessionId]) => this.stop(sessionId)));
@@ -211,7 +253,7 @@ export class TerminalService {
 
   private requireOwnedSession(sessionId: string, webContentsId: number) {
     const session = this.sessions.get(sessionId);
-    if (!session || session.webContentsId !== webContentsId || session.exitCode !== undefined) {
+    if (!session || session.webContentsId !== webContentsId || session.exitCode !== undefined || session.stopping) {
       throw new Error("Terminal session is not running.");
     }
     return session;
@@ -287,28 +329,38 @@ function ensureSpawnHelperExecutable(ptyRoot: string): void {
 }
 
 async function killPty(pty: PtyProcess): Promise<void> {
-  await new Promise<void>((resolve) => {
+  await new Promise<void>((resolve, reject) => {
     let settled = false;
-    const finish = () => {
+    let exitListener: { dispose(): void } | undefined;
+    const finish = (error?: Error) => {
       if (settled) return;
       settled = true;
-      clearTimeout(timer);
-      resolve();
+      clearTimeout(killTimer);
+      clearTimeout(failureTimer);
+      exitListener?.dispose();
+      if (error) reject(error);
+      else resolve();
     };
-    const timer = setTimeout(() => {
-      try {
-        pty.kill("SIGKILL");
-      } catch (error) {
-        if (!(error instanceof Error)) throw error;
-      }
-      finish();
+    const killTimer = setTimeout(() => {
+      try { pty.kill("SIGKILL"); }
+      catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
     }, STOP_GRACE_MS);
+    // A directory must not be deleted when process termination is unconfirmed.
+    const failureTimer = setTimeout(() => finish(new Error("Terminal did not exit; workspace removal was cancelled.")), 5_000);
     try {
-      pty.onExit(() => finish());
+      exitListener = pty.onExit(() => finish());
       pty.kill("SIGTERM");
     } catch (error) {
-      if (!(error instanceof Error)) throw error;
-      finish();
+      finish(error instanceof Error ? error : new Error(String(error)));
     }
   });
+}
+
+function canonicalWorkspace(cwd: string): string {
+  try { return realpathSync(cwd); } catch { return path.resolve(cwd); }
+}
+
+function containsWorkspace(root: string, cwd: string): boolean {
+  const relative = path.relative(canonicalWorkspace(root), canonicalWorkspace(cwd));
+  return relative === "" || (!relative.startsWith(`..${path.sep}`) && relative !== ".." && !path.isAbsolute(relative));
 }

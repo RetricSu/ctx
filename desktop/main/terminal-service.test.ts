@@ -208,3 +208,39 @@ test("session limit refuses a new task without killing existing commands and cle
   assert.throws(() => service.write(other.sessionId, "x", 2), /not running/);
   await service.start({ webContentsId: 1, repoId: "repo", taskId: "overflow", cwd });
 });
+
+test("capacity reclaims only the oldest exited session and preserves other finished history", async (t) => {
+  const cwd = mkdtempSync(pathJoin());
+  const service = new TerminalService(() => undefined, "/bin/sh");
+  t.after(() => service.stopAll());
+  const sessions = [];
+  for (let i = 0; i < 16; i++) sessions.push(await service.start({ webContentsId: 1, repoId: "repo", taskId: String(i), cwd }));
+  // Exit in a different order from creation so reclamation follows exit age.
+  service.write(sessions[1]!.sessionId, "exit 0\n", 1);
+  await waitUntil(async () => (await service.start({ webContentsId: 1, repoId: "repo", taskId: "1", cwd })).exitCode === 0);
+  service.write(sessions[0]!.sessionId, "exit 0\n", 1);
+  await waitUntil(async () => (await service.start({ webContentsId: 1, repoId: "repo", taskId: "0", cwd })).exitCode === 0);
+  await service.start({ webContentsId: 1, repoId: "repo", taskId: "new", cwd });
+  const retained = await service.start({ webContentsId: 1, repoId: "repo", taskId: "0", cwd });
+  assert.equal(retained.sessionId, sessions[0]!.sessionId);
+  assert.equal(retained.exitCode, 0);
+  const replaced = await service.start({ webContentsId: 1, repoId: "repo", taskId: "1", cwd });
+  assert.notEqual(replaced.sessionId, sessions[1]!.sessionId);
+});
+
+test("workspace teardown serializes overlapping requests and recovers after removal fails", async () => {
+  const cwd = mkdtempSync(pathJoin());
+  const service = new TerminalService(() => undefined, "/bin/sh");
+  const order: string[] = [];
+  let release!: () => void;
+  const hold = new Promise<void>((resolve) => { release = resolve; });
+  const first = service.withWorkspaceTeardown(cwd, async () => { order.push("first"); await hold; throw new Error("remove failed"); });
+  const rejected = assert.rejects(first, /remove failed/);
+  const second = service.withWorkspaceTeardown(cwd, async () => { order.push("second"); });
+  await assert.rejects(service.start({ webContentsId: 1, repoId: "repo", cwd }), /being removed/);
+  release();
+  await Promise.all([rejected, second]);
+  assert.deepEqual(order, ["first", "second"]);
+  await service.start({ webContentsId: 1, repoId: "repo", cwd });
+  await service.stopAll();
+});

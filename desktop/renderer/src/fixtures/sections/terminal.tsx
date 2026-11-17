@@ -11,8 +11,9 @@ function TerminalPanelFixture(props: { open: boolean }): ReactElement {
     const previous = window.ctxDesktop;
     const listeners = new Set<(event: ProjectTerminalEvent) => void>();
     let input = "l";
+    let sequence = 0;
     const emit = (data: string) => listeners.forEach((listener) => listener({
-      kind: "data", sessionId: "terminal-fixture", data,
+      kind: "data", sessionId: "terminal-fixture", data, sequence: ++sequence,
     }));
     const prompt = () => {
       const hint = "ls".startsWith(input) ? "ls".slice(input.length) : "";
@@ -24,7 +25,7 @@ function TerminalPanelFixture(props: { open: boolean }): ReactElement {
           emit("Shell hint samples (typed prefix: l)\r\n\r\nANSI 90    $ l\x1b[90ms\x1b[0m\r\nANSI 244   $ l\x1b[38;5;244ms\x1b[0m\r\nDim        $ l\x1b[2ms\x1b[0m\r\nBold typed $ \x1b[1ml\x1b[0m\x1b[90ms\x1b[0m (bold input stays dark)\r\nPrompt     ~/ctx \ue0b0 master \ue0a0 (Nerd/Powerline glyphs)\r\n\r\nType, Backspace, or Right Arrow to accept:\r\n");
           prompt();
         }, 0);
-        return { sessionId: "terminal-fixture", cwd: "/Users/demo/ctx", shell: "/bin/zsh" };
+        return { sessionId: "terminal-fixture", cwd: "/Users/demo/ctx", shell: "/bin/zsh", output: "", sequence };
       },
       onTerminalEvent: (listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; },
       writeProjectTerminal: async ({ data }) => {

@@ -117,6 +117,7 @@ export async function removeInspectedWorktree(options: {
   snapshot: ProjectWorktreeSnapshot;
   worktreePath: string;
   force: boolean;
+  withWorkspaceTeardown?: (cwd: string, remove: () => Promise<void>) => Promise<void>;
 }): Promise<void> {
   const requested = await normalizePath(options.worktreePath);
   const target = options.snapshot.worktrees.find((worktree) => worktree.path === requested)
@@ -129,20 +130,24 @@ export async function removeInspectedWorktree(options: {
     throw new Error(target.reason || "This worktree is still in use.");
   }
 
-  const exists = await pathExists(target.path);
-  if (!exists || target.kind === "prunable") {
-    await git(options.repoRoot, ["worktree", "prune"]).catch(() => "");
-    return;
-  }
+  const remove = async () => {
+    const exists = await pathExists(target.path);
+    if (!exists || target.kind === "prunable") {
+      await git(options.repoRoot, ["worktree", "prune"]).catch(() => "");
+      return;
+    }
 
-  const args = ["worktree", "remove"];
-  if (options.force || target.dirty) args.push("--force");
-  args.push(target.path);
-  await git(options.repoRoot, args);
-  await git(options.repoRoot, ["worktree", "prune"]).catch(() => "");
-  if (target.branch && target.aheadCount === 0 && (target.kind === "merged" || target.kind === "stale")) {
-    await git(options.repoRoot, ["branch", "-d", target.branch]).catch(() => "");
-  }
+    const args = ["worktree", "remove"];
+    if (options.force || target.dirty) args.push("--force");
+    args.push(target.path);
+    await git(options.repoRoot, args);
+    await git(options.repoRoot, ["worktree", "prune"]).catch(() => "");
+    if (target.branch && target.aheadCount === 0 && (target.kind === "merged" || target.kind === "stale")) {
+      await git(options.repoRoot, ["branch", "-d", target.branch]).catch(() => "");
+    }
+  };
+  if (options.withWorkspaceTeardown) await options.withWorkspaceTeardown(target.path, remove);
+  else await remove();
 }
 
 export function bulkRemovableWorktrees(snapshot: ProjectWorktreeSnapshot): ProjectWorktree[] {

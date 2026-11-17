@@ -4,7 +4,8 @@ import { LoaderCircle, RotateCcw, SquareTerminal, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import type { ProjectTerminalEvent, ProjectTerminalSession } from "../../../shared/ipc.js";
+import type { ProjectTerminalSession } from "../../../shared/ipc.js";
+import { TerminalAttachment } from "../terminal-attachment.js";
 import { TERMINAL_FONT_FAMILY } from "../terminal-font.js";
 
 interface ProjectTerminalProps {
@@ -24,10 +25,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   const fitAddonRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<ProjectTerminalSession | null>(null);
   const replayingRef = useRef(false);
-  const startQueueRef = useRef(Promise.resolve());
-  const generationRef = useRef(0);
-  const pendingEventsRef = useRef<ProjectTerminalEvent[]>([]);
-  const applyEventRef = useRef<(event: ProjectTerminalEvent) => void>(() => undefined);
+  const attachmentRef = useRef<TerminalAttachment | null>(null);
   const openRef = useRef(props.open);
   const exitedRef = useRef(false);
   const lastSizeRef = useRef({ cols: 0, rows: 0 });
@@ -193,98 +191,73 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     };
   }, [fitToPty]);
 
-  useEffect(() => {
-    const api = window.ctxDesktop;
-    if (!api) return;
-    const applyEvent = (event: ProjectTerminalEvent) => {
-      const current = sessionRef.current;
-      const term = termRef.current;
-      if (!current || event.sessionId !== current.sessionId || !term) return;
-      if (event.kind === "data") {
-        if (event.sequence !== undefined && event.sequence <= (current.sequence ?? 0)) return;
-        if (event.sequence !== undefined) current.sequence = event.sequence;
-        term.write(event.data);
-        return;
-      }
-      if (exitedRef.current) return;
-      setExited(true);
-      exitedRef.current = true;
-      term.write(`\r\n[process exited with ${event.exitCode ?? "null"}]\r\nPress Enter to restart.\r\n`);
-    };
-    applyEventRef.current = applyEvent;
-    return api.onTerminalEvent((event) => {
-      if (!sessionRef.current) {
-        // Only events emitted after the start snapshot need replaying. Bound this
-        // short IPC handoff queue even when a command produces continuous output.
-        pendingEventsRef.current.push(event);
-        if (pendingEventsRef.current.length > 128) pendingEventsRef.current.shift();
-        return;
-      }
-      applyEvent(event);
-    });
-  }, []);
-
-  const startSession = useCallback(async () => {
-    const generation = ++generationRef.current;
-    sessionRef.current = null;
-    setSession(null);
-    const run = async () => {
-      if (generation !== generationRef.current) return;
-      const api = window.ctxDesktop;
-      const term = termRef.current;
-      const fitAddon = fitAddonRef.current;
-      if (!api || !term || !fitAddon) return;
-      // Drain queued xterm writes before resetting the shared view, otherwise
-      // old task output can be parsed after the new task's screen is restored.
-      await new Promise<void>((resolve) => term.write("", resolve));
-      if (generation !== generationRef.current) return;
-      const proposed = fitAddon.proposeDimensions();
-      if (proposed && proposed.cols >= 2 && proposed.rows >= 1) fitAddon.fit();
-      pendingEventsRef.current = [];
-      setBusy(true);
-      setExited(false);
-      exitedRef.current = false;
-      try {
-        const next = await api.startProjectTerminal({
-          repoId: props.repoId,
-          ...(props.taskId ? { taskId: props.taskId } : {}),
-          cols: Math.max(2, term.cols),
-          rows: Math.max(1, term.rows),
-        });
-        if (generation !== generationRef.current) {
-          await api.detachProjectTerminal(next.sessionId);
-          return;
-        }
+  if (!attachmentRef.current) {
+    attachmentRef.current = new TerminalAttachment({
+      loading: () => {
+        sessionRef.current = null;
+        setSession(null);
+        setBusy(true);
+        setExited(false);
+        exitedRef.current = false;
+      },
+      restore: (next) => {
+        const term = termRef.current;
+        if (!term) return;
         term.reset();
         replayingRef.current = true;
-        term.write(next.output ?? "", () => { replayingRef.current = false; });
+        term.write(next.output, () => { replayingRef.current = false; });
         setSession(next);
         sessionRef.current = next;
-        if (next.exitCode !== undefined) applyEventRef.current({ kind: "exit", sessionId: next.sessionId, exitCode: next.exitCode });
-        for (const event of pendingEventsRef.current) applyEventRef.current(event);
-        pendingEventsRef.current = [];
         lastSizeRef.current = { cols: term.cols, rows: term.rows };
+        if (next.exitCode !== undefined) showExit(next.exitCode);
         requestAnimationFrame(() => term.focus());
-      } catch (caught) {
-        if (generation !== generationRef.current) return;
-        term.reset();
-        const message = caught instanceof Error ? caught.message : String(caught);
-        term.write(`\r\n${message}\r\n`);
-      } finally {
-        if (generation === generationRef.current) setBusy(false);
-      }
-    };
-    const queued = startQueueRef.current.then(run);
-    startQueueRef.current = queued;
-    await queued;
+      },
+      event: (event) => {
+        if (event.kind === "data") termRef.current?.write(event.data);
+        else showExit(event.exitCode);
+      },
+      error: (caught) => {
+        const term = termRef.current;
+        term?.reset();
+        term?.write(`\r\n${caught instanceof Error ? caught.message : String(caught)}\r\n`);
+      },
+      settled: () => setBusy(false),
+    }, async (id) => { await window.ctxDesktop?.detachProjectTerminal(id); });
+  }
+
+  function showExit(exitCode: number | null) {
+    if (exitedRef.current) return;
+    setExited(true);
+    exitedRef.current = true;
+    termRef.current?.write(`\r\n[process exited with ${exitCode ?? "null"}]\r\nPress Enter to restart.\r\n`);
+  }
+
+  useEffect(() => window.ctxDesktop?.onTerminalEvent((event) => attachmentRef.current?.onEvent(event)), []);
+
+  const startSession = useCallback(async () => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    await attachmentRef.current?.attach(async () => {
+      const term = termRef.current!;
+      return api.startProjectTerminal({
+        repoId: props.repoId,
+        ...(props.taskId ? { taskId: props.taskId } : {}),
+        cols: Math.max(2, term.cols),
+        rows: Math.max(1, term.rows),
+      });
+    }, async () => {
+      const term = termRef.current;
+      if (!term) throw new Error("Terminal view is unavailable.");
+      await new Promise<void>((resolve) => term.write("", resolve));
+      const proposed = fitAddonRef.current?.proposeDimensions();
+      if (proposed && proposed.cols >= 2 && proposed.rows >= 1) fitAddonRef.current?.fit();
+    });
   }, [props.repoId, props.taskId]);
 
   useEffect(() => {
     if (props.open) void startSession();
     return () => {
-      generationRef.current += 1;
-      const current = sessionRef.current;
-      if (current) void window.ctxDesktop?.detachProjectTerminal(current.sessionId).catch(() => undefined);
+      attachmentRef.current?.detach();
       sessionRef.current = null;
     };
   }, [props.open, startSession]);
@@ -299,11 +272,12 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   }, [fitToPty, props.open]);
 
   const restart = async () => {
-    const generation = generationRef.current;
+    const revision = attachmentRef.current?.revision;
     const api = window.ctxDesktop;
     const current = sessionRef.current;
     const term = termRef.current;
     if (!api || !term) return;
+    setBusy(true);
     term.reset();
     sessionRef.current = null;
     setSession(null);
@@ -317,7 +291,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
         if (!/not running/i.test(message)) term.write(`\r\n${message}\r\n`);
       }
     }
-    if (generation === generationRef.current) await startSession();
+    if (revision === attachmentRef.current?.revision && openRef.current) await startSession();
   };
   restartRef.current = restart;
 

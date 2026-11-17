@@ -2136,8 +2136,8 @@ export interface ProjectTerminalSession {
   cwd: string;
   shell: string;
   /** Bounded recent PTY output for restoring the single terminal view. */
-  output?: string;
-  sequence?: number;
+  output: string;
+  sequence: number;
   exitCode?: number;
 }
 
@@ -2153,5 +2153,5 @@ export interface ResizeProjectTerminalInput {
 }
 
 export type ProjectTerminalEvent =
-  | { kind: "data"; sessionId: string; data: string; sequence?: number }
-  | { kind: "exit"; sessionId: string; exitCode: number | null };
+  | { kind: "data"; sessionId: string; data: string; sequence: number }
+  | { kind: "exit"; sessionId: string; exitCode: number | null; sequence: number };

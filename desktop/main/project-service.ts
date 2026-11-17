@@ -148,6 +148,7 @@ export interface ProjectServiceOptions {
   checkTimeoutMs?: number;
   checkEnvironment?: NodeJS.ProcessEnv;
   mergeAndAcceptScriptPath?: string;
+  withWorkspaceTeardown?: (cwd: string, remove: () => Promise<void>) => Promise<void>;
 }
 
 export interface CapturedDeliverySnapshot {
@@ -166,6 +167,7 @@ export interface CapturedDeliverySnapshot {
 }
 
 export class ProjectService {
+  private readonly withWorkspaceTeardown: (cwd: string, remove: () => Promise<void>) => Promise<void>;
   private readonly stateRoot: string;
   private readonly store: DesktopStateStore;
   private readonly appSettingsStore: AppSettingsStore;
@@ -185,6 +187,7 @@ export class ProjectService {
   private readonly memoryInterviews = new Map<string, MemoryInterviewSession>();
 
   constructor(options: ProjectServiceOptions) {
+    this.withWorkspaceTeardown = options.withWorkspaceTeardown ?? (async (_cwd, remove) => remove());
     this.stateRoot = options.stateRoot;
     this.now = options.now ?? (() => new Date());
     this.store = options.store ?? new DesktopStateStore({ stateRoot: options.stateRoot, now: this.now });
@@ -224,6 +227,7 @@ export class ProjectService {
     if (target.kind === "primary" || task.placement === "primary") return; // The primary checkout can never be removed.
     if (target.canRemove) await this.preserveTaskDiffBeforeRemoval(task.id);
     await removeInspectedWorktree({
+      withWorkspaceTeardown: this.withWorkspaceTeardown,
       repoRoot: snapshot.repoRoot,
       snapshot,
       worktreePath: task.worktreePath,
@@ -991,13 +995,15 @@ export class ProjectService {
     });
 
     if (task.placement === "isolated" && repoRoot) {
-      await git(repoRoot, ["worktree", "remove", "--force", task.worktreePath]).catch(() => "");
-      await git(repoRoot, ["worktree", "prune"]).catch(() => "");
-      if (task.branchName) {
-        await git(repoRoot, ["branch", "-D", task.branchName]).catch(() => "");
-      }
-      const taskWorktreeDir = path.join(this.stateRoot, "worktrees", task.id);
-      await rm(taskWorktreeDir, { recursive: true, force: true }).catch(() => "");
+      await this.withWorkspaceTeardown(task.worktreePath, async () => {
+        await git(repoRoot, ["worktree", "remove", "--force", task.worktreePath]).catch(() => "");
+        await git(repoRoot, ["worktree", "prune"]).catch(() => "");
+        if (task.branchName) {
+          await git(repoRoot, ["branch", "-D", task.branchName]).catch(() => "");
+        }
+        const taskWorktreeDir = path.join(this.stateRoot, "worktrees", task.id);
+        await rm(taskWorktreeDir, { recursive: true, force: true }).catch(() => "");
+      });
     }
 
     const reviewDir = path.join(this.stateRoot, "reviews", task.id);
@@ -2103,6 +2109,7 @@ export class ProjectService {
     const target = snapshot.worktrees.find((worktree) => worktree.path === requested);
     if (target?.canRemove && target.taskId) await this.preserveTaskDiffBeforeRemoval(target.taskId);
     await removeInspectedWorktree({
+      withWorkspaceTeardown: this.withWorkspaceTeardown,
       repoRoot: snapshot.repoRoot,
       snapshot,
       worktreePath,
@@ -2118,6 +2125,7 @@ export class ProjectService {
       try {
         if (worktree.taskId) await this.preserveTaskDiffBeforeRemoval(worktree.taskId);
         await removeInspectedWorktree({
+          withWorkspaceTeardown: this.withWorkspaceTeardown,
           repoRoot: snapshot.repoRoot,
           snapshot,
           worktreePath: worktree.path,
