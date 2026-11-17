@@ -12,6 +12,8 @@ export type MarkdownBlock =
 export type MarkdownInline =
   | { type: "text"; value: string }
   | { type: "code"; value: string }
+  | { type: "link"; destination: string; title?: string; children: MarkdownInline[] }
+  | { type: "image"; destination: string; title?: string; alt: string }
   | { type: "strong"; children: MarkdownInline[] }
   | { type: "em"; children: MarkdownInline[] };
 
@@ -222,6 +224,25 @@ export function parseMarkdownInline(text: string): MarkdownInline[] {
 
   while (i < text.length) {
     const char = text[i];
+    if (char === "\\" && /[\\`*\[\]!()]/.test(text[i + 1] ?? "")) {
+      flushText(i);
+      tokens.push({ type: "text", value: text[i + 1]! });
+      i += 2;
+      textStart = i;
+      continue;
+    }
+    const image = text.startsWith("![", i);
+    const link = (image || char === "[") ? takeInlineLink(text, i + (image ? 1 : 0)) : null;
+    if (link) {
+      flushText(i);
+      const title = link.title === undefined ? {} : { title: link.title };
+      tokens.push(image
+        ? { type: "image", destination: link.destination, alt: link.label, ...title }
+        : { type: "link", destination: link.destination, children: parseMarkdownInline(link.label), ...title });
+      i = link.end;
+      textStart = i;
+      continue;
+    }
     if (char === "`") {
       const end = text.indexOf("`", i + 1);
       if (end > i + 1) {
@@ -256,3 +277,53 @@ export function parseMarkdownInline(text: string): MarkdownInline[] {
   return tokens;
 }
 
+/** Inline destinations support balanced parentheses and <paths with spaces>. */
+function takeInlineLink(text: string, start: number): { label: string; destination: string; title?: string; end: number } | null {
+  let cursor = start + 1;
+  let depth = 1;
+  for (; cursor < text.length; cursor += 1) {
+    if (text[cursor] === "\\") { cursor += 1; continue; }
+    if (text[cursor] === "[") depth += 1;
+    if (text[cursor] === "]" && --depth === 0) break;
+  }
+  if (depth !== 0 || text[cursor + 1] !== "(") return null;
+  const label = text.slice(start + 1, cursor).replace(/\\([\[\]\\])/g, "$1");
+  cursor += 2;
+  while (/\s/.test(text[cursor] ?? "") && cursor < text.length) cursor += 1;
+  const angled = text[cursor] === "<";
+  if (angled) cursor += 1;
+  const destinationStart = cursor;
+  depth = 0;
+  for (; cursor < text.length; cursor += 1) {
+    const char = text[cursor];
+    if (char === "\\") { cursor += 1; continue; }
+    if (angled) {
+      if (char === ">") break;
+      if (char === "<" || char === "\n") return null;
+    } else {
+      if (char === "(") depth += 1;
+      if (char === ")") { if (depth === 0) break; depth -= 1; }
+      if (/\s/.test(char ?? "")) break;
+    }
+  }
+  if (cursor >= text.length || depth !== 0) return null;
+  const destination = text.slice(destinationStart, cursor).replace(/\\([\\()<>])/g, "$1");
+  if (angled) cursor += 1;
+  const beforeSpace = cursor;
+  while (/\s/.test(text[cursor] ?? "") && cursor < text.length) cursor += 1;
+  let title: string | undefined;
+  const quote = text[cursor];
+  if (cursor > beforeSpace && (quote === '"' || quote === "'")) {
+    const titleStart = ++cursor;
+    while (cursor < text.length && text[cursor] !== quote) {
+      if (text[cursor] === "\\") cursor += 1;
+      cursor += 1;
+    }
+    if (cursor >= text.length) return null;
+    title = text.slice(titleStart, cursor).replace(/\\(["'\\])/g, "$1");
+    cursor += 1;
+    while (/\s/.test(text[cursor] ?? "") && cursor < text.length) cursor += 1;
+  }
+  if (text[cursor] !== ")") return null;
+  return { label, destination, ...(title === undefined ? {} : { title }), end: cursor + 1 };
+}

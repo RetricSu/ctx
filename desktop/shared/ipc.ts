@@ -1,4 +1,5 @@
 import type { ManagerFollowup, UpdateManagerFollowupInput, FollowupPolicy } from "./manager-followups.js";
+import type { MarkdownResourceInput } from "./markdown-resources.js";
 export const EXPECTED_OPENCODE_VERSION = "1.18.32";
 
 export const MAX_IMAGE_ATTACHMENTS = 4;
@@ -143,6 +144,8 @@ export const DESKTOP_IPC = {
   inspectAgentRunConversation: "ctx-desktop:run:inspect-conversation",
   revealAgentRunConversation: "ctx-desktop:run:reveal-conversation",
   readImageAttachment: "ctx-desktop:attachment:read-image",
+  readMarkdownImage: "ctx-desktop:markdown:read-image",
+  openMarkdownLink: "ctx-desktop:markdown:open-link",
   startPairWatch: "ctx-desktop:workflow:start-pair-watch",
   startSideChat: "ctx-desktop:workflow:side-chat",
   resumeSideChat: "ctx-desktop:workflow:resume-side-chat",
@@ -547,6 +550,8 @@ export interface DesktopApi {
   inspectAgentRunConversation(runId: string): Promise<AgentRunConversationInsight>;
   revealAgentRunConversation(runId: string): Promise<void>;
   readImageAttachment(storageId: string): Promise<Uint8Array>;
+  readMarkdownImage(input: MarkdownResourceInput): Promise<ImageAttachmentInput>;
+  openMarkdownLink(input: MarkdownResourceInput): Promise<void>;
   startPairWatch(input: StartPairWatchInput): Promise<AgentRun>;
   startSideChat(input: StartSideChatInput): Promise<AgentRun>;
   resumeSideChat(input: ResumeSideChatInput): Promise<AgentRun>;

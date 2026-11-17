@@ -1,3 +1,4 @@
+import { MarkdownTaskContext } from "./MarkdownResources.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactElement, UIEvent } from "react";
 import {
@@ -123,6 +124,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
     stickToBottomRef.current = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
   };
   return (
+    <MarkdownTaskContext value={props.run.taskId}>
     <aside className="side-chat-drawer" aria-label="Side chat">
       <SideChatHeader agentName={agentName} presentation={presentation} onClose={props.onClose} />
       <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
@@ -167,6 +169,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
         ) : null}
       </footer>
     </aside>
+    </MarkdownTaskContext>
   );
 }
 

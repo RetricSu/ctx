@@ -1,3 +1,4 @@
+import { MarkdownTaskContext } from "./MarkdownResources.js";
 import { memo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import { Check, LoaderCircle, MessagesSquare, Volume2, VolumeX } from "lucide-react";
@@ -146,6 +147,7 @@ export const TaskThread = memo(function TaskThread(props: {
   });
 
   return (
+    <MarkdownTaskContext value={props.task.id}>
     <section
       className={props.agentColor ? "thread has-leader-accent" : "thread"}
       style={props.agentColor ? { "--thread-leader-accent": props.agentColor } as CSSProperties : undefined}
@@ -340,6 +342,7 @@ export const TaskThread = memo(function TaskThread(props: {
         <ThreadMessage role="assistant" model={props.agentRuns.at(-1)?.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
       ) : null}
     </section>
+    </MarkdownTaskContext>
   );
 });
 
