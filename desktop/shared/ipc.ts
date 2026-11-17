@@ -206,6 +206,7 @@ export const DESKTOP_IPC = {
   pasteProjectTerminal: "ctx-desktop:workspace:paste-terminal",
   resizeProjectTerminal: "ctx-desktop:workspace:resize-terminal",
   stopProjectTerminal: "ctx-desktop:workspace:stop-terminal",
+  detachProjectTerminal: "ctx-desktop:workspace:detach-terminal",
   terminalEvent: "ctx-desktop:workspace:terminal-event",
 } as const;
 
@@ -611,6 +612,7 @@ export interface DesktopApi {
   pasteProjectTerminal(sessionId: string): Promise<void>;
   resizeProjectTerminal(input: ResizeProjectTerminalInput): Promise<void>;
   stopProjectTerminal(sessionId: string): Promise<void>;
+  detachProjectTerminal(sessionId: string): Promise<void>;
   onTerminalEvent(listener: (event: ProjectTerminalEvent) => void): () => void;
 }
 
@@ -2133,6 +2135,10 @@ export interface ProjectTerminalSession {
   sessionId: string;
   cwd: string;
   shell: string;
+  /** Bounded recent PTY output for restoring the single terminal view. */
+  output?: string;
+  sequence?: number;
+  exitCode?: number;
 }
 
 export interface WriteProjectTerminalInput {
@@ -2147,5 +2153,5 @@ export interface ResizeProjectTerminalInput {
 }
 
 export type ProjectTerminalEvent =
-  | { kind: "data"; sessionId: string; data: string }
+  | { kind: "data"; sessionId: string; data: string; sequence?: number }
   | { kind: "exit"; sessionId: string; exitCode: number | null };

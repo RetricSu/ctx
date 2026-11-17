@@ -494,6 +494,7 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(repoId, "repoId");
     await projectService.removeProject(repoId);
+    await terminalService.stopMatching({ repoId });
   });
 
   ipcMain.handle(DESKTOP_IPC.updateProjectAcceptCheck, async (event, input: unknown) => {
@@ -958,7 +959,9 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.deleteTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
-    return runService.deleteTask(taskId);
+    const result = await runService.deleteTask(taskId);
+    await terminalService.stopMatching({ taskId });
+    return result;
   });
 
   ipcMain.handle(DESKTOP_IPC.abandonTask, async (event, taskId: unknown) => {
@@ -1090,6 +1093,7 @@ export function registerDesktopIpc(
     return terminalService.start({
       webContentsId: event.sender.id,
       repoId: parsed.repoId,
+      taskId: parsed.taskId ?? null,
       cwd: workspace.cwd,
       ...(parsed.cols === undefined ? {} : { cols: parsed.cols }),
       ...(parsed.rows === undefined ? {} : { rows: parsed.rows }),
@@ -1112,6 +1116,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertResizeProjectTerminalInput(input);
     terminalService.resize(parsed.sessionId, parsed.cols, parsed.rows, event.sender.id);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.detachProjectTerminal, async (event, sessionId: unknown) => {
+    assertTrustedSender(event);
+    assertString(sessionId, "sessionId");
+    terminalService.detach(sessionId, event.sender.id);
   });
 
   ipcMain.handle(DESKTOP_IPC.stopProjectTerminal, async (event, sessionId: unknown) => {

@@ -875,7 +875,6 @@ test("workspace tools connect file, worktree, and terminal actions", () => {
   assert.match(terminalSource, /stopPropagation[\s\S]*pasteOnce\(\)/);
   assert.match(terminalSource, /stopPropagation[\s\S]*addEventListener\("paste", onPaste, true\)/);
   assert.match(terminalSource, /pointercancel/);
-  assert.match(terminalSource, /wasExited \|\| \(previousId !== null && previousId !== next\.sessionId\)/);
   assert.doesNotMatch(terminalSource, /identityChanged/);
   assert.doesNotMatch(terminalSource, /addon-web-links/);
   assert.match(terminalSource, /hardenTerminalTextarea/);

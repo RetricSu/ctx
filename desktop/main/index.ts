@@ -64,6 +64,10 @@ async function createWindow(): Promise<void> {
     webPreferences: rendererPreferences(),
   });
 
+  const terminalOwnerId = mainWindow.webContents.id;
+  mainWindow.webContents.once("destroyed", () => {
+    void terminalService?.stopMatching({ webContentsId: terminalOwnerId });
+  });
   lockRenderer(mainWindow);
   mainWindow.on("close", (event) => {
     if (quitting) return;

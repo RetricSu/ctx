@@ -266,6 +266,7 @@ const api: DesktopApi = Object.freeze({
   pasteProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.pasteProjectTerminal, sessionId),
   resizeProjectTerminal: (input: ResizeProjectTerminalInput) => ipcRenderer.invoke(DESKTOP_IPC.resizeProjectTerminal, input),
   stopProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.stopProjectTerminal, sessionId),
+  detachProjectTerminal: (sessionId: string) => ipcRenderer.invoke(DESKTOP_IPC.detachProjectTerminal, sessionId),
   onTerminalEvent: (listener: (event: ProjectTerminalEvent) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, payload: ProjectTerminalEvent) => listener(payload);
     ipcRenderer.on(DESKTOP_IPC.terminalEvent, wrapped);

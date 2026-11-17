@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -48,7 +48,7 @@ test("same cwd with a different repoId opens a new session", async () => {
   const first = await service.start({ webContentsId: 7, repoId: "repo_a", cwd });
   const second = await service.start({ webContentsId: 7, repoId: "repo_b", cwd });
   assert.notEqual(first.sessionId, second.sessionId);
-  assert.throws(() => service.write(first.sessionId, "x", 7), /not running/);
+  assert.doesNotThrow(() => service.write(first.sessionId, "echo still-running\n", 7));
   await service.stopAll();
 });
 
@@ -70,6 +70,7 @@ test("write, resize, paste, and stop require the owning window", async () => {
   const cwd = mkdtempSync(pathJoin());
   const service = new TerminalService(() => undefined, "/bin/sh");
   const session = await service.start({ webContentsId: 1, repoId: "repo_test", cwd });
+  assert.throws(() => service.detach(session.sessionId, 2), /not running/);
   assert.throws(() => service.write(session.sessionId, "x", 2), /not running/);
   assert.throws(() => service.resize(session.sessionId, 80, 24, 2), /not running/);
   assert.throws(() => service.paste(session.sessionId, 2, "x"), /not running/);
@@ -87,7 +88,6 @@ test("paste writes through the owning PTY in 8192-character slices", async () =>
   await waitUntil(() => events.some((event) => event.kind === "data" && event.data.includes("paste-ok")));
   assert.match(serviceSource, /paste\(sessionId: string, webContentsId: number, data: string\)/);
   assert.match(serviceSource, /offset \+= MAX_WRITE_CHARS/);
-  assert.doesNotMatch(serviceSource, /session\.taskId/);
   await service.stopAll();
 });
 
@@ -98,7 +98,6 @@ test("login shells get -il and PTY env drops Electron while filling locale", () 
   assert.deepEqual(shellLaunchArgs("/bin/sh"), ["-il"]);
   assert.match(serviceSource, /loadPtySpawn\(\)\(shell, shellLaunchArgs\(shell\)/);
   assert.doesNotMatch(serviceSource, /void this\.stop/);
-  assert.match(serviceSource, /await this\.stop\(sessionId\)/);
   assert.match(serviceSource, /pty\.kill\("SIGTERM"\)/);
   assert.match(serviceSource, /pty\.kill\("SIGKILL"\)/);
 
@@ -140,11 +139,72 @@ function pathJoin(): string {
   return `${os.tmpdir()}/ctx-terminal-`;
 }
 
-async function waitUntil(predicate: () => boolean, timeoutMs = 6_000): Promise<void> {
+async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs = 6_000): Promise<void> {
   const started = Date.now();
   while (Date.now() - started < timeoutMs) {
-    if (predicate()) return;
+    if (await predicate()) return;
     await new Promise((resolve) => setTimeout(resolve, 40));
   }
   throw new Error("timed out waiting for terminal output");
 }
+
+test("task switching preserves background commands, bounded output, and exit status", async (t) => {
+  const cwd = mkdtempSync(pathJoin());
+  const events: ProjectTerminalEvent[] = [];
+  const service = new TerminalService((_id, event) => events.push(event), "/bin/sh");
+  t.after(() => service.stopAll());
+  const a = await service.start({ webContentsId: 1, repoId: "repo", taskId: "a", cwd });
+  const b = await service.start({ webContentsId: 1, repoId: "repo", taskId: "b", cwd });
+  assert.notEqual(a.sessionId, b.sessionId);
+  service.detach(b.sessionId, 1);
+  service.write(a.sessionId, "printf 'background-%s\\n' alive; touch complete; exit 23\n", 1);
+  // Wait without attaching the background terminal or streaming its output.
+  await waitUntil(() => existsSync(path.join(cwd, "complete")));
+  assert.equal(events.some((event) => event.sessionId === a.sessionId), false);
+  let restored = await service.start({ webContentsId: 1, repoId: "repo", taskId: "a", cwd });
+  await waitUntil(async () => {
+    restored = await service.start({ webContentsId: 1, repoId: "repo", taskId: "a", cwd });
+    return restored.exitCode === 23;
+  });
+  assert.equal(restored.sessionId, a.sessionId);
+  assert.match(restored.output ?? "", /background-alive/);
+  assert.equal(restored.exitCode, 23);
+  assert.ok((restored.sequence ?? 0) > 0);
+  service.write(b.sessionId, "yes x | head -c 400000; printf 'buffer-%s\\n' end\n", 1);
+  let buffered = await service.start({ webContentsId: 1, repoId: "repo", taskId: "b", cwd });
+  await waitUntil(async () => {
+    buffered = await service.start({ webContentsId: 1, repoId: "repo", taskId: "b", cwd });
+    return buffered.output?.includes("buffer-end") ?? false;
+  });
+  assert.ok((buffered.output?.length ?? 0) <= 256 * 1024);
+  assert.match(buffered.output ?? "", /buffer-end/);
+  await service.stopMatching({ taskId: "b" });
+  assert.throws(() => service.write(b.sessionId, "x", 1), /not running/);
+});
+
+test("session limit refuses a new task without killing existing commands and cleanup is scoped", async (t) => {
+  const cwd = mkdtempSync(pathJoin());
+  const service = new TerminalService(() => undefined, "/bin/sh");
+  t.after(() => service.stopAll());
+  const sessions = [];
+  for (let i = 0; i < 16; i++) {
+    sessions.push(await service.start({ webContentsId: 1, repoId: "repo", taskId: String(i), cwd }));
+  }
+  await assert.rejects(service.start({ webContentsId: 1, repoId: "repo", taskId: "overflow", cwd }), /16/);
+  const first = await service.start({ webContentsId: 1, repoId: "repo", taskId: "0", cwd });
+  assert.equal(first.sessionId, sessions[0]?.sessionId);
+  assert.doesNotThrow(() => service.write(first.sessionId, "echo alive\n", 1));
+  service.write(first.sessionId, "exit 0\n", 1);
+  await waitUntil(async () => (await service.start({ webContentsId: 1, repoId: "repo", taskId: "0", cwd })).exitCode === 0);
+  await service.start({ webContentsId: 1, repoId: "repo", taskId: "overflow", cwd });
+  assert.throws(() => service.write(first.sessionId, "x", 1), /not running/);
+  const second = await service.start({ webContentsId: 1, repoId: "repo", taskId: "1", cwd });
+  assert.equal(second.sessionId, sessions[1]?.sessionId);
+  const other = await service.start({ webContentsId: 2, repoId: "other", cwd });
+  await service.stopMatching({ webContentsId: 1 });
+  assert.throws(() => service.write(first.sessionId, "x", 1), /not running/);
+  assert.doesNotThrow(() => service.write(other.sessionId, "echo alive\n", 2));
+  await service.stopMatching({ repoId: "other" });
+  assert.throws(() => service.write(other.sessionId, "x", 2), /not running/);
+  await service.start({ webContentsId: 1, repoId: "repo", taskId: "overflow", cwd });
+});
