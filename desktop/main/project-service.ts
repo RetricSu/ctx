@@ -44,6 +44,7 @@ import {
   type WorktreeDiffSummary,
   type TaskBriefing,
   type TaskConversationOutboxMessage,
+  type TaskScheduledFollowup,
   type TaskConversationState,
   type TaskDiffLedger,
   type ImageAttachmentMetadata,
@@ -763,6 +764,19 @@ export class ProjectService {
       conversationOutbox: outbox,
       updatedAt: this.isoNow(),
     };
+    state.tasks[taskId] = updated;
+    await this.saveState(state);
+    return updated;
+  }
+
+  /** Follow-up messages parked for delayed delivery; each sends as a normal follow-up at its time. */
+  async setTaskScheduledFollowups(taskId: string, followups: TaskScheduledFollowup[]): Promise<TaskRecord> {
+    const state = await this.loadState();
+    const task = state.tasks[taskId];
+    if (!task) throw new Error(`Unknown task: ${taskId}`);
+    const updated: TaskRecord = { ...task, updatedAt: this.isoNow() };
+    if (followups.length) updated.scheduledFollowups = followups;
+    else delete updated.scheduledFollowups;
     state.tasks[taskId] = updated;
     await this.saveState(state);
     return updated;

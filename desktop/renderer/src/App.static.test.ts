@@ -646,7 +646,7 @@ test("queued follow-ups swap the composer context bar for a Codex-style strip wi
 
 test("restart-mode typed messages go through sendTaskFollowup, not runTask", () => {
   assert.match(appSource, /"ready_to_run", "needs_attention".*\.includes\(selectedTask\.status\)/);
-  assert.match(appSource, /const sendFollowup = useCallback\(async \(\) => \{[\s\S]{0,260}if \(!canSendFollowup\) return;/);
+  assert.match(appSource, /const sendFollowup = useCallback\(async \(deliverAt\?: string\) => \{\s*const api = window\.ctxDesktop;[\s\S]{0,220}if \(!canSendFollowup\) return;/);
   assert.doesNotMatch(appSource, /if \(canStartTask\) \{\s*await startTask\(selectedTask, text, attachments\);\s*return;\s*\}/);
 });
 

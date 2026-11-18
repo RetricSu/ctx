@@ -635,6 +635,12 @@ export function App(): ReactElement {
     return forwards;
   }, [selectedTask, sideTimeline, sideRuns]);
   const selectedTimelineTail = selectedTimeline.at(-1) ?? null;
+  const scheduledFollowupPreviews = useMemo(() => {
+    const parked = composerTask?.scheduledFollowups ?? [];
+    return [...parked]
+      .sort((a, b) => Date.parse(a.deliverAt) - Date.parse(b.deliverAt))
+      .map((entry) => ({ messageId: entry.id, message: entry.message, deliverAt: entry.deliverAt, attachments: entry.attachments ?? [] }));
+  }, [composerTask]);
   const queuedFollowups = useMemo(() => {
     const queued: typeof EMPTY_QUEUED_FOLLOWUPS = [];
     for (const item of selectedTimeline) {
@@ -1769,7 +1775,7 @@ export function App(): ReactElement {
     }
   }, [activeProject, composerFileAttachments, composerImageAttachments, composerValue, draftOwner, newTaskRuntimeOverride, newTaskScheduledAt, newTaskStartNow, newTaskTodoStartMode, pendingPrimaryTask, refreshWorkspace, selectedAccessMode, selectedDraftAgent, selectedRuntimeTarget, startTask]);
 
-  const sendFollowup = useCallback(async () => {
+  const sendFollowup = useCallback(async (deliverAt?: string) => {
     const api = window.ctxDesktop;
     if (!api || !selectedTask || (!composerValue.trim() && composerImageAttachments.length === 0 && composerFileAttachments.length === 0)) return;
     if (!canSendFollowup) return;
@@ -1788,6 +1794,27 @@ export function App(): ReactElement {
     setComposerFileAttachments([]);
     retainComposerPreviews(pendingAttachments);
     const willQueue = pendingMentions.length === 0 && Boolean(canStopTask || queuedFollowups.length > 0 || (selectedTask && ["running", "checking"].includes(selectedTask.status)));
+    if (deliverAt && pendingMentions.length === 0) {
+      // Delayed delivery: nothing lands on the timeline yet; the parked message
+      // shows in the composer strip from the refreshed task record instead.
+      try {
+        await api.sendTaskFollowup({
+          taskId: selectedTask.id,
+          message: text,
+          ...(attachments.length ? { attachments } : {}),
+          deliverAt,
+        });
+        for (const attachment of pendingAttachments) releasePreviewUrl(attachment.previewUrl);
+        await refreshWorkspace();
+      } catch (error) {
+        releaseRetainedPreviews(pendingAttachments);
+        setNotice(errorMessage(error));
+        setComposerValue((current) => current.trim() ? current : composerValue);
+        setComposerImageAttachments((current) => [...pendingAttachments, ...current].slice(0, MAX_IMAGE_ATTACHMENTS));
+        setComposerFileAttachments((current) => [...pendingFiles, ...current].slice(0, MAX_FILE_ATTACHMENTS));
+      }
+      return;
+    }
     setTaskTimeline((current) => appendLocalMessage(current, selectedTask.id, text, localId, {
       ...(pendingMetadata.length ? { attachments: pendingMetadata } : {}),
       queued: willQueue,
@@ -4012,6 +4039,11 @@ export function App(): ReactElement {
             fileAttachments={composerFileAttachments}
             attachmentsDisabled={composerMode === "memory-answer" || composerDisabled || deliveryAccepting}
             queuedFollowups={composerMode === "follow-up" && !sideChatActive ? queuedFollowups : []}
+            {...(composerMode === "follow-up" || composerMode === "restart" ? {
+              scheduledFollowups: scheduledFollowupPreviews,
+              onScheduleSend: (deliverAt: string) => void sendFollowup(deliverAt),
+              onDiscardScheduledFollowup: (messageId: string) => void discardQueuedFollowup(messageId),
+            } : {})}
             {...(composerMentionCandidates !== undefined ? {
               mentionCandidates: composerMentionCandidates,
               mentions: composerMentions,

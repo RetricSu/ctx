@@ -1017,6 +1017,21 @@ export interface TaskConversationOutboxMessage {
   reason?: string;
 }
 
+/**
+ * A single follow-up message parked for delayed delivery. Unlike the task-level
+ * `scheduledAt` (a one-shot scheduled first run of the whole task), this only
+ * defers when one already-composed message lands in the conversation.
+ */
+export interface TaskScheduledFollowup {
+  id: string;
+  message: string;
+  /** ISO timestamp when the message is delivered as a normal follow-up send. */
+  deliverAt: string;
+  createdAt: string;
+  /** Image payloads are parked in the run event store until delivery. */
+  attachments?: ImageAttachmentMetadata[];
+}
+
 export const TASK_LABELS = ["feat", "bug", "idea", "docs", "chore"] as const;
 export type TaskLabel = (typeof TASK_LABELS)[number];
 
@@ -1064,6 +1079,8 @@ export interface TaskRecord {
   diffLedger?: TaskDiffLedger | null;
   /** Queued todo image attachments parked in main so the first run still sends them after a reload. */
   pendingInitialAttachments?: ImageAttachmentMetadata[];
+  /** Follow-up messages waiting for their delivery time; each sends as a normal follow-up. */
+  scheduledFollowups?: TaskScheduledFollowup[];
 }
 
 export interface TrayPreviewTask {
@@ -1745,6 +1762,12 @@ export interface TaskFollowupInput {
   interrupt?: boolean;
   /** Remove an already queued follow-up without ever sending it. */
   discard?: boolean;
+  /**
+   * ISO timestamp for delayed delivery of this one message. The message is parked
+   * on the task record and delivered as a normal follow-up send at that time;
+   * it does NOT schedule the task itself (see scheduledAt / task scheduling).
+   */
+  deliverAt?: string;
 }
 
 export interface ManagerDeskSendInput {

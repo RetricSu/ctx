@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import type { AgentDefinition, AgentMention, AgentSquad, RosterOwner, TaskStartMode, WorktreeDiffSummary } from "../../../../shared/ipc.js";
 import { Composer } from "../../components/Composer.js";
-import type { ComposerImageAttachment, QueuedFollowupPreview } from "../../components/Composer.js";
+import type { ComposerImageAttachment, QueuedFollowupPreview, ScheduledFollowupPreview } from "../../components/Composer.js";
 import type { ComposerAvailability, ComposerModelState } from "../../composer-availability.js";
 import type { FixtureSection } from "../types.js";
 import { runtimeTarget, generalist, reviewer, noop, FixtureAgent, forge, deliverySquad, composerRosterAgents, makeRuntimeInventory } from "../shared.js";
@@ -69,6 +69,8 @@ function ComposerPanel(props: {
   commit?: string | null;
   onOpenCommitHistory?(): void;
   queuedFollowups?: QueuedFollowupPreview[];
+  scheduledFollowups?: ScheduledFollowupPreview[];
+  sendLaterOpen?: boolean;
   fileAttachments?: Array<{ id: string; name: string; text: string }>;
   imageAttachments?: ComposerImageAttachment[];
   value?: string;
@@ -126,7 +128,19 @@ function ComposerPanel(props: {
     }
     if (props.accessMenuOpen) hostRef.current?.querySelector("details.access-picker")?.setAttribute("open", "");
     if (props.startMenuOpen) hostRef.current?.querySelector("details.start-now-picker")?.setAttribute("open", "");
-  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom, props.accessMenuOpen, props.startMenuOpen]);
+    if (props.sendLaterOpen) {
+      hostRef.current?.querySelector<HTMLButtonElement>(".composer-send-later-toggle")?.click();
+      // The menu renders after the click state update; set the datetime on the next frame.
+      requestAnimationFrame(() => {
+        const input = hostRef.current?.querySelector<HTMLInputElement>(".composer-send-later-menu input");
+        if (input) {
+          const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set;
+          setValue?.call(input, "2027-01-12T18:00");
+          input.dispatchEvent(new Event("input", { bubbles: true }));
+        }
+      });
+    }
+  }, [props.agentMenuOpen, props.runtimeMenuOpen, props.mentionModelOpen, props.mentionModelCustom, props.accessMenuOpen, props.startMenuOpen, props.sendLaterOpen]);
   const availability: ComposerAvailability = {
     composerLocked: props.disabled === true,
     accessLocked: props.accessDisabled === true,
@@ -177,6 +191,11 @@ function ComposerPanel(props: {
         imageAttachments={props.imageAttachments ?? []}
         fileAttachments={props.fileAttachments ?? []}
         queuedFollowups={props.queuedFollowups ?? []}
+        {...(props.scheduledFollowups !== undefined || props.sendLaterOpen ? {
+          scheduledFollowups: props.scheduledFollowups ?? [],
+          onScheduleSend: noop,
+          onDiscardScheduledFollowup: noop,
+        } : {})}
         {...(props.mentionCandidates !== undefined ? {
           mentionCandidates: props.mentionCandidates,
           mentions: props.mentions ?? [],
@@ -431,6 +450,61 @@ export const section: FixtureSection = {
       width: 520,
       frame: "composer",
       render: () => <ComposerPanel queuedFollowups={[queuedFollowupLong]} />,
+    },
+    {
+      id: "send-later-menu",
+      title: "Send later · hidden clock by the send button",
+      note: "hover the composer to reveal the clock; this one message sends at the chosen time, the task is not scheduled",
+      width: 520,
+      frame: "composer",
+      render: () => (
+        <div style={{ paddingTop: 260 }}>
+          <ComposerPanel value={"这条消息我想晚点再发，帮我把发送时间设在今晚。"} sendLaterOpen />
+        </div>
+      ),
+    },
+    {
+      id: "send-later-menu-dark",
+      title: "Send later · dark",
+      note: "hidden clock and menu in dark theme",
+      width: 360,
+      theme: "dark",
+      frame: "composer",
+      render: () => (
+        <div style={{ paddingTop: 280 }}>
+          <ComposerPanel value={"晚点再发这条。"} sendLaterOpen />
+        </div>
+      ),
+    },
+    {
+      id: "scheduled-send",
+      title: "Scheduled send parked",
+      note: "parked messages show their send time above the composer and can be cancelled",
+      width: 520,
+      frame: "composer",
+      render: () => (
+        <ComposerPanel
+          scheduledFollowups={[
+            { messageId: "sched-1", message: "今晚 8 点前把 fixtures 截图跑一遍，看看新的 send-later 菜单。", deliverAt: "2027-01-12T18:00:00.000Z", attachments: [] },
+            { messageId: "sched-2", message: "Second parked message with a much longer body that has to truncate cleanly before the cancel action, no matter how wide it grows.", deliverAt: "2027-01-13T09:30:00.000Z", attachments: [] },
+          ]}
+        />
+      ),
+    },
+    {
+      id: "scheduled-send-narrow-dark",
+      title: "Scheduled send parked · narrow dark",
+      note: "clock rows stay readable at 360px",
+      width: 360,
+      theme: "dark",
+      frame: "composer",
+      render: () => (
+        <ComposerPanel
+          scheduledFollowups={[
+            { messageId: "sched-1", message: "今晚 8 点前把 fixtures 截图跑一遍。", deliverAt: "2027-01-12T18:00:00.000Z", attachments: [] },
+          ]}
+        />
+      ),
     },
     {
       id: "two-queued",
