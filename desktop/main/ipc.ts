@@ -1090,6 +1090,7 @@ export function registerDesktopIpc(
     return terminalService.start({
       webContentsId: event.sender.id,
       repoId: parsed.repoId,
+      taskId: parsed.taskId ?? null,
       cwd: workspace.cwd,
       ...(parsed.cols === undefined ? {} : { cols: parsed.cols }),
       ...(parsed.rows === undefined ? {} : { rows: parsed.rows }),
@@ -1114,6 +1115,12 @@ export function registerDesktopIpc(
     terminalService.resize(parsed.sessionId, parsed.cols, parsed.rows, event.sender.id);
   });
 
+  ipcMain.handle(DESKTOP_IPC.detachProjectTerminal, async (event, sessionId: unknown) => {
+    assertTrustedSender(event);
+    assertString(sessionId, "sessionId");
+    terminalService.detach(sessionId, event.sender.id);
+  });
+
   ipcMain.handle(DESKTOP_IPC.stopProjectTerminal, async (event, sessionId: unknown) => {
     assertTrustedSender(event);
     assertString(sessionId, "sessionId");
@@ -1128,7 +1135,7 @@ export function registerDesktopIpc(
     unsubscribeSpeechStreamEvents();
     unsubscribeUsageEvents();
     unsubscribePhoneBridgeEvents();
-    void terminalService.stopAll();
+    void terminalService.stopAll().catch(console.error);
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
         channel !== DESKTOP_IPC.taskEvent

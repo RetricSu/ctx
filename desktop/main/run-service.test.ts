@@ -10,6 +10,7 @@ import { deskTaskId, type CandidateDraft, type ContextClaimDraft, type DeliveryR
 import type { AgentRuntimeFactory, AgentRuntimeService } from "./agent-runtime.js";
 import { type OpenCodeServiceEvent, type StartOptions } from "./opencode-service.js";
 import { ProjectService } from "./project-service.js";
+import { TerminalService } from "./terminal-service.js";
 import { TaskRunService } from "./run-service.js";
 import type { ScreenshotBackend, ScreenshotInput } from "./screenshot.js";
 import { AgentService } from "./agent-service.js";
@@ -6983,3 +6984,35 @@ test("runTask automatically rebases an unstarted legacy todo without an agentSna
   assert.equal(fake.starts.length, 1);
   assert.equal(fake.starts[0]?.cwd, task.worktreePath);
 });
+
+for (const action of ["accept", "abandon"] as const) {
+  test(`${action} auto-removal terminates task PTYs before deleting the workspace`, async (t) => {
+    const repo = makeRepo();
+    const terminals = new TerminalService(() => undefined, "/bin/sh");
+    t.after(() => terminals.stopAll());
+    let sessionId = "";
+    let removals = 0;
+    const projectService = new ProjectService({
+      stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-terminal-auto-removal-")),
+      idGenerator: deterministicIds(),
+      withWorkspaceTeardown: (cwd, remove) => terminals.withWorkspaceTeardown(cwd, async () => {
+        assert.equal(fs.existsSync(cwd), true);
+        assert.throws(() => terminals.write(sessionId, "echo orphan\n", 1), /not running/);
+        removals++;
+        await remove();
+      }),
+    });
+    const preflight = await projectService.selectRepository(repo);
+    const task = await projectService.createTask({ repoId: preflight.repoId, title: "Terminal cleanup", checkCommand: "" });
+    await projectService.updateAppSettings({ deleteWorktreeOnAccept: true });
+    sessionId = (await terminals.start({ webContentsId: 1, repoId: preflight.repoId, taskId: task.id, cwd: task.worktreePath })).sessionId;
+    const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => new FakeOpenCodeRun()));
+    t.after(() => runService.shutdown());
+    if (action === "accept") {
+      await projectService.runDeliveryReview(task.id);
+      await runService.acceptDelivery(task.id, { skipCheck: true, skipMerge: true });
+    } else await runService.abandonTask(task.id);
+    assert.equal(removals, 1);
+    assert.equal(fs.existsSync(task.worktreePath), false);
+  });
+}

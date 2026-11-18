@@ -301,7 +301,7 @@ test("worktree, file tree, and terminal stay behind validated IPC without render
   assert.match(ipcSource, /path: parseWorkspaceRelativePath\(input\.path\)/);
   assert.match(ipcSource, /projectService\.resolveWorkspacePath\(parsed\.repoId, parsed\.taskId \?\? null\)/);
   assert.match(ipcSource, /terminalService\.start\(\{/);
-  assert.doesNotMatch(ipcSource, /taskId: parsed\.taskId \?\? null/);
+  assert.match(ipcSource, /taskId: parsed\.taskId \?\? null/);
   assert.match(ipcSource, /terminalService\.write\(parsed\.sessionId, parsed\.data, event\.sender\.id\)/);
   assert.match(ipcSource, /DESKTOP_IPC\.pasteProjectTerminal/);
   assert.match(ipcSource, /assertTrustedSender\(event\);\s*assertString\(sessionId, "sessionId"\);\s*terminalService\.paste\(sessionId, event\.sender\.id, clipboard\.readText\(\)\)/);
