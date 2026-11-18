@@ -124,35 +124,35 @@ export function TaskTitleMenu(props: {
           ) : (
             <div className="task-title-menu-list" role="menu" aria-label={`Task actions for ${props.title}`}>
               <button
-                className="menu-item project-menu-tool"
+                className="menu-item project-menu-tool task-title-menu-item"
                 type="button"
                 role="menuitem"
                 disabled={props.locked}
                 title={props.locked ? "Completed tasks cannot be renamed" : undefined}
                 onClick={startRename}
               >
-                <Pencil size={16} aria-hidden="true" />
+                <Pencil size={14} aria-hidden="true" />
                 <span>Rename…</span>
               </button>
               <button
-                className="menu-item project-menu-tool"
+                className="menu-item project-menu-tool task-title-menu-item"
                 type="button"
                 role="menuitem"
                 onClick={() => void copyTitle()}
               >
-                <Copy size={16} aria-hidden="true" />
+                <Copy size={14} aria-hidden="true" />
                 <span>Copy title</span>
               </button>
               {props.canDelete && props.onDelete ? (
                 <>
                   <div className="menu-separator" role="separator" />
                   <button
-                    className="menu-item project-menu-tool is-destructive"
+                    className="menu-item project-menu-tool task-title-menu-item is-destructive"
                     type="button"
                     role="menuitem"
                     onClick={() => setConfirmingDelete(true)}
                   >
-                    <Trash2 size={16} aria-hidden="true" />
+                    <Trash2 size={14} aria-hidden="true" />
                     <span>Delete task</span>
                   </button>
                 </>

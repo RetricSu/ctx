@@ -1922,8 +1922,11 @@ button.project-row {
 .task-title-menu-panel {
   position: absolute;
   z-index: var(--z-popover);
-  top: calc(100% + var(--space-2));
+  top: calc(100% + var(--space-1));
   left: 0;
+  min-width: 176px;
+  border-radius: var(--radius-md);
+  padding: var(--space-2);
   background: var(--surface-raised);
 }
 
@@ -1932,11 +1935,23 @@ button.project-row {
   gap: 0;
 }
 
+.task-title-menu-item {
+  min-height: var(--control-sm);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-sm);
+}
+
 .task-title-menu-panel form {
   display: grid;
-  gap: var(--space-3);
-  min-width: 238px;
+  gap: var(--space-2);
+  min-width: 208px;
   padding: var(--space-1);
+}
+
+.task-title-menu-panel .field input {
+  border-radius: var(--radius-control);
+  padding: var(--space-2) var(--space-3);
+  font-size: var(--text-sm);
 }
 
 .task-title-menu-panel > form > small {
@@ -1954,7 +1969,7 @@ button.project-row {
 
 .task-title-menu-actions .button-primary,
 .task-title-menu-actions .button-quiet {
-  min-height: var(--control-sm);
+  min-height: var(--control-xs);
   padding: var(--space-1) var(--space-4);
   font-size: var(--text-sm);
 }
