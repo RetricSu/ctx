@@ -6941,7 +6941,7 @@ for (const scenario of ["live-summary", "offline-summary", "lost-session", "summ
   });
 }
 
-test("runTask automatically rebases an unstarted todo task onto the advanced primary HEAD before starting", async () => {
+test("runTask automatically rebases an unstarted legacy todo without an agentSnapshot field", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-rebase-run-state-"));
   const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
@@ -6955,6 +6955,12 @@ test("runTask automatically rebases an unstarted todo task onto the advanced pri
   });
   assert.equal(task.baseHead, initialHead);
   assert.equal(fs.existsSync(path.join(task.worktreePath, "feature.txt")), false);
+
+  // Older persisted todos can predate agentSnapshot; like the other unstarted
+  // task predicates, starting one must treat a missing field as never started.
+  await projectService.getStateStore().update((state) => {
+    delete (state.tasks[task.id] as unknown as Record<string, unknown>).agentSnapshot;
+  });
 
   // Advance primary repo with a new commit while the task is queued
   writeFileSync(path.join(repo, "feature.txt"), "feature from upstream\n");
@@ -6973,6 +6979,7 @@ test("runTask automatically rebases an unstarted todo task onto the advanced pri
   assert.equal(rebasedTask.baseHead, advancedPrimaryHead);
   assert.equal(fs.readFileSync(path.join(task.worktreePath, "feature.txt"), "utf8"), "feature from upstream\n");
   assert.equal(rebasedTask.status, "running");
+  assert.ok(rebasedTask.agentSnapshot);
   assert.equal(fake.starts.length, 1);
   assert.equal(fake.starts[0]?.cwd, task.worktreePath);
 });

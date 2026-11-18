@@ -1074,7 +1074,7 @@ export class ProjectService {
 
     // Only unstarted queued (ready_to_run) tasks are automatically rebased.
     // In-progress or multi-turn tasks should never be rebased unexpectedly.
-    if (task.status !== "ready_to_run" || task.agentSnapshot !== null) {
+    if (task.status !== "ready_to_run" || (task.agentSnapshot !== null && task.agentSnapshot !== undefined)) {
       return task;
     }
 
