@@ -224,6 +224,152 @@ test("editing a queued task replaces or cancels its scheduled timer", async () =
   await runService.shutdown();
 });
 
+test("scheduled follow-ups park on the task record and deliver as a normal send at their time", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-scheduled-followup-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Send later", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Deliver this tonight.",
+    deliverAt: new Date(clock.now + 50).toISOString(),
+  });
+  const parked = (await projectService.getTask(task.id)).scheduledFollowups ?? [];
+  const parkedEntry = parked[0]!;
+  assert.equal(parked.length, 1);
+  assert.equal(parkedEntry.message, "Deliver this tonight.");
+  assert.ok(Date.parse(parkedEntry.deliverAt) > clock.now);
+  assert.equal(fake.starts.length, 0);
+
+  clock.now += 100;
+  await waitForCondition(() => fake.starts.length === 1);
+  assert.equal((await projectService.getTask(task.id)).scheduledFollowups?.length ?? 0, 0);
+  await runService.shutdown();
+});
+
+test("scheduled follow-ups can be discarded before their delivery time", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-cancel-scheduled-followup-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Cancel the send", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Never send this.",
+    deliverAt: new Date(clock.now + 50).toISOString(),
+  });
+  const parked = (await projectService.getTask(task.id)).scheduledFollowups ?? [];
+  const parkedEntry = parked[0]!;
+  assert.equal(parked.length, 1);
+  await runService.sendFollowup({ taskId: task.id, message: "", messageId: parkedEntry.id, discard: true });
+  assert.equal((await projectService.getTask(task.id)).scheduledFollowups?.length ?? 0, 0);
+
+  clock.now += 100;
+  await new Promise((resolve) => setTimeout(resolve, 120));
+  assert.equal(fake.starts.length, 0);
+  await runService.shutdown();
+});
+
+test("scheduled follow-ups reject past or unparsable delivery times", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-reject-scheduled-followup-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Validate the time", checkCommand: "" });
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => new FakeOpenCodeRun()),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "Too late.", deliverAt: new Date(clock.now - 10).toISOString() }),
+    /future/i,
+  );
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "Broken clock.", deliverAt: "not-a-date" }),
+    /valid date/i,
+  );
+  await assert.rejects(
+    () => runService.sendFollowup({ taskId: task.id, message: "Mentioned.", deliverAt: new Date(clock.now + 1000).toISOString(), mentions: [{ agentId: "agent-x", name: "X" }] }),
+    /delayed send/i,
+  );
+  assert.equal((await projectService.getTask(task.id)).scheduledFollowups?.length ?? 0, 0);
+  await runService.shutdown();
+});
+
+test("overdue scheduled follow-ups deliver once after restart recovery", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-recover-scheduled-followup-state-"));
+  const clock = { now: Date.now() };
+  const projectService = new ProjectService({
+    stateRoot,
+    now: () => new Date(clock.now),
+    idGenerator: deterministicIds(),
+  });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Recover the send", checkCommand: "" });
+  await projectService.setTaskScheduledFollowups(task.id, [{
+    id: "followup_parked",
+    message: "Send this right after restart.",
+    deliverAt: new Date(clock.now - 10).toISOString(),
+    createdAt: new Date(clock.now - 60).toISOString(),
+  }]);
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(
+    projectService,
+    fakeRuntimeFactory(() => fake),
+    undefined,
+    undefined,
+    undefined,
+    { nowMs: () => clock.now },
+  );
+
+  await runService.recoverAfterRestart();
+  await waitForCondition(() => fake.starts.length === 1);
+  assert.equal((await projectService.getTask(task.id)).scheduledFollowups?.length ?? 0, 0);
+  await runService.shutdown();
+});
+
 function fakeRuntimeFactory(create: () => FakeOpenCodeRun): AgentRuntimeFactory {
   return {
     inspectAll: async () => ({ runtimes: [{

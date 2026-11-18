@@ -4037,6 +4037,17 @@ button.composer-diff {
   animation: composer-queued-in var(--duration-normal) var(--ease-out);
 }
 
+.composer-scheduled-row .composer-queued-icon {
+  color: var(--accent-text);
+}
+
+.composer-scheduled-when {
+  flex: 0 0 auto;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  white-space: nowrap;
+}
+
 .composer-queued-icon {
   display: inline-flex;
   flex: 0 0 auto;
@@ -5213,6 +5224,95 @@ button.composer-diff {
 
 .composer-submit.is-stop {
   background: transparent;
+}
+
+/* Hidden option on the send button: the clock only appears when the composer is
+   hovered or focused, so the toolbar keeps its quiet single-send silhouette. */
+.composer-send-later {
+  position: relative;
+  flex: 0 0 auto;
+}
+
+.composer-send-later-toggle {
+  display: inline-grid;
+  width: 30px;
+  height: 34px;
+  place-items: center;
+  border: none;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-icon-muted);
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--duration-fast) var(--ease-out), background var(--duration-fast) var(--ease-out), color var(--duration-fast) var(--ease-out);
+}
+
+.composer-card:hover .composer-send-later-toggle,
+.composer-card:focus-within .composer-send-later-toggle,
+.composer-send-later-toggle[aria-expanded="true"] {
+  opacity: 1;
+}
+
+.composer-send-later-toggle:hover:not(:disabled) {
+  background: var(--surface-hover);
+  color: var(--text-primary);
+}
+
+.composer-send-later-toggle:disabled {
+  cursor: default;
+  opacity: 0.35;
+}
+
+.composer-send-later-menu {
+  position: absolute;
+  right: 0;
+  bottom: calc(100% + 8px);
+  z-index: 30;
+  display: flex;
+  width: 280px;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-lg);
+  background: var(--surface-main);
+  box-shadow: var(--shadow-popover);
+}
+
+.composer-send-later-label {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  font-size: var(--text-md);
+  color: var(--text-primary);
+}
+
+.composer-send-later-label input {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--surface-subtle);
+  color: var(--text-primary);
+  font: inherit;
+}
+
+.composer-send-later-note {
+  margin: 0;
+  font-size: var(--text-sm);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.composer-send-later-error {
+  margin: 0;
+  font-size: var(--text-sm);
+  color: var(--danger);
+}
+
+.composer-send-later-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
 }
 
 .composer-submit.is-stop::before {

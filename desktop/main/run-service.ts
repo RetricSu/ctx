@@ -216,6 +216,7 @@ import type {
   StartPairWatchInput,
   StartSideChatInput,
   TaskConversationOutboxMessage,
+  TaskScheduledFollowup,
   TaskConversationState,
   TaskFollowupInput,
   TaskPermissionRequest,
@@ -354,6 +355,8 @@ export class TaskRunService {
   private readonly usageService: Pick<UsageService, "snapshot" | "refresh" | "refreshProvider"> | null;
   private readonly nowMs: () => number;
   private readonly scheduledTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** One timer per parked delayed-delivery follow-up, keyed by follow-up id. */
+  private readonly scheduledFollowupTimers = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly startingTaskPromises = new Map<string, Promise<TaskRunResult>>();
   private readonly pairUndeliveredQuestions = new Map<string, Array<{ id: string; question: string; runId: string; askedAt: string }>>();
   private readonly pairDeliveredThisTurn = new Set<string>();
@@ -1887,7 +1890,66 @@ export class TaskRunService {
 
   private async recoverScheduledTasks(): Promise<void> {
     const tasks = await this.projectService.listTasks();
-    for (const task of tasks) this.scheduleTask(task);
+    for (const task of tasks) {
+      this.scheduleTask(task);
+      // Delayed-delivery follow-ups survive restarts on the task record; overdue
+      // ones arm with a zero delay and deliver immediately.
+      for (const followup of task.scheduledFollowups ?? []) {
+        this.scheduleFollowupDelivery(task.id, followup);
+      }
+    }
+  }
+
+  /** Arm (or re-arm) the timer for one parked delayed-delivery follow-up. */
+  private scheduleFollowupDelivery(taskId: string, followup: TaskScheduledFollowup): void {
+    this.clearScheduledFollowup(followup.id);
+    const deliverAt = Date.parse(followup.deliverAt);
+    if (!Number.isFinite(deliverAt)) return;
+    const delay = Math.max(0, Math.min(deliverAt - this.nowMs(), MAX_SCHEDULE_DELAY_MS));
+    const timer = setTimeout(() => {
+      this.scheduledFollowupTimers.delete(followup.id);
+      void this.deliverScheduledFollowup(taskId, followup.id);
+    }, delay);
+    this.scheduledFollowupTimers.set(followup.id, timer);
+  }
+
+  private clearScheduledFollowup(followupId: string): void {
+    const timer = this.scheduledFollowupTimers.get(followupId);
+    if (!timer) return;
+    clearTimeout(timer);
+    this.scheduledFollowupTimers.delete(followupId);
+  }
+
+  private async deliverScheduledFollowup(taskId: string, followupId: string): Promise<void> {
+    const task = await this.projectService.getTask(taskId).catch(() => null);
+    const followup = task?.scheduledFollowups?.find((entry) => entry.id === followupId);
+    if (!task || !followup) return; // discarded while the timer was in flight
+    const deliverAt = Date.parse(followup.deliverAt);
+    if (Number.isFinite(deliverAt) && deliverAt > this.nowMs()) {
+      this.scheduleFollowupDelivery(taskId, followup);
+      return;
+    }
+    await this.projectService.setTaskScheduledFollowups(taskId, (task.scheduledFollowups ?? []).filter((entry) => entry.id !== followupId));
+    const attachments = await this.readScheduledFollowupAttachments(followup);
+    // Delivery is exactly what the send button does; the follow-up path owns
+    // queuing, resume, and idle-session handling.
+    await this.sendFollowup({ taskId, message: followup.message, ...(attachments.length ? { attachments } : {}) })
+      .catch((error: unknown) => {
+        console.error(`Scheduled follow-up on ${taskId} could not be delivered: ${error instanceof Error ? error.message : String(error)}`);
+      });
+  }
+
+  private async readScheduledFollowupAttachments(followup: TaskScheduledFollowup): Promise<ImageAttachmentInput[]> {
+    const metadata = followup.attachments ?? [];
+    if (metadata.length === 0) return [];
+    return Promise.all(metadata.map(async (attachment) => {
+      if (!attachment.storageId) throw new Error("A scheduled message image attachment has no storage id.");
+      return {
+        name: attachment.name,
+        mimeType: attachment.mimeType,
+        data: await this.eventStore.readImageAttachment(attachment.storageId),
+      };
+    }));
   }
 
   async runTask(taskId: string, attachments: ImageAttachmentInput[] = [], beforeStart?: () => Promise<void>): Promise<TaskRunResult> {
@@ -1980,9 +2042,38 @@ export class TaskRunService {
       // persisted conversation outbox. The trash can must reach them there too,
       // otherwise a "deleted" message is silently delivered with the next run.
       if (await this.discardOutboxFollowup(input.taskId, input.messageId)) return;
+      // Delayed sends are parked on the task record until their timer fires; discard removes them there too.
+      const parked = (await this.projectService.getTask(input.taskId).catch(() => null))?.scheduledFollowups ?? [];
+      if (parked.some((entry) => entry.id === input.messageId)) {
+        this.clearScheduledFollowup(input.messageId);
+        await this.projectService.setTaskScheduledFollowups(input.taskId, parked.filter((entry) => entry.id !== input.messageId));
+        return;
+      }
       throw new Error("The queued follow-up could not be discarded.");
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
+    // Delayed delivery: park this one message on the task record and hand it to the
+    // normal follow-up path when its time comes. This defers a single message only —
+    // it does not schedule the task itself (that is the task-level scheduledAt).
+    if (input.deliverAt) {
+      if (input.runId || (input.mentions?.length ?? 0) > 0) {
+        throw new Error("A delayed send cannot target a direct conversation or add mentions.");
+      }
+      const deliverAtMs = Date.parse(input.deliverAt);
+      if (!Number.isFinite(deliverAtMs)) throw new Error("The send time is not a valid date.");
+      if (deliverAtMs <= this.nowMs()) throw new Error("Choose a send time in the future.");
+      const task = await this.projectService.getTask(input.taskId);
+      const parked: TaskScheduledFollowup = {
+        id: `followup_${randomBytes(6).toString("hex")}`,
+        message,
+        deliverAt: input.deliverAt,
+        createdAt: new Date(this.nowMs()).toISOString(),
+        ...(attachments.length ? { attachments: await this.attachmentMetadata(attachments) } : {}),
+      };
+      await this.projectService.setTaskScheduledFollowups(input.taskId, [...(task.scheduledFollowups ?? []), parked]);
+      this.scheduleFollowupDelivery(input.taskId, parked);
+      return;
+    }
     // Card follow-up: send into a specific direct conversation, never the owner.
     if (input.runId) {
       await this.sendDirectCardFollowup(input.taskId, input.runId, message);
@@ -2745,6 +2836,8 @@ export class TaskRunService {
     this.supervisor.stop();
     for (const timer of this.scheduledTimers.values()) clearTimeout(timer);
     this.scheduledTimers.clear();
+    for (const timer of this.scheduledFollowupTimers.values()) clearTimeout(timer);
+    this.scheduledFollowupTimers.clear();
     const actives = [...this.activeRuns.values()];
     if (actives.length === 0) return;
     await Promise.all(actives.map(async (active) => {

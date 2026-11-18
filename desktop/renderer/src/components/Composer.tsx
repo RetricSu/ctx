@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { ClipboardEvent, DragEvent, KeyboardEvent, ReactElement } from "react";
-import { ArrowUp, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
+import { ArrowUp, CalendarClock, Circle, CornerUpLeft, Ellipsis, FileText, Folder, GitBranch, GitCommitHorizontal, Image as ImageIcon, LoaderCircle, Mic, Pencil, Plus, Square, Trash2, X } from "lucide-react";
 import type {
   AgentDefinition,
   AgentMention,
@@ -75,6 +75,11 @@ interface ComposerProps {
   attachmentsDisabled?: boolean;
   /** Follow-ups waiting for the Agent to finish the current turn. Shown in place of the context bar. */
   queuedFollowups: QueuedFollowupPreview[];
+  /** Follow-ups parked for delayed delivery; shown with their send time and a cancel action. */
+  scheduledFollowups?: ScheduledFollowupPreview[];
+  /** Follow-up mode only: undefined hides the send-later option on the send button. */
+  onScheduleSend?(deliverAt: string): void;
+  onDiscardScheduledFollowup?(messageId: string): void;
   /** Roster Agents that can be @-mentioned here (active, owner excluded). Undefined disables the mention menu. */
   mentionCandidates?: AgentDefinition[];
   /** Structured mentions submitted with the message; rendered as To-chips inside the card. */
@@ -117,6 +122,14 @@ export interface QueuedFollowupPreview {
   messageId: string;
   message: string;
   attachments: ImageAttachmentMetadata[];
+}
+
+export interface ScheduledFollowupPreview {
+  messageId: string;
+  message: string;
+  /** ISO timestamp of the planned delivery. */
+  deliverAt: string;
+  attachments?: ImageAttachmentMetadata[];
 }
 
 interface ComposerMentionChipProps {
@@ -275,12 +288,32 @@ export function Composer(props: ComposerProps): ReactElement {
   const resolvedRuntimeLabel = targetLabel(selectedRuntime, props.runtimeTarget, selectedModel);
   const runtimeLabel = resolvedRuntimeLabel;
   const hasAttachments = props.imageAttachments.length > 0 || props.fileAttachments.length > 0;
+  const scheduledFollowups = props.scheduledFollowups ?? [];
   const canSubmit = !props.disabled
     && !props.busy
     && !pendingMention
     && props.voiceStatus === "idle"
     && (props.value.trim() !== "" || hasAttachments);
+  // Scheduling works while the Agent is busy: the message simply waits for its time.
+  const canSchedule = props.onScheduleSend !== undefined
+    && !props.disabled
+    && !pendingMention
+    && props.voiceStatus === "idle"
+    && (props.value.trim() !== "" || hasAttachments);
   const showStop = Boolean(props.canStop && props.value.trim() === "" && !hasAttachments);
+  const [sendLaterOpen, setSendLaterOpen] = useState(false);
+  const [sendLaterAt, setSendLaterAt] = useState("");
+  const sendLaterValid = (() => {
+    if (!sendLaterAt) return false;
+    const parsed = new Date(sendLaterAt).getTime();
+    return Number.isFinite(parsed) && parsed > Date.now();
+  })();
+  const confirmSendLater = () => {
+    if (!sendLaterValid || !props.onScheduleSend) return;
+    props.onScheduleSend(new Date(sendLaterAt).toISOString());
+    setSendLaterOpen(false);
+    setSendLaterAt("");
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionMenuOpen && !event.nativeEvent.isComposing) {
@@ -351,7 +384,7 @@ export function Composer(props: ComposerProps): ReactElement {
       onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
-      {props.queuedFollowups.length > 0 ? (
+      {props.queuedFollowups.length > 0 || scheduledFollowups.length > 0 ? (
         <div className="composer-queued" aria-label="Queued messages">
           {props.queuedFollowups.map((queued) => (
             <QueuedFollowupRow
@@ -361,6 +394,13 @@ export function Composer(props: ComposerProps): ReactElement {
               onEdit={() => props.onEditQueuedFollowup(queued.messageId)}
               onSteer={() => props.onSteerQueuedFollowup(queued.messageId)}
               queued={queued}
+            />
+          ))}
+          {scheduledFollowups.map((scheduled) => (
+            <ScheduledFollowupRow
+              key={scheduled.messageId}
+              onDiscard={() => props.onDiscardScheduledFollowup?.(scheduled.messageId)}
+              scheduled={scheduled}
             />
           ))}
         </div>
@@ -603,6 +643,48 @@ export function Composer(props: ComposerProps): ReactElement {
                 <LoaderCircle className="voice-spinner" size={19} />
               )}
             </button>
+            {props.onScheduleSend && !showStop ? (
+              <div className="composer-send-later">
+                <button
+                  className="composer-send-later-toggle"
+                  type="button"
+                  aria-label="Schedule send"
+                  aria-expanded={sendLaterOpen}
+                  title="Schedule this message for later"
+                  disabled={!canSchedule && !sendLaterOpen}
+                  onClick={() => setSendLaterOpen((open) => !open)}
+                >
+                  <CalendarClock size={16} />
+                </button>
+                {sendLaterOpen ? (
+                  <div className="composer-send-later-menu" role="dialog" aria-label="Schedule this message">
+                    <label className="composer-send-later-label">
+                      <span>Send at</span>
+                      <input
+                        type="datetime-local"
+                        value={sendLaterAt}
+                        onChange={(event) => setSendLaterAt(event.target.value)}
+                      />
+                    </label>
+                    <p className="composer-send-later-note">This one message sends at the chosen time. The task itself is not scheduled.</p>
+                    {sendLaterAt && !sendLaterValid ? (
+                      <p className="composer-send-later-error" role="alert">Choose a time in the future.</p>
+                    ) : null}
+                    <div className="composer-send-later-actions">
+                      <button type="button" className="button-quiet" onClick={() => { setSendLaterOpen(false); setSendLaterAt(""); }}>Cancel</button>
+                      <button
+                        type="button"
+                        className="button-primary"
+                        disabled={!sendLaterValid}
+                        onClick={confirmSendLater}
+                      >
+                        Schedule send
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <button
               className={`composer-submit${showStop ? " is-stop" : ""}`}
               type="button"
@@ -745,6 +827,40 @@ function QueuedFollowupRow(props: {
             </button>
           </div>
         </details>
+      </div>
+    </div>
+  );
+}
+
+function ScheduledFollowupRow(props: {
+  scheduled: ScheduledFollowupPreview;
+  onDiscard(): void;
+}): ReactElement {
+  const label = props.scheduled.message || "Image attachment";
+  const when = new Date(props.scheduled.deliverAt);
+  const whenLabel = Number.isFinite(when.getTime())
+    ? when.toLocaleString(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })
+    : props.scheduled.deliverAt;
+  return (
+    <div className="composer-queued-row composer-scheduled-row">
+      <span className="composer-queued-icon" aria-hidden="true"><CalendarClock size={14} /></span>
+      <span className="composer-queued-text" title={label}>{label}</span>
+      <span className="composer-scheduled-when" title={`Scheduled to send at ${whenLabel}`}>Sends {whenLabel}</span>
+      {props.scheduled.attachments && props.scheduled.attachments.length > 0 ? (
+        <span className="composer-queued-attachments" title={`${props.scheduled.attachments.length} image attachment(s)`}>
+          <ImageIcon size={12} />{props.scheduled.attachments.length}
+        </span>
+      ) : null}
+      <div className="composer-queued-actions">
+        <button
+          className="composer-queued-icon-button"
+          type="button"
+          aria-label="Cancel scheduled send"
+          title="Cancel scheduled send"
+          onClick={props.onDiscard}
+        >
+          <Trash2 size={14} />
+        </button>
       </div>
     </div>
   );

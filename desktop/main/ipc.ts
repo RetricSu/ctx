@@ -1653,6 +1653,10 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
   if (!input.message.trim() && attachments.length === 0 && !((interrupt || discard) && messageId)) {
     throw new Error("A follow-up message or image attachment is required.");
   }
+  const deliverAt = input.deliverAt === undefined ? null : (assertString(input.deliverAt, "deliverAt"), input.deliverAt);
+  if (deliverAt && (interrupt || discard || runId || mentions.length > 0)) {
+    throw new Error("A delayed send cannot interrupt, discard, target a direct conversation, or add mentions.");
+  }
   return {
     taskId: input.taskId,
     message: input.message,
@@ -1662,6 +1666,7 @@ function assertTaskFollowupInput(value: unknown): TaskFollowupInput {
     ...(messageId ? { messageId } : {}),
     ...(interrupt ? { interrupt: true } : {}),
     ...(discard ? { discard: true } : {}),
+    ...(deliverAt ? { deliverAt } : {}),
   };
 }
 
