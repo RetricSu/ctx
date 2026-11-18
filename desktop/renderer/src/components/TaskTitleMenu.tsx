@@ -8,14 +8,16 @@ export function TaskTitleMenu(props: {
   icon: ReactElement;
   locked: boolean;
   canDelete?: boolean | undefined;
+  initialOpen?: boolean | undefined;
+  initialPane?: "rename" | "delete" | undefined;
   onCommit: (title: string) => void;
   onDelete?: (() => void) | undefined;
 }): ReactElement {
   const menuRef = useRef<HTMLDetailsElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
   const [draft, setDraft] = useState(props.title);
-  const [renaming, setRenaming] = useState(false);
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
+  const [renaming, setRenaming] = useState(props.initialPane === "rename");
+  const [confirmingDelete, setConfirmingDelete] = useState(props.initialPane === "delete");
   useDismissibleDetails(menuRef);
 
   useEffect(() => {
@@ -63,19 +65,23 @@ export function TaskTitleMenu(props: {
       <details
         className="task-title-menu"
         ref={menuRef}
+        open={props.initialOpen}
         onToggle={(event) => {
-          if (event.currentTarget.open) setDraft(props.title);
-          setRenaming(false);
-          setConfirmingDelete(false);
+          if (event.currentTarget.open) {
+            setDraft(props.title);
+          } else {
+            setRenaming(false);
+            setConfirmingDelete(false);
+          }
         }}
       >
         <summary className="icon-button compact" aria-label={`Task actions for ${props.title}`} title="Task actions">
           <Ellipsis size={16} />
         </summary>
-        <div className="task-title-menu-panel">
+        <div className="menu-panel task-title-menu-panel">
           {renaming ? (
             <form onSubmit={(event) => { event.preventDefault(); commit(); }}>
-              <label>
+              <label className="field">
                 <span>Rename task</span>
                 <input
                   ref={inputRef}
@@ -118,35 +124,35 @@ export function TaskTitleMenu(props: {
           ) : (
             <div className="task-title-menu-list" role="menu" aria-label={`Task actions for ${props.title}`}>
               <button
-                className="task-title-menu-item"
+                className="menu-item project-menu-tool"
                 type="button"
                 role="menuitem"
                 disabled={props.locked}
                 title={props.locked ? "Completed tasks cannot be renamed" : undefined}
                 onClick={startRename}
               >
-                <Pencil size={14} aria-hidden="true" />
+                <Pencil size={16} aria-hidden="true" />
                 <span>Rename…</span>
               </button>
               <button
-                className="task-title-menu-item"
+                className="menu-item project-menu-tool"
                 type="button"
                 role="menuitem"
                 onClick={() => void copyTitle()}
               >
-                <Copy size={14} aria-hidden="true" />
+                <Copy size={16} aria-hidden="true" />
                 <span>Copy title</span>
               </button>
               {props.canDelete && props.onDelete ? (
                 <>
-                  <div className="project-menu-separator" role="separator" />
+                  <div className="menu-separator" role="separator" />
                   <button
-                    className="task-title-menu-item is-destructive"
+                    className="menu-item project-menu-tool is-destructive"
                     type="button"
                     role="menuitem"
                     onClick={() => setConfirmingDelete(true)}
                   >
-                    <Trash2 size={14} aria-hidden="true" />
+                    <Trash2 size={16} aria-hidden="true" />
                     <span>Delete task</span>
                   </button>
                 </>

@@ -257,6 +257,14 @@ body {
   height: auto;
 }
 
+.fixture-titlebar-host.is-menu-open {
+  height: 200px;
+}
+
+.fixture-titlebar-host.is-menu-open .main-surface {
+  overflow: visible;
+}
+
 .fixture-frame-tray {
   width: 360px;
   height: 480px;
