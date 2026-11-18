@@ -1917,7 +1917,7 @@ export class TaskRunService {
       : task;
     const inventory = await this.runtimeFactory.inspectAll();
     const [prepared, fingerprint] = await Promise.all([
-      currentTask.agentSnapshot === null
+      currentTask.agentSnapshot === null || currentTask.agentSnapshot === undefined
         ? this.agentService.prepareTaskRun(taskId, inventory)
         : this.agentService.prepareAgentRun({ taskId, agentId: currentTask.ownerAgentId, inventory }),
       this.projectService.getWorktreeFingerprint(taskId),
