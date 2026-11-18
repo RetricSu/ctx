@@ -66,7 +66,7 @@ async function createWindow(): Promise<void> {
 
   const terminalOwnerId = mainWindow.webContents.id;
   mainWindow.webContents.once("destroyed", () => {
-    void terminalService?.stopMatching({ webContentsId: terminalOwnerId });
+    void terminalService?.stopMatching({ webContentsId: terminalOwnerId }).catch(console.error);
   });
   lockRenderer(mainWindow);
   mainWindow.on("close", (event) => {
@@ -337,6 +337,7 @@ app.whenReady().then(async () => {
   agentService = new AgentService(stateStore);
   projectService = new ProjectService({
     stateRoot,
+    withTerminalTeardown: (owner, operation) => terminalService ? terminalService.withTerminalTeardown(owner, operation) : operation(async () => undefined),
     withWorkspaceTeardown: (cwd, remove) => terminalService ? terminalService.withWorkspaceTeardown(cwd, remove) : remove(),
     store: stateStore,
     candidateGenerator: new RuntimeCandidateGenerator((target) => runtimeRegistry.createService(target)),

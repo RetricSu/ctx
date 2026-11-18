@@ -81,3 +81,52 @@ test("preparation rejection does not poison later task switches", async () => {
   assert.equal(errors.length, 1);
   assert.deepEqual(screens, ["recovered"]);
 });
+
+test("restoration remains busy and rejects input until snapshot and queued data are parsed", async () => {
+  const started = deferred<void>();
+  const parsed = deferred<void>();
+  const appended = deferred<void>();
+  const order: string[] = [];
+  const controller = new TerminalAttachment({
+    loading() { order.push("busy"); },
+    async restore() { started.resolve(); await parsed.promise; order.push("snapshot parsed"); },
+    async event() { await appended.promise; order.push("event parsed"); },
+    error(error) { throw error; },
+    settled() { order.push("ready"); },
+  }, async () => undefined);
+  const work = controller.attach(async () => snapshot("a"));
+  await started.promise;
+  assert.equal(controller.canInput, false, "both keyboard and paste stay gated");
+  controller.onEvent({ kind: "data", sessionId: "a", sequence: 1, data: "new output" });
+  parsed.resolve();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(controller.canInput, false, "queued output must be parsed too");
+  assert.deepEqual(order, ["busy", "snapshot parsed"]);
+  appended.resolve();
+  await work;
+  assert.equal(controller.canInput, true);
+  assert.deepEqual(order, ["busy", "snapshot parsed", "event parsed", "ready"]);
+  controller.onEvent({ kind: "stopped", sessionId: "a", sequence: 2, reason: "Workspace removed" });
+  assert.equal(controller.canInput, false, "a removed terminal cannot accept more input");
+});
+
+test("Stop can detach during restoration without reopening the input gate", async () => {
+  const started = deferred<void>();
+  const parsed = deferred<void>();
+  const detached: string[] = [];
+  let settled = 0;
+  const controller = new TerminalAttachment({
+    loading() {},
+    async restore() { started.resolve(); await parsed.promise; },
+    event() {}, error(error) { throw error; },
+    settled() { settled++; },
+  }, async (id) => { detached.push(id); });
+  const work = controller.attach(async () => snapshot("a"));
+  await started.promise;
+  controller.detach();
+  parsed.resolve();
+  await work;
+  assert.equal(controller.canInput, false);
+  assert.equal(settled, 0);
+  assert.deepEqual(detached, ["a"]);
+});

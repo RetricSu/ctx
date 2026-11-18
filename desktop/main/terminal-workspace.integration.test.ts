@@ -78,3 +78,55 @@ async function waitFor(predicate: () => boolean): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
+
+for (const action of ["task", "project"] as const) {
+  test(`${action} deletion preserves state and files when terminal termination fails`, async (t) => {
+    const root = mkdtempSync(path.join(os.tmpdir(), "ctx-terminal-transaction-"));
+    const git = (...args: string[]) => execFileSync("git", args, { cwd: root, stdio: "ignore" });
+    git("init"); git("config", "user.name", "test"); git("config", "user.email", "test@example.invalid");
+    writeFileSync(path.join(root, "README.md"), "test\n"); git("add", "."); git("commit", "-m", "initial");
+    let fail = true;
+    const terminals = new TerminalService(() => undefined, "/bin/sh", async (tree) => {
+      if (fail) throw new Error("termination failed");
+      await tree.stop();
+    });
+    t.after(async () => { fail = false; await terminals.stopAll(); });
+    const service = new ProjectService({
+      stateRoot: mkdtempSync(path.join(os.tmpdir(), "ctx-terminal-transaction-state-")),
+      withTerminalTeardown: terminals.withTerminalTeardown,
+      withWorkspaceTeardown: (cwd, remove) => terminals.withWorkspaceTeardown(cwd, remove),
+    });
+    const repo = await service.selectRepository(root);
+    const task = await service.createTask({ repoId: repo.repoId, title: "Retain on failure", checkCommand: "" });
+    const session = await terminals.start({ webContentsId: 1, repoId: repo.repoId, taskId: task.id, cwd: task.worktreePath });
+    const before = await service.getTask(task.id);
+    const remove = () => action === "task" ? service.deleteTask(task.id) : service.removeProject(repo.repoId);
+    await assert.rejects(remove(), /termination failed/);
+    assert.deepEqual(await service.getTask(task.id), before);
+    assert.equal((await service.listProjects()).some((project) => project.repoId === repo.repoId), true);
+    assert.equal(existsSync(task.worktreePath), true);
+    assert.doesNotThrow(() => terminals.write(session.sessionId, "echo still-running\n", 1));
+    fail = false;
+    await remove();
+    if (action === "task") {
+      await assert.rejects(service.getTask(task.id), /Unknown task/);
+      assert.equal(existsSync(task.worktreePath), false);
+    } else assert.equal((await service.listProjects()).some((project) => project.repoId === repo.repoId), false);
+  });
+}
+
+test("visible terminal receives a stopped notification on workspace teardown", async (t) => {
+  const cwd = mkdtempSync(path.join(os.tmpdir(), "ctx-terminal-notification-"));
+  let stopped = false;
+  const terminals = new TerminalService((_id, event) => controller.onEvent(event), "/bin/sh");
+  t.after(() => terminals.stopAll());
+  const controller = new TerminalAttachment({
+    loading() {}, restore() {}, settled() {}, error(error) { throw error; },
+    event(event) { if (event.kind === "stopped") stopped = true; },
+  }, async (id) => terminals.detach(id, 1));
+  await controller.attach(() => terminals.start({ webContentsId: 1, repoId: "repo", cwd }));
+  assert.equal(controller.canInput, true);
+  await terminals.withWorkspaceTeardown(cwd, async () => undefined);
+  assert.equal(stopped, true);
+  assert.equal(controller.canInput, false);
+});

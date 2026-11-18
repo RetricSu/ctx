@@ -1,3 +1,4 @@
+import { PtyProcessTree } from "./pty-process-tree.js";
 import { chmodSync, existsSync, realpathSync, statSync } from "node:fs";
 import { createRequire } from "node:module";
 import { randomBytes } from "node:crypto";
@@ -12,10 +13,10 @@ const MIN_SIZE = 1;
 const MAX_SIZE = 512;
 const DEFAULT_COLS = 80;
 const DEFAULT_ROWS = 24;
-const STOP_GRACE_MS = 500;
 const DEFAULT_LANG = "en_US.UTF-8";
 
 interface PtyProcess {
+  readonly pid: number;
   write(data: string): void;
   resize(columns: number, rows: number): void;
   kill(signal?: string): void;
@@ -38,9 +39,15 @@ type PtySpawn = (
 
 let ptySpawn: PtySpawn | undefined;
 
+export type TerminalTeardown = <T>(
+  owner: { repoId?: string; taskId?: string },
+  operation: (stop: () => Promise<void>) => Promise<T>,
+) => Promise<T>;
+
 export class TerminalService {
   private readonly sessions = new Map<string, {
     pty: PtyProcess;
+    tree: PtyProcessTree;
     webContentsId: number;
     cwd: string;
     repoId: string;
@@ -55,12 +62,14 @@ export class TerminalService {
   }>();
   private exitOrder = 0;
   private teardownQueue = Promise.resolve();
+  private readonly removingOwners = new Map<string, number>();
   private readonly removingWorkspaces = new Map<string, number>();
   private readonly activeSessions = new Map<number, string>();
 
   constructor(
     private readonly emit: (webContentsId: number, event: ProjectTerminalEvent) => void,
     private readonly shellPath = process.env.SHELL && process.env.SHELL.trim() ? process.env.SHELL : "/bin/zsh",
+    private readonly terminate = (tree: PtyProcessTree) => tree.stop(),
   ) {}
 
   async start(input: {
@@ -74,6 +83,9 @@ export class TerminalService {
     const cols = input.cols ?? DEFAULT_COLS;
     const rows = input.rows ?? DEFAULT_ROWS;
     assertTerminalSize(cols, rows);
+    if (this.removingOwners.has(`repo:${input.repoId}`) || (input.taskId && this.removingOwners.has(`task:${input.taskId}`))) {
+      throw new Error("This terminal owner is being removed.");
+    }
     if ([...this.removingWorkspaces.keys()].some((root) => containsWorkspace(root, input.cwd))) {
       throw new Error("This terminal workspace is being removed.");
     }
@@ -104,11 +116,14 @@ export class TerminalService {
     }
 
     if ([...this.sessions.values()].filter((session) => session.webContentsId === input.webContentsId).length >= MAX_SESSIONS_PER_WINDOW) {
-      throw new Error("最多保留 16 个终端会话，请先在不再使用的终端中执行 exit 释放会话。");
+      throw new Error("Up to 16 terminal sessions can be kept. Use Stop in an unused terminal to free a session.");
     }
 
     if ([...this.removingWorkspaces.keys()].some((root) => containsWorkspace(root, input.cwd))) {
       throw new Error("This terminal workspace is being removed.");
+    }
+    if (this.removingOwners.has(`repo:${input.repoId}`) || (input.taskId && this.removingOwners.has(`task:${input.taskId}`))) {
+      throw new Error("This terminal owner is being removed.");
     }
     const shell = this.shellPath;
     const pty = loadPtySpawn()(shell, shellLaunchArgs(shell), {
@@ -119,9 +134,11 @@ export class TerminalService {
       env: buildPtyEnvironment(),
       encoding: "utf8",
     });
+    const tree = new PtyProcessTree(pty.pid);
     const sessionId = `term_${randomBytes(6).toString("hex")}`;
     this.sessions.set(sessionId, {
       pty,
+      tree,
       webContentsId: input.webContentsId,
       cwd: input.cwd,
       repoId: input.repoId,
@@ -162,15 +179,27 @@ export class TerminalService {
     pty.onExit(({ exitCode }) => {
       const session = this.sessions.get(sessionId);
       if (!session) return;
+      // Reap the PTY session's background jobs even when the shell exits on
+      // its own. The process-tree helper shares in-flight cleanup with stop().
+      const explicitStop = session.stopping !== undefined;
+      void session.tree.stop().catch((error: unknown) => {
+        if (!explicitStop && !session.stopping && this.activeSessions.get(input.webContentsId) === sessionId) {
+          this.emit(input.webContentsId, { kind: "stop-error", sessionId,
+            message: error instanceof Error ? error.message : String(error), sequence: ++session.sequence });
+        }
+      });
       session.exitCode = exitCode;
       session.exitOrder = ++this.exitOrder;
-      session.sequence += 1;
-      if (this.activeSessions.get(input.webContentsId) === sessionId) {
-        this.emit(input.webContentsId, { kind: "exit", sessionId, exitCode, sequence: session.sequence });
+      if (this.activeSessions.get(input.webContentsId) === sessionId && !session.stopping) {
+        this.emit(input.webContentsId, { kind: "exit", sessionId, exitCode, sequence: ++session.sequence });
       }
     });
 
-    return { sessionId, cwd: input.cwd, shell, output: "", sequence: 0 };
+    const session = this.sessions.get(sessionId)!;
+    return {
+      sessionId, cwd: input.cwd, shell, output: session.output.join(""), sequence: session.sequence,
+      ...(session.exitCode === undefined ? {} : { exitCode: session.exitCode }),
+    };
   }
 
   write(sessionId: string, data: string, webContentsId: number): void {
@@ -208,17 +237,42 @@ export class TerminalService {
       throw new Error("Terminal session is not running.");
     }
     if (session.stopping) return session.stopping;
-    if (this.activeSessions.get(session.webContentsId) === sessionId) this.activeSessions.delete(session.webContentsId);
-    const stopping = session.exitCode === undefined ? killPty(session.pty) : Promise.resolve();
+    const stopping = this.terminate(session.tree);
     session.stopping = stopping;
     try {
       await stopping;
+      if (this.activeSessions.get(session.webContentsId) === sessionId) {
+        this.emit(session.webContentsId, { kind: "stopped", sessionId, reason: "Terminal stopped.", sequence: ++session.sequence });
+        this.activeSessions.delete(session.webContentsId);
+      }
       this.sessions.delete(sessionId);
     } catch (error) {
       delete session.stopping;
+      if (this.activeSessions.get(session.webContentsId) === sessionId) {
+        if (session.exitCode !== undefined) {
+          this.emit(session.webContentsId, { kind: "exit", sessionId, exitCode: session.exitCode, sequence: ++session.sequence });
+        }
+        this.emit(session.webContentsId, { kind: "stop-error", sessionId, message: error instanceof Error ? error.message : String(error), sequence: ++session.sequence });
+      }
       throw error;
     }
   }
+
+  readonly withTerminalTeardown: TerminalTeardown = async (owner, operation) => {
+    const keys = [owner.repoId ? `repo:${owner.repoId}` : null, owner.taskId ? `task:${owner.taskId}` : null]
+      .filter((key): key is string => key !== null);
+    for (const key of keys) this.removingOwners.set(key, (this.removingOwners.get(key) ?? 0) + 1);
+    try {
+      // The caller validates inside its state transaction before invoking stop.
+      return await operation(() => this.stopMatching(owner));
+    } finally {
+      for (const key of keys) {
+        const count = this.removingOwners.get(key)! - 1;
+        if (count) this.removingOwners.set(key, count);
+        else this.removingOwners.delete(key);
+      }
+    }
+  };
 
   async withWorkspaceTeardown(cwd: string, remove: () => Promise<void>): Promise<void> {
     const root = canonicalWorkspace(cwd);
@@ -326,34 +380,6 @@ function ensureSpawnHelperExecutable(ptyRoot: string): void {
       if (!(error instanceof Error)) throw error;
     }
   }
-}
-
-async function killPty(pty: PtyProcess): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
-    let settled = false;
-    let exitListener: { dispose(): void } | undefined;
-    const finish = (error?: Error) => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(killTimer);
-      clearTimeout(failureTimer);
-      exitListener?.dispose();
-      if (error) reject(error);
-      else resolve();
-    };
-    const killTimer = setTimeout(() => {
-      try { pty.kill("SIGKILL"); }
-      catch (error) { finish(error instanceof Error ? error : new Error(String(error))); }
-    }, STOP_GRACE_MS);
-    // A directory must not be deleted when process termination is unconfirmed.
-    const failureTimer = setTimeout(() => finish(new Error("Terminal did not exit; workspace removal was cancelled.")), 5_000);
-    try {
-      exitListener = pty.onExit(() => finish());
-      pty.kill("SIGTERM");
-    } catch (error) {
-      finish(error instanceof Error ? error : new Error(String(error)));
-    }
-  });
 }
 
 function canonicalWorkspace(cwd: string): string {

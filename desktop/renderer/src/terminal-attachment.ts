@@ -2,8 +2,8 @@ import type { ProjectTerminalEvent, ProjectTerminalSession } from "../../shared/
 
 interface AttachmentView {
   loading(): void;
-  restore(session: ProjectTerminalSession): void;
-  event(event: ProjectTerminalEvent): void;
+  restore(session: ProjectTerminalSession): void | Promise<void>;
+  event(event: ProjectTerminalEvent): void | Promise<void>;
   error(error: unknown): void;
   settled(): void;
 }
@@ -11,6 +11,7 @@ interface AttachmentView {
 /** Owns the snapshot/event handoff independently of React and xterm. */
 export class TerminalAttachment {
   private phase: "idle" | "attaching" | "attached" = "idle";
+  private stopped = false;
   private generation = 0;
   private queue = Promise.resolve();
   private session: ProjectTerminalSession | null = null;
@@ -26,6 +27,7 @@ export class TerminalAttachment {
     this.load = load;
     this.prepare = prepare;
     this.phase = "attaching";
+    this.stopped = false;
     const previous = this.session;
     this.session = null;
     this.view.loading();
@@ -34,7 +36,7 @@ export class TerminalAttachment {
         if (previous) await this.detachSession(previous.sessionId);
         if (generation !== this.generation) return;
         await prepare();
-        while (generation === this.generation) {
+        resnapshot: while (generation === this.generation) {
           this.pending = [];
           this.overflow = false;
           const snapshot = await load();
@@ -42,24 +44,28 @@ export class TerminalAttachment {
             await this.detachSession(snapshot.sessionId);
             return;
           }
-          const events = this.pending.filter((event) => event.sessionId === snapshot.sessionId && event.sequence > snapshot.sequence);
-          let sequence = snapshot.sequence;
-          const gap = events.some((event) => {
-            if (event.sequence <= sequence) return false;
-            if (event.sequence !== sequence + 1) return true;
-            sequence = event.sequence;
-            return false;
-          });
-          // A bounded queue may overflow while IPC resolves. Never parse a
-          // discontinuous ANSI stream: restore a fresh bounded snapshot instead.
-          if (this.overflow || gap) continue;
           this.session = { ...snapshot };
+          if (this.overflow) continue;
+          await this.view.restore(snapshot);
+          if (generation !== this.generation) return;
+          // Remain busy and queue events until xterm has parsed both the
+          // snapshot and all subsequent writes. Keyboard and paste share this gate.
+          while (this.pending.length || this.overflow) {
+            if (this.overflow) continue resnapshot;
+            const events = this.pending.splice(0);
+            for (const event of events) {
+              if (event.sessionId !== snapshot.sessionId || event.sequence <= this.session.sequence) continue;
+              if (event.sequence !== this.session.sequence + 1) continue resnapshot;
+              this.session.sequence = event.sequence;
+              if (event.kind === "stopped") this.stopped = true;
+              await this.view.event(event);
+              if (generation !== this.generation) return;
+            }
+          }
           this.phase = "attached";
-          this.view.restore(snapshot);
-          for (const event of events) this.onEvent(event);
-          this.pending = [];
           return;
         }
+
       } catch (error) {
         if (generation === this.generation) {
           const current = this.session;
@@ -95,8 +101,11 @@ export class TerminalAttachment {
       return;
     }
     session.sequence = event.sequence;
-    this.view.event(event);
+    if (event.kind === "stopped") this.stopped = true;
+    void Promise.resolve(this.view.event(event)).catch((error) => this.view.error(error));
   }
+
+  get canInput(): boolean { return this.phase === "attached" && !this.stopped; }
 
   get revision(): number { return this.generation; }
 

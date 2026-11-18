@@ -494,7 +494,6 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     assertString(repoId, "repoId");
     await projectService.removeProject(repoId);
-    await terminalService.stopMatching({ repoId });
   });
 
   ipcMain.handle(DESKTOP_IPC.updateProjectAcceptCheck, async (event, input: unknown) => {
@@ -959,9 +958,7 @@ export function registerDesktopIpc(
   ipcMain.handle(DESKTOP_IPC.deleteTask, async (event, taskId: unknown) => {
     assertTrustedSender(event);
     assertString(taskId, "taskId");
-    const result = await runService.deleteTask(taskId);
-    await terminalService.stopMatching({ taskId });
-    return result;
+    return runService.deleteTask(taskId);
   });
 
   ipcMain.handle(DESKTOP_IPC.abandonTask, async (event, taskId: unknown) => {
@@ -1138,7 +1135,7 @@ export function registerDesktopIpc(
     unsubscribeSpeechStreamEvents();
     unsubscribeUsageEvents();
     unsubscribePhoneBridgeEvents();
-    void terminalService.stopAll();
+    void terminalService.stopAll().catch(console.error);
     for (const channel of Object.values(DESKTOP_IPC)) {
       if (
         channel !== DESKTOP_IPC.taskEvent

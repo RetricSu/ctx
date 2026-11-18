@@ -870,7 +870,7 @@ test("workspace tools connect file, worktree, and terminal actions", () => {
   assert.match(terminalSource, /getComputedStyle\(container\)/);
   assert.match(terminalSource, /container\.addEventListener\("pointerdown", focusTerminal\)/);
   assert.match(terminalSource, /container\.removeEventListener\("pointerdown", focusTerminal\)/);
-  assert.match(terminalSource, /if \(pasteLocked\) return/);
+  assert.match(terminalSource, /if \(pasteLocked \|\|/);
   assert.match(terminalSource, /\(event\.metaKey \|\| event\.ctrlKey\) && key === "v"[\s\S]*pasteOnce\(\)/);
   assert.match(terminalSource, /stopPropagation[\s\S]*pasteOnce\(\)/);
   assert.match(terminalSource, /stopPropagation[\s\S]*addEventListener\("paste", onPaste, true\)/);

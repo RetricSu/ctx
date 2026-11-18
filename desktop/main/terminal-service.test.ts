@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -98,8 +99,6 @@ test("login shells get -il and PTY env drops Electron while filling locale", () 
   assert.deepEqual(shellLaunchArgs("/bin/sh"), ["-il"]);
   assert.match(serviceSource, /loadPtySpawn\(\)\(shell, shellLaunchArgs\(shell\)/);
   assert.doesNotMatch(serviceSource, /void this\.stop/);
-  assert.match(serviceSource, /pty\.kill\("SIGTERM"\)/);
-  assert.match(serviceSource, /pty\.kill\("SIGKILL"\)/);
 
   const env = buildPtyEnvironment({
     HOME: "/tmp",
@@ -157,6 +156,7 @@ test("task switching preserves background commands, bounded output, and exit sta
   const b = await service.start({ webContentsId: 1, repoId: "repo", taskId: "b", cwd });
   assert.notEqual(a.sessionId, b.sessionId);
   service.detach(b.sessionId, 1);
+  events.length = 0;
   service.write(a.sessionId, "printf 'background-%s\\n' alive; touch complete; exit 23\n", 1);
   // Wait without attaching the background terminal or streaming its output.
   await waitUntil(() => existsSync(path.join(cwd, "complete")));
@@ -243,4 +243,60 @@ test("workspace teardown serializes overlapping requests and recovers after remo
   assert.deepEqual(order, ["first", "second"]);
   await service.start({ webContentsId: 1, repoId: "repo", cwd });
   await service.stopAll();
+});
+
+test("stop failure keeps the visible session attached; successful retry notifies it", async (t) => {
+  const events: ProjectTerminalEvent[] = [];
+  let fail = true;
+  const service = new TerminalService((_id, event) => events.push(event), "/bin/sh", async (tree) => {
+    if (fail) throw new Error("termination denied");
+    await tree.stop();
+  });
+  t.after(async () => { fail = false; await service.stopAll(); });
+  const session = await service.start({ webContentsId: 1, repoId: "repo", cwd: mkdtempSync(pathJoin()) });
+  await assert.rejects(service.stop(session.sessionId, 1), /termination denied/);
+  assert.equal(events.some((event) => event.kind === "stop-error"), true);
+  assert.equal(events.some((event) => event.kind === "stopped"), false);
+  service.write(session.sessionId, "printf 'still-%s\\n' alive\n", 1);
+  await waitUntil(() => events.some((event) => event.kind === "data" && event.data.includes("still-alive")));
+  fail = false;
+  await service.stop(session.sessionId, 1);
+  assert.equal(events.some((event) => event.kind === "stopped" && event.sessionId === session.sessionId), true);
+  assert.equal(events.some((event) => event.kind === "exit"), false, "explicit stop has a distinct notification, without a misleading Enter-to-restart hint");
+});
+
+test("teardown terminates background children in separate job-control groups", async (t) => {
+  const cwd = mkdtempSync(pathJoin());
+  const service = new TerminalService(() => undefined, "/bin/sh");
+  t.after(() => service.stopAll());
+  const session = await service.start({ webContentsId: 1, repoId: "repo", cwd });
+  const pidFile = path.join(cwd, "background.pid");
+  service.write(session.sessionId, "sleep 60 & echo $! > background.pid\n", 1);
+  await waitUntil(() => existsSync(pidFile));
+  const child = Number(readFileSync(pidFile, "utf8").trim());
+  assert.ok(child > 1);
+  t.after(() => { try { process.kill(child, "SIGKILL"); } catch {} });
+  process.kill(child, 0);
+  assert.equal(Number(execFileSync("ps", ["-p", String(child), "-o", "pgid="], { encoding: "utf8" }).trim()), child);
+  await service.withWorkspaceTeardown(cwd, async () => {
+    assert.throws(() => process.kill(child, 0), (error: unknown) => (error as NodeJS.ErrnoException).code === "ESRCH");
+  });
+});
+
+
+test("shell exit also cleans up a nohup background child", async (t) => {
+  const cwd = mkdtempSync(pathJoin());
+  const service = new TerminalService(() => undefined, "/bin/sh");
+  t.after(() => service.stopAll());
+  const session = await service.start({ webContentsId: 1, repoId: "repo", cwd });
+  const pidFile = path.join(cwd, "nohup.pid");
+  service.write(session.sessionId, "nohup sleep 60 </dev/null >/dev/null 2>&1 & echo $! > nohup.pid\n", 1);
+  await waitUntil(() => existsSync(pidFile));
+  const child = Number(readFileSync(pidFile, "utf8").trim());
+  t.after(() => { try { process.kill(child, "SIGKILL"); } catch {} });
+  service.write(session.sessionId, "exit\n", 1);
+  await waitUntil(() => {
+    try { process.kill(child, 0); return false; }
+    catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  });
 });

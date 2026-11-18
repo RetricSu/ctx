@@ -2154,4 +2154,6 @@ export interface ResizeProjectTerminalInput {
 
 export type ProjectTerminalEvent =
   | { kind: "data"; sessionId: string; data: string; sequence: number }
-  | { kind: "exit"; sessionId: string; exitCode: number | null; sequence: number };
+  | { kind: "exit"; sessionId: string; exitCode: number | null; sequence: number }
+  | { kind: "stopped"; sessionId: string; reason: string; sequence: number }
+  | { kind: "stop-error"; sessionId: string; message: string; sequence: number };

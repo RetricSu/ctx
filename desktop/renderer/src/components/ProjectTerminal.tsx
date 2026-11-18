@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PointerEvent as ReactPointerEvent, ReactElement } from "react";
-import { LoaderCircle, RotateCcw, SquareTerminal, X } from "lucide-react";
+import { LoaderCircle, RotateCcw, Square, SquareTerminal, X } from "lucide-react";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
@@ -24,7 +24,6 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   const termRef = useRef<Terminal | null>(null);
   const fitAddonRef = useRef<FitAddon | null>(null);
   const sessionRef = useRef<ProjectTerminalSession | null>(null);
-  const replayingRef = useRef(false);
   const attachmentRef = useRef<TerminalAttachment | null>(null);
   const openRef = useRef(props.open);
   const exitedRef = useRef(false);
@@ -32,6 +31,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
   const restartRef = useRef<() => Promise<void>>(async () => undefined);
   const [session, setSession] = useState<ProjectTerminalSession | null>(null);
   const [busy, setBusy] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const [exited, setExited] = useState(false);
   const [height, setHeight] = useState(DEFAULT_HEIGHT);
   const [resizing, setResizing] = useState(false);
@@ -48,7 +48,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     const proposed = fitAddon.proposeDimensions();
     if (!proposed || proposed.cols < 2 || proposed.rows < 1) return;
     fitAddon.fit();
-    if (!api || !current || exitedRef.current) return;
+    if (!api || !current || exitedRef.current || !attachmentRef.current?.canInput) return;
     if (term.cols === lastSizeRef.current.cols && term.rows === lastSizeRef.current.rows) return;
     lastSizeRef.current = { cols: term.cols, rows: term.rows };
     void api.resizeProjectTerminal({
@@ -108,11 +108,11 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     termRef.current = term;
     fitAddonRef.current = fitAddon;
     hardenTerminalTextarea(container);
-    const focusTerminal = () => term.focus();
+    const focusTerminal = () => { if (attachmentRef.current?.canInput) term.focus(); };
     container.addEventListener("pointerdown", focusTerminal);
 
     const dataDisposable = term.onData((data) => {
-      if (replayingRef.current) return;
+      if (!attachmentRef.current?.canInput) return;
       if (exitedRef.current) {
         if (data === "\r" || data === "\n" || data === "\r\n") void restartRef.current();
         return;
@@ -131,7 +131,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     });
     let pasteLocked = false;
     const pasteOnce = () => {
-      if (pasteLocked) return;
+      if (pasteLocked || !attachmentRef.current?.canInput) return;
       const api = window.ctxDesktop;
       const current = sessionRef.current;
       if (!api || !current || exitedRef.current) return;
@@ -144,6 +144,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
       });
     };
     term.attachCustomKeyEventHandler((event) => {
+      if (!attachmentRef.current?.canInput) { event.preventDefault(); return false; }
       if (event.isComposing || event.key === "Process" || event.keyCode === 229) return false;
       if (event.type !== "keydown" || event.altKey || event.shiftKey) return true;
       const key = event.key.toLowerCase();
@@ -197,39 +198,61 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
         sessionRef.current = null;
         setSession(null);
         setBusy(true);
+        if (termRef.current) { termRef.current.options.disableStdin = true; termRef.current.blur(); }
         setExited(false);
         exitedRef.current = false;
       },
-      restore: (next) => {
+      restore: async (next) => {
         const term = termRef.current;
-        if (!term) return;
+        if (!term) throw new Error("Terminal view is unavailable.");
+        const revision = attachmentRef.current?.revision;
         term.reset();
-        replayingRef.current = true;
-        term.write(next.output, () => { replayingRef.current = false; });
+        term.options.disableStdin = true;
         setSession(next);
         sessionRef.current = next;
         lastSizeRef.current = { cols: term.cols, rows: term.rows };
-        if (next.exitCode !== undefined) showExit(next.exitCode);
-        requestAnimationFrame(() => term.focus());
+        setExited(next.exitCode !== undefined);
+        exitedRef.current = next.exitCode !== undefined;
+        await new Promise<void>((resolve) => term.write(next.output, resolve));
+        if (revision !== attachmentRef.current?.revision) return;
+        if (next.exitCode !== undefined) await writeTerminal(`\r\n[process exited with ${next.exitCode}]\r\nPress Enter to restart.\r\n`);
       },
-      event: (event) => {
-        if (event.kind === "data") termRef.current?.write(event.data);
-        else showExit(event.exitCode);
+      event: async (event) => {
+        if (event.kind === "data") await writeTerminal(event.data);
+        else if (event.kind === "exit") await showExit(event.exitCode);
+        else if (event.kind === "stopped") {
+          if (termRef.current) termRef.current.options.disableStdin = true;
+          setExited(true);
+          exitedRef.current = true;
+          await writeTerminal(`\r\n[${event.reason}]\r\n`);
+        } else await writeTerminal(`\r\n${event.message}\r\n`);
       },
       error: (caught) => {
         const term = termRef.current;
         term?.reset();
         term?.write(`\r\n${caught instanceof Error ? caught.message : String(caught)}\r\n`);
       },
-      settled: () => setBusy(false),
+      settled: () => {
+        setBusy(false);
+        const term = termRef.current;
+        if (term && attachmentRef.current?.canInput) {
+          term.options.disableStdin = false;
+          if (openRef.current) term.focus();
+        }
+      },
     }, async (id) => { await window.ctxDesktop?.detachProjectTerminal(id); });
   }
 
-  function showExit(exitCode: number | null) {
+  async function writeTerminal(data: string): Promise<void> {
+    const term = termRef.current;
+    if (term) await new Promise<void>((resolve) => term.write(data, resolve));
+  }
+
+  async function showExit(exitCode: number | null) {
     if (exitedRef.current) return;
     setExited(true);
     exitedRef.current = true;
-    termRef.current?.write(`\r\n[process exited with ${exitCode ?? "null"}]\r\nPress Enter to restart.\r\n`);
+    await writeTerminal(`\r\n[process exited with ${exitCode ?? "null"}]\r\nPress Enter to restart.\r\n`);
   }
 
   useEffect(() => window.ctxDesktop?.onTerminalEvent((event) => attachmentRef.current?.onEvent(event)), []);
@@ -266,10 +289,36 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     if (!props.open) return;
     const frame = requestAnimationFrame(() => {
       fitToPty();
-      termRef.current?.focus();
+      if (attachmentRef.current?.canInput) termRef.current?.focus();
     });
     return () => cancelAnimationFrame(frame);
   }, [fitToPty, props.open]);
+
+  const stop = async () => {
+    const api = window.ctxDesktop;
+    const current = sessionRef.current;
+    if (!api || !current || stopping) return;
+    attachmentRef.current?.detach();
+    const revision = attachmentRef.current?.revision;
+    setStopping(true);
+    setBusy(true);
+    if (termRef.current) termRef.current.options.disableStdin = true;
+    try {
+      await api.stopProjectTerminal(current.sessionId);
+      if (revision !== attachmentRef.current?.revision) return;
+      setExited(true);
+      exitedRef.current = true;
+      await writeTerminal("\r\n[Terminal stopped.] Use Restart to open a new shell.\r\n");
+    } catch (caught) {
+      if (revision !== attachmentRef.current?.revision) return;
+      // Reattach on failure so a surviving shell stays observable and usable.
+      await startSession();
+      await writeTerminal(`\r\n${caught instanceof Error ? caught.message : String(caught)}\r\n`);
+    } finally {
+      setStopping(false);
+      if (revision === attachmentRef.current?.revision) setBusy(false);
+    }
+  };
 
   const restart = async () => {
     const revision = attachmentRef.current?.revision;
@@ -323,6 +372,7 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
     <section
       className={`terminal-panel${props.open ? "" : " is-collapsed"}${resizing ? " is-resizing" : ""}`}
       aria-label="Project terminal"
+      aria-busy={busy}
       hidden={!props.open}
       style={props.open ? { height, flexBasis: height } : undefined}
     >
@@ -340,6 +390,16 @@ export function ProjectTerminal(props: ProjectTerminalProps): ReactElement {
           <small>{session ? shortPath(session.cwd) : "Project path"}</small>
         </span>
         <div className="terminal-heading-actions">
+          <button
+            className="icon-button compact"
+            type="button"
+            onClick={() => void stop()}
+            disabled={stopping || !session || exited}
+            aria-label="Stop terminal"
+            title="Stop"
+          >
+            <Square size={15} />
+          </button>
           <button
             className="icon-button compact"
             type="button"

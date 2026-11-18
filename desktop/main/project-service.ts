@@ -1,3 +1,4 @@
+import type { TerminalTeardown } from "./terminal-service.js";
 import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { mkdir, mkdtemp, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
@@ -148,6 +149,7 @@ export interface ProjectServiceOptions {
   checkTimeoutMs?: number;
   checkEnvironment?: NodeJS.ProcessEnv;
   mergeAndAcceptScriptPath?: string;
+  withTerminalTeardown?: TerminalTeardown;
   withWorkspaceTeardown?: (cwd: string, remove: () => Promise<void>) => Promise<void>;
 }
 
@@ -167,6 +169,7 @@ export interface CapturedDeliverySnapshot {
 }
 
 export class ProjectService {
+  private readonly withTerminalTeardown: TerminalTeardown;
   private readonly withWorkspaceTeardown: (cwd: string, remove: () => Promise<void>) => Promise<void>;
   private readonly stateRoot: string;
   private readonly store: DesktopStateStore;
@@ -187,6 +190,7 @@ export class ProjectService {
   private readonly memoryInterviews = new Map<string, MemoryInterviewSession>();
 
   constructor(options: ProjectServiceOptions) {
+    this.withTerminalTeardown = options.withTerminalTeardown ?? (async (_owner, operation) => operation(async () => undefined));
     this.withWorkspaceTeardown = options.withWorkspaceTeardown ?? (async (_cwd, remove) => remove());
     this.stateRoot = options.stateRoot;
     this.now = options.now ?? (() => new Date());
@@ -521,16 +525,17 @@ export class ProjectService {
   }
 
   async removeProject(repoId: string): Promise<void> {
-    const state = await this.loadState();
-    const repo = state.repos[repoId];
-    if (!repo) throw new Error(`Unknown repository: ${repoId}`);
-    if (this.projectKind(repo) === "inbox") throw new Error("Inbox cannot be removed.");
-    const active = Object.values(state.tasks).find((task) =>
-      task.repoId === repoId
-      && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
-    if (active) throw new Error(`Cannot remove “${repo.name}” while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
-    delete state.repos[repoId];
-    await this.saveState(state);
+    await this.withTerminalTeardown({ repoId }, (stop) => this.store.update(async (state) => {
+      const repo = state.repos[repoId];
+      if (!repo) throw new Error(`Unknown repository: ${repoId}`);
+      if (this.projectKind(repo) === "inbox") throw new Error("Inbox cannot be removed.");
+      const active = Object.values(state.tasks).find((task) =>
+        task.repoId === repoId
+        && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
+      if (active) throw new Error(`Cannot remove “${repo.name}” while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
+      await stop();
+      delete state.repos[repoId];
+    }));
   }
 
   async setTaskTitle(taskId: string, title: string, label?: TaskLabel): Promise<TaskRecord> {
@@ -949,7 +954,7 @@ export class ProjectService {
   }
 
   async deleteTask(taskId: string): Promise<TaskRecord> {
-    const { task, repoRoot } = await this.store.update((state) => {
+    return this.withTerminalTeardown({ taskId }, (stop) => this.store.update(async (state) => {
       const current = state.tasks[taskId];
       if (!current) throw new Error(`Unknown task: ${taskId}`);
       if (!canDeleteTask(current)) {
@@ -959,6 +964,26 @@ export class ProjectService {
         throw new Error("Task has already started and cannot be deleted.");
       }
 
+      const task = current;
+      const repoRoot = state.repos[task.repoId]?.repoRoot ?? null;
+      await stop();
+      if (task.placement === "isolated" && repoRoot) {
+        await this.withWorkspaceTeardown(task.worktreePath, async () => {
+          if (fs.existsSync(task.worktreePath)) await git(repoRoot, ["worktree", "remove", "--force", task.worktreePath]);
+          await git(repoRoot, ["worktree", "prune"]).catch(() => "");
+          if (task.branchName) {
+            await git(repoRoot, ["branch", "-D", task.branchName]).catch(() => "");
+          }
+          const taskWorktreeDir = path.join(this.stateRoot, "worktrees", task.id);
+          await rm(taskWorktreeDir, { recursive: true, force: true });
+        });
+      }
+
+      const reviewDir = path.join(this.stateRoot, "reviews", task.id);
+      await rm(reviewDir, { recursive: true, force: true }).catch(() => "");
+      const reviewArchive = path.join(this.stateRoot, "reviews", "archive", `${task.id}.json`);
+      await rm(reviewArchive, { force: true }).catch(() => "");
+      await this.diffPreviews.remove(taskId);
       if (current.handedOffFromTaskId && state.tasks[current.handedOffFromTaskId]) {
         state.tasks[current.handedOffFromTaskId] = {
           ...state.tasks[current.handedOffFromTaskId]!,
@@ -990,29 +1015,8 @@ export class ProjectService {
       }
 
       delete state.tasks[taskId];
-      const repo = state.repos[current.repoId];
-      return { task: current, repoRoot: repo?.repoRoot ?? null };
-    });
-
-    if (task.placement === "isolated" && repoRoot) {
-      await this.withWorkspaceTeardown(task.worktreePath, async () => {
-        await git(repoRoot, ["worktree", "remove", "--force", task.worktreePath]).catch(() => "");
-        await git(repoRoot, ["worktree", "prune"]).catch(() => "");
-        if (task.branchName) {
-          await git(repoRoot, ["branch", "-D", task.branchName]).catch(() => "");
-        }
-        const taskWorktreeDir = path.join(this.stateRoot, "worktrees", task.id);
-        await rm(taskWorktreeDir, { recursive: true, force: true }).catch(() => "");
-      });
-    }
-
-    const reviewDir = path.join(this.stateRoot, "reviews", task.id);
-    await rm(reviewDir, { recursive: true, force: true }).catch(() => "");
-    const reviewArchive = path.join(this.stateRoot, "reviews", "archive", `${task.id}.json`);
-    await rm(reviewArchive, { force: true }).catch(() => "");
-    await this.diffPreviews.remove(taskId);
-
-    return task;
+      return task;
+    }));
   }
 
   /**
