@@ -2520,14 +2520,13 @@ test("provisions a pinned inbox for tasks that do not belong to a project", asyn
   assert.equal(second.repoId, inbox.repoId);
 });
 
-test("worktree context helpers execute on task worktree without hitting repo-root idle lock", async () => {
+test("project and worktree context stay editable while a task is running", async () => {
   const repo = makeRepo();
   initializeCtx(repo);
   const service = makeService();
   const preflight = await service.selectRepository(repo);
   const task = await service.createTask({ repoId: preflight.repoId, title: "Worktree claims", checkCommand: "" });
 
-  // Set task status to running (which normally causes assertProjectContextIdle to throw on repoRoot)
   await service.setTaskStatus(task.id, "running");
 
   // getTaskContext works on worktree
@@ -2560,6 +2559,32 @@ test("worktree context helpers execute on task worktree without hitting repo-roo
   await service.deleteTaskClaim(task.id, "task.claim-one");
   const clearedContext = await service.getTaskContext(task.id);
   assert.equal(clearedContext.nodes.length, 0);
+
+  const createdRoot = await service.saveProjectClaim(preflight.repoId, null, null, {
+    id: "project.claim-one",
+    claim: "Claim in the primary checkout",
+    type: "decision",
+    lifecycle: "active",
+    policy: "advisory",
+    why: "The human can reorganize Context during a task",
+    owner: null,
+    anchors: [{ path: "README.md", watch: "file", lineStart: null, lineEnd: null, note: null }],
+    edges: [],
+    tags: [],
+  });
+  const rootNode = createdRoot.nodes.find((node) => node.id === "project.claim-one");
+  assert.ok(rootNode);
+  assert.equal((await service.getTaskContext(task.id)).nodes.length, 0);
+
+  const editedRoot = await service.saveProjectClaim(preflight.repoId, rootNode.id, rootNode.fileHash, {
+    ...rootNode,
+    claim: "Edited in the primary checkout while the task is running",
+  });
+  assert.equal(editedRoot.nodes[0]?.claim, "Edited in the primary checkout while the task is running");
+  const editedNode = editedRoot.nodes[0]!;
+  await service.verifyProjectClaim(preflight.repoId, editedNode.id);
+  const deletedRoot = await service.deleteProjectClaim(preflight.repoId, editedNode.id, editedNode.fileHash);
+  assert.equal(deletedRoot.nodes.length, 0);
 });
 
 test("deleteTask removes an unstarted queued todo task and cleans up worktree and state", async () => {

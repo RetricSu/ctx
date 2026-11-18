@@ -2206,18 +2206,12 @@ button.project-row {
   color: var(--success);
 }
 
-.context-control-summary,
-.context-control-lock {
+.context-control-summary {
   margin: 0;
   padding: 0 var(--space-6) var(--space-4);
   color: var(--text-secondary);
   font-size: var(--text-sm);
   line-height: 1.45;
-}
-
-.context-control-lock {
-  padding-top: 0;
-  color: var(--warning);
 }
 
 .context-control .context-diagnostics {

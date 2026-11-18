@@ -8,7 +8,6 @@ import { inspectProject } from "../../src/core.js";
 import type { ContextClaim, ProjectState } from "../../src/types.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 import { MAX_MEMORY_QUESTIONS, sourceInventoryHash } from "./candidates.js";
-import type { DesktopStateV4 } from "./desktop-state-store.js";
 import { CHECK_RESULT_STREAM_CHARS, splitLogLines, truncateTailWithNotice } from "../shared/check-log.js";
 import {
   type CandidateDraft,
@@ -907,14 +906,6 @@ export function hashFile(filePath: string): string {
 
 function isRecordValue(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-export function assertProjectContextIdle(state: DesktopStateV4, repoId: string): void {
-  const active = Object.values(state.tasks).find((task) => task.repoId === repoId
-    && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
-  if (active) {
-    throw new Error(`Context is read-only while “${active.title}” is ${active.status.replaceAll("_", " ")}.`);
-  }
 }
 
 export function repoIdForRoot(repoRoot: string): string {

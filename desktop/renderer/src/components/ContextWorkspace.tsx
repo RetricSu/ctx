@@ -31,7 +31,6 @@ interface ContextWorkspaceProps {
   snapshot: ProjectContextSnapshot | null;
   loading: boolean;
   busy: boolean;
-  readOnly: boolean;
   projectName: string;
   needsAttention: boolean;
   onReload(): void;
@@ -198,7 +197,6 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
             snapshot={props.snapshot}
             loading={props.loading}
             busy={props.busy}
-            readOnly={props.readOnly}
             query={query}
             groups={groups}
             view={view}
@@ -218,7 +216,7 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
               onChange={setDraft}
               onCancel={cancelEdit}
               onSave={() => void save()}
-              {...(!props.readOnly && selected ? { onDelete: () => void remove() } : {})}
+              {...(selected ? { onDelete: () => void remove() } : {})}
             />
           </div>
         ) : selected ? (
@@ -227,7 +225,6 @@ export function ContextWorkspace(props: ContextWorkspaceProps): ReactElement {
               node={selected}
               diagnostics={props.snapshot?.diagnostics.filter((diagnostic) => diagnostic.claimId === selected.id) ?? []}
               busy={props.busy}
-              readOnly={props.readOnly}
               onEdit={beginEdit}
               onDelete={() => void remove()}
               onVerify={() => { void props.onVerify(selected.id).catch(() => undefined); }}
@@ -245,7 +242,6 @@ function ListPane(props: {
   snapshot: ProjectContextSnapshot | null;
   loading: boolean;
   busy: boolean;
-  readOnly: boolean;
   query: string;
   groups: ClaimGroups;
   view: ContextView;
@@ -280,10 +276,6 @@ function ListPane(props: {
         <p className="context-control-summary">Open a project to inspect its claims.</p>
       )}
 
-      {props.readOnly ? (
-        <p className="context-control-lock">Claims stay read-only while a task is running.</p>
-      ) : null}
-
       {props.snapshot && props.snapshot.diagnostics.length > 0 ? (
         <details className="context-diagnostics">
           <summary><CircleAlert size={14} />{props.snapshot.diagnostics.length} graph diagnostic{props.snapshot.diagnostics.length === 1 ? "" : "s"}</summary>
@@ -307,7 +299,7 @@ function ListPane(props: {
         <button className="icon-button compact" type="button" onClick={props.onReload} disabled={props.loading || props.busy} aria-label="Refresh context">
           <RefreshCw size={15} />
         </button>
-        <button className="icon-button compact" type="button" onClick={props.onCreate} disabled={props.readOnly || props.busy || !props.snapshot} aria-label="New claim">
+        <button className="icon-button compact" type="button" onClick={props.onCreate} disabled={props.busy || !props.snapshot} aria-label="New claim">
           <Plus size={15} />
         </button>
       </div>
@@ -321,7 +313,7 @@ function ListPane(props: {
               : (
                 <>
                   <p>Protect the decisions that should outlive a single task.</p>
-                  <button className="button-primary" type="button" onClick={props.onCreate} disabled={props.readOnly || props.busy}>
+                  <button className="button-primary" type="button" onClick={props.onCreate} disabled={props.busy}>
                     <Plus size={15} /> New claim
                   </button>
                 </>
@@ -495,7 +487,6 @@ function ClaimInspector(props: {
   node: ContextGraphNode;
   diagnostics: ProjectContextSnapshot["diagnostics"];
   busy: boolean;
-  readOnly: boolean;
   onEdit(): void;
   onDelete(): void;
   onVerify(): void;
@@ -532,9 +523,9 @@ function ClaimInspector(props: {
         </section>
       ) : null}
       <div className="context-inspector-actions">
-        {!props.readOnly ? <ClaimDeleteControl busy={props.busy} onDelete={props.onDelete} /> : null}
-        <button className="button-secondary" type="button" onClick={props.onEdit} disabled={props.readOnly || props.busy}>Edit</button>
-        {node.health === "impacted" ? <button className="button-primary" type="button" onClick={props.onVerify} disabled={props.readOnly || props.busy}>Verify reviewed claim</button> : null}
+        <ClaimDeleteControl busy={props.busy} onDelete={props.onDelete} />
+        <button className="button-secondary" type="button" onClick={props.onEdit} disabled={props.busy}>Edit</button>
+        {node.health === "impacted" ? <button className="button-primary" type="button" onClick={props.onVerify} disabled={props.busy}>Verify reviewed claim</button> : null}
       </div>
       <small className="claim-file">{node.filePath}</small>
     </div>
