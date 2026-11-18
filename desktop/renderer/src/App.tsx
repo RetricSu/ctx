@@ -559,8 +559,6 @@ export function App(): ReactElement {
   const floorHeadline = formatFloorHeadline(countFloorTasks(projectTasks));
   const hasActiveRun = tasks.some((task) => ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status));
   const primaryCheckoutReady = Boolean(activeProject && canComposePrimaryTask(activeProject, tasks));
-  const contextReadOnly = Boolean(activeProject && tasks.some((task) => task.repoId === activeProject.repoId
-    && ["running", "needs_permission", "needs_input", "checking", "delivery_review"].includes(task.status)));
   const effectiveRuntimeReady = runtime.inspection?.runtimes.some((candidate) => candidate.id === effectiveRuntimeTarget.runtimeId && candidate.compatible) ?? false;
   const sideRuns = useMemo(() => agentRuns.filter((run) => run.lane === "side"), [agentRuns]);
   const memberRuns = useMemo(() => agentRuns.filter((run) => run.lane === "member"), [agentRuns]);
@@ -3652,7 +3650,6 @@ export function App(): ReactElement {
             snapshot={projectContext}
             loading={contextLoading}
             busy={busyAction !== null}
-            readOnly={contextReadOnly}
             projectName={activeProject.name}
             needsAttention={activeProject.ctxStatus === "needs_attention"}
             onReload={() => { void loadProjectContext(activeProject.repoId); }}

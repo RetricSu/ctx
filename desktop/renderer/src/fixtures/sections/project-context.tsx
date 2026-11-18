@@ -17,7 +17,6 @@ function ProjectContextFixture(props: { initialView?: "list" | "graph" } = {}): 
         snapshot={contextFixtureSnapshot}
         loading={false}
         busy={false}
-        readOnly={false}
         projectName="ctx"
         needsAttention={false}
         onReload={noop}

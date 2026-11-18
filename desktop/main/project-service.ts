@@ -100,7 +100,6 @@ import {
 
 import {
   assertDirectory,
-  assertProjectContextIdle,
   assertTaskContextMutable,
   canGenerateCandidates,
   candidateSignature,
@@ -2580,7 +2579,6 @@ export class ProjectService {
     const state = await this.loadState();
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
-    assertProjectContextIdle(state, repoId);
 
     const current = inspectProject(repo.repoRoot).claims.find((loaded) => loaded.claim.id === previousId);
     if (previousId !== null) {
@@ -2606,7 +2604,6 @@ export class ProjectService {
     const state = await this.loadState();
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
-    assertProjectContextIdle(state, repoId);
 
     const current = inspectProject(repo.repoRoot).claims.find((loaded) => loaded.claim.id === claimId);
     if (!current) throw new Error(`Claim no longer exists: ${claimId}`);
@@ -2624,7 +2621,6 @@ export class ProjectService {
     const state = await this.loadState();
     const repo = state.repos[repoId];
     if (!repo) throw new Error(`Unknown repository: ${repoId}`);
-    assertProjectContextIdle(state, repoId);
     verifyClaims(repo.repoRoot, [claimId]);
     await this.refreshRepository(repoId);
     return this.getProjectContext(repoId);
