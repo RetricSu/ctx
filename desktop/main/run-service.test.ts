@@ -520,6 +520,13 @@ test("TaskRunService starts a main-lane Agent, handles permissions, follow-up, a
   const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
   runService.subscribe((event) => runEvents.push(event));
 
+  // The handoff boundary must be visible before a runtime can emit its first event.
+  fake.promptHook = async () => {
+    const latest = (await runService.listTaskAgentRuns(task.id)).at(-1)!;
+    assert.ok(latest.promptStartedAt);
+    assert.ok(Number.isFinite(Date.parse(latest.promptStartedAt)));
+  };
+
   const result = await runService.runTask(task.id);
 
   assert.equal(result.sessionId, "session-run");

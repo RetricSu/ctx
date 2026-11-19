@@ -1,3 +1,4 @@
+import { RunActivity } from "./RunActivity.js";
 import { MarkdownTaskContext } from "./MarkdownResources.js";
 import { memo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
@@ -338,8 +339,8 @@ export const TaskThread = memo(function TaskThread(props: {
         />
       ) : null}
 
-      {showAgentWorkingHint ? (
-        <ThreadMessage role="assistant" model={props.agentRuns.at(-1)?.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}><p className="thinking-line">{props.agentName} is working</p></ThreadMessage>
+      {!props.projectKickoff && props.memoryStage === "idle" ? (
+        <RunActivity runs={props.agentRuns} timeline={props.timeline} sending={["create-task", "run-task"].includes(props.busyAction ?? "")} />
       ) : null}
     </section>
     </MarkdownTaskContext>

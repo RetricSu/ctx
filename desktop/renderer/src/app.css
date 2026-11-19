@@ -11187,3 +11187,25 @@ html.tray-anchor-above .tray-resize::after {
 .manager-entrustment > p { color: var(--text-secondary); font-size: var(--text-sm); margin: 0; }
 .floor-workspace > .manager-followups { max-height: 48%; overflow-y: auto; flex-shrink: 0; }
 .floor-workspace > .manager-followups.is-composing { max-height: 70%; }
+
+/* Quiet, live-only phase hint shared by task, Manager and side conversations. */
+.run-activity {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  margin: var(--space-3) 0;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  min-width: 0;
+}
+.run-activity-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.run-activity-time {
+  flex-shrink: 0;
+  color: var(--text-faint);
+  font-variant-numeric: tabular-nums;
+}
+.run-activity .status-dot { flex-shrink: 0; }

@@ -1286,6 +1286,8 @@ export interface AgentRun {
   updatedAt: string;
   completedAt: string | null;
   issue: string | null;
+  /** When ctx handed the latest turn to the runtime; not provider receipt or model compute time. */
+  promptStartedAt?: string;
   /** Accumulated busy execution time. Missing on legacy records. */
   activeMs?: number;
   /** Start of the current busy segment; null when not busy. Missing on legacy records. */

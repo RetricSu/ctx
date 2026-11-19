@@ -1,3 +1,4 @@
+import { RunActivity } from "./RunActivity.js";
 import { MarkdownTaskContext } from "./MarkdownResources.js";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent, ReactElement, UIEvent } from "react";
@@ -129,11 +130,7 @@ export function SideChatDrawer(props: SideChatDrawerProps): ReactElement {
       <SideChatHeader agentName={agentName} presentation={presentation} onClose={props.onClose} />
       <div className="side-chat-thread" ref={threadRef} onScroll={trackThreadStick}>
         {renderSideTimeline(props, handleQuote)}
-        {ui.working ? (
-          <ThreadMessage role="assistant" model={props.run.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}>
-            <p className="thinking-line" role="status">{agentName} is working</p>
-          </ThreadMessage>
-        ) : null}
+        {ui.working || sending ? <RunActivity runs={[props.run]} timeline={props.timeline} sending={sending} /> : null}
       </div>
       <footer>
         {ui.canCompose ? (

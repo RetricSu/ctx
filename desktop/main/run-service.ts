@@ -763,7 +763,7 @@ export class TaskRunService {
         status: "sent",
         source: "followup",
       });
-      this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
+      await this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
       await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
     } catch (error) {
       this.clearActive(resumed);
@@ -945,7 +945,7 @@ export class TaskRunService {
         source: "followup",
       });
       if (rejoined) {
-        this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
+        await this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
       } else {
         const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -955,7 +955,7 @@ export class TaskRunService {
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");
         const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, lane: "side", stageInstructions, handoff: null, repositorySnapshot: null });
-        this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
+        await this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
       }
     } catch (error) {
@@ -1301,7 +1301,7 @@ export class TaskRunService {
         source: "direct-mention",
       });
       if (rejoined) {
-        this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
+        await this.recordTurnPrompt(resumed, message, undefined, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, message, undefined, resumed.target.model ?? undefined);
       } else {
         const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -1313,7 +1313,7 @@ export class TaskRunService {
           `Latest message:\n\n${message}`,
         ].join("\n\n");
         const prompt = this.promptBuilder.build({ task, briefing, agent: run.agent, lane: "direct", stageInstructions, handoff: null, repositorySnapshot: null });
-        this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
+        await this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
       }
     } catch (error) {
@@ -3012,8 +3012,8 @@ export class TaskRunService {
           source: "initial",
         });
       }
-      this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments.length > 0);
       await beforeStart?.();
+      await this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments.length > 0);
       await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, initialAttachments);
       return { task, sessionId, runId: run.id, agentId: run.agent.agentId };
     } catch (error) {
@@ -3098,7 +3098,7 @@ export class TaskRunService {
         status: "sent",
         source: visibleFollowup.source ?? "followup",
       });
-      this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments.length > 0);
+      await this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments.length > 0);
       await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments);
     } catch (error) {
       if (active.reconnect?.turnPrompt && await this.retryOrFailActiveRun(active, errorMessage(error))) return;
@@ -3226,7 +3226,7 @@ export class TaskRunService {
       });
       if (rejoined) {
         if (followupPolicy) await this.supervisor.assertAuthorized(followupPolicy, followupPolicy.taskId, "inspect_task");
-        this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
+        await this.recordTurnPrompt(active, message, undefined, active.target.model ?? undefined, attachments.length > 0);
         await service.prompt(sessionId, message, undefined, active.target.model ?? undefined, attachments);
       } else {
         const transcript = continuityBrief;
@@ -3238,7 +3238,7 @@ export class TaskRunService {
           `Latest message from the user:\n\n${message}`,
         ].join("\n\n");
         const prompt = this.promptBuilder.buildDesk({ agent: run.agent, stageInstructions });
-        this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments.length > 0);
+        await this.recordTurnPrompt(active, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments.length > 0);
         await service.prompt(sessionId, prompt.prompt, prompt.system, active.target.model ?? undefined, attachments);
       }
     } catch (error) {
@@ -3510,7 +3510,8 @@ export class TaskRunService {
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "running", message });
   }
 
-  private recordTurnPrompt(active: ActiveRun, text: string, system: string | null | undefined, model: RuntimeModelRef | null | undefined, withAttachments: boolean): void {
+  private async recordTurnPrompt(active: ActiveRun, text: string, system: string | null | undefined, model: RuntimeModelRef | null | undefined, withAttachments: boolean): Promise<void> {
+    await this.workflowService.updateAgentRun(active.runId, { promptStartedAt: new Date().toISOString() });
     // Reconnect re-issues plain prompts on the same session. Turns that carried
     // image attachments are not replayed (the data is not retained), so those
     // keep the old fail-fast path.
@@ -3801,7 +3802,7 @@ export class TaskRunService {
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, followup.id);
       if (followup.followupPolicy) await this.supervisor.assertAuthorized(followup.followupPolicy, followup.followupPolicy.taskId, "inspect_task");
-      this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
+      await this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, followup.attachments.length > 0);
       await active.service.prompt(
         active.sessionId,
         promptText,
@@ -3852,6 +3853,7 @@ export class TaskRunService {
       const userPrompt = ownerFollowupPromptText(followup);
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, followup.id);
+      await this.workflowService.updateAgentRun(active.runId, { promptStartedAt: new Date().toISOString() });
       const sent = await steer.call(active.service, active.sessionId, promptText, followup.attachments, active.target.model ?? undefined);
       if (!sent) throw new Error("The Agent runtime did not accept the interruption.");
       return true;
@@ -4607,7 +4609,7 @@ ${message}`;
       const userPrompt = ownerFollowupPromptText(first);
       const promptBase = stashedNotes.length ? `${stashedNotes.join("\n\n")}\n\n${userPrompt}` : userPrompt;
       const promptText = await this.ownerPromptText(active, promptBase, first.id);
-      this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, first.attachments.length > 0);
+      await this.recordTurnPrompt(active, promptText, undefined, active.target.model ?? undefined, first.attachments.length > 0);
       await service.prompt(
         conversation.sessionId,
         promptText,
@@ -5916,7 +5918,7 @@ ${message}`;
       });
       if (rejoined) {
         const prompt = memberResumePrompt(item.message);
-        this.recordTurnPrompt(resumed, prompt, undefined, resumed.target.model ?? undefined, false);
+        await this.recordTurnPrompt(resumed, prompt, undefined, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, prompt, undefined, resumed.target.model ?? undefined);
       } else {
         const briefing = await this.projectService.getTaskBriefing(run.taskId) ?? await this.projectService.buildTaskBriefing(run.taskId);
@@ -5937,7 +5939,7 @@ ${message}`;
           squad,
           assignment: { ...assignment, status: "running", memberRunId: run.id, inputFingerprint: fingerprint },
         });
-        this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
+        await this.recordTurnPrompt(resumed, prompt.prompt, prompt.system, resumed.target.model ?? undefined, false);
         await service.prompt(sessionId, prompt.prompt, prompt.system, resumed.target.model ?? undefined);
       }
     } catch (error) {
