@@ -61,7 +61,7 @@ const sideTimelineBase: TaskTimelineItem[] = [
 function SideChatPanel(props: { status: AgentRunStatus; live?: boolean }): ReactElement {
   return (
     <SideChatDrawer
-      run={makeRun(1, props.status, { id: "run-side-1", lane: "side", agent: reviewerSnapshot })}
+      run={makeRun(1, props.status, { id: "run-side-1", lane: "side", agent: reviewerSnapshot, ...(props.status === "running" ? { promptStartedAt: new Date(Date.now() - 14_000).toISOString() } : {}) })}
       live={props.live ?? true}
       agent={reviewer}
       timeline={sideTimelineBase}

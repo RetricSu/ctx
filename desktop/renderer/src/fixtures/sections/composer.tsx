@@ -63,7 +63,7 @@ const queuedFollowupLong: QueuedFollowupPreview = {
   attachments: [],
 };
 
-function ComposerPanel(props: {
+export function ComposerPanel(props: {
   projectName?: string;
   branch?: string;
   commit?: string | null;

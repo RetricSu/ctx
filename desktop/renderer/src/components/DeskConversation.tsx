@@ -1,3 +1,4 @@
+import { RunActivity } from "./RunActivity.js";
 import { MarkdownTaskContext } from "./MarkdownResources.js";
 import type { CSSProperties, ReactElement, Ref } from "react";
 import type { AgentDefinition, AgentRun, TaskRunEvent, AbortToolCallInput } from "../../../shared/ipc.js";
@@ -19,7 +20,6 @@ import {
 import { AgentSharedImage, MessageAttachmentList } from "./thread-attachments.js";
 import {
   buildMessageTimings,
-  shouldShowAgentWorkingHint,
   splitsAssistantText,
   stripContinuityCandidates,
   type MessageTiming,
@@ -281,16 +281,7 @@ export function DeskConversation(props: DeskConversationProps): ReactElement {
             <span>Speak or type an instruction. Your activity will stay here.</span>
           </div>
         )}
-        {shouldShowAgentWorkingHint({
-          timeline: items,
-          taskStatus: run && isAgentRunInProgress(run.status) ? "running" : "ready_to_run",
-          busyAction: props.busyAction,
-          runStatuses: run ? [run.status] : [],
-        }) ? (
-          <ThreadMessage role="assistant" model={run?.runtimeTarget.model?.modelId ?? null} agent={props.agent ?? null}>
-            <p className="thinking-line">{props.agentName} is working…</p>
-          </ThreadMessage>
-        ) : null}
+        <RunActivity runs={props.runs} timeline={items} sending={props.busyAction === "desk-send"} />
       </div>
     </section>
     </MarkdownTaskContext>
