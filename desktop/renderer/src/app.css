@@ -11208,4 +11208,5 @@ html.tray-anchor-above .tray-resize::after {
   color: var(--text-faint);
   font-variant-numeric: tabular-nums;
 }
-.run-activity .status-dot { flex-shrink: 0; }
+.run-activity > svg { flex-shrink: 0; }
+.thread-message .run-activity { margin: 0; min-height: 44px; }

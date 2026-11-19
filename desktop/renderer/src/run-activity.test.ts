@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { AgentRun, TaskRunEvent } from "../../shared/ipc.js";
 import type { TaskTimelineItem } from "./task-timeline.js";
-import { activityElapsed, runActivity } from "./run-activity.js";
+import { activityReplyId, activityElapsed, runActivity } from "./run-activity.js";
 
 const stamp = (seconds: number) => new Date(1_800_000_000_000 + seconds * 1000).toISOString();
 const run = { id: "r1", status: "running", promptStartedAt: stamp(10), updatedAt: stamp(10), startedAt: stamp(0) } as AgentRun;
@@ -54,4 +54,25 @@ test("stage elapsed time formats seconds and minutes and clamps clock skew", () 
   assert.equal(activityElapsed(stamp(0), Date.parse(stamp(65))), "1m 5s");
   assert.equal(activityElapsed(stamp(10), Date.parse(stamp(0))), "0s");
   assert.equal(activityElapsed("invalid", Date.now()), "0s");
+});
+
+test("activity belongs to the latest visible reply in the current run and prompt", () => {
+  const old = item({ kind: "text", text: "Old reply" }, 2);
+  const first = item({ kind: "text", text: "New reply" }, 11);
+  const delta = item({ kind: "text", text: " " }, 12);
+  assert.equal(activityReplyId([run], [old]), null);
+  assert.equal(activityReplyId([run], [old, first, delta, tool("a", "running", 13)]), delta.id);
+  assert.equal(activityReplyId([run], [first, item({ kind: "text", text: "Other run" }, 14, "r2")]), first.id);
+  assert.equal(activityReplyId([run], [item({ kind: "text", text: "   " }, 11)]), null);
+});
+
+test("a new sent turn restores the placeholder while queued followups leave the active reply alone", () => {
+  const reply = item({ kind: "text", text: "Reply" }, 11);
+  const local: TaskTimelineItem = { id: "local", taskId: "t", kind: "local", text: "Next", createdAt: stamp(12), updatedAt: stamp(12) };
+  assert.equal(activityReplyId([run], [reply, local]), null);
+  assert.equal(activityReplyId([run], [reply, { ...local, queued: true }]), reply.id);
+  assert.equal(activityReplyId([run], [reply, item({ kind: "followup", status: "sent" }, 12)]), null);
+  assert.equal(activityReplyId([{ ...run, promptStartedAt: stamp(13) }], [reply]), null);
+  const next = item({ kind: "text", text: "Next reply" }, 14);
+  assert.equal(activityReplyId([run], [reply, local, next]), next.id);
 });

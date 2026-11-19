@@ -1,3 +1,4 @@
+import { activityElapsed, activityLabel, type RunActivity } from "../run-activity.js";
 import React, { Fragment, memo, useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactElement, ReactNode } from "react";
 import {
@@ -134,6 +135,7 @@ export const ThreadMessage = memo(function ThreadMessage(props: {
   children: ReactNode;
   copyText?: string;
   timing?: MessageTiming | null;
+  activity?: RunActivity | null;
   onQuote?(text: string): void;
   onOpenDetails?(): void;
 }): ReactElement {
@@ -177,7 +179,7 @@ export const ThreadMessage = memo(function ThreadMessage(props: {
                 </button>
               ) : null}
             </div>
-            {props.timing ? <MessageDuration timing={props.timing} {...(props.onOpenDetails ? { onOpenDetails: props.onOpenDetails } : {})} /> : null}
+            {props.timing ? <MessageDuration activity={props.activity ?? null} timing={props.timing} {...(props.onOpenDetails ? { onOpenDetails: props.onOpenDetails } : {})} /> : null}
           </footer>
         ) : null}
       </div>
@@ -192,6 +194,8 @@ export const ThreadMessage = memo(function ThreadMessage(props: {
   && previous.copyText === next.copyText
   && previous.onQuote === next.onQuote
   && previous.onOpenDetails === next.onOpenDetails
+  && previous.activity?.phase === next.activity?.phase
+  && previous.activity?.since === next.activity?.since
   && previous.timing?.startedAt === next.timing?.startedAt
   && previous.timing?.completedAt === next.timing?.completedAt
   && previous.timing?.state === next.timing?.state
@@ -217,13 +221,14 @@ export const AssistantTextMessage = memo(function AssistantTextMessage(props: {
   timingStartedAt: string | null;
   timingCompletedAt: string | null;
   timingState: MessageTiming["state"] | null;
+  activity?: RunActivity | null;
   onQuote(text: string): void;
   onOpenDetails(runId: string | null): void;
 }): ReactElement {
   const timing = props.timingStartedAt && props.timingState
     ? { startedAt: props.timingStartedAt, completedAt: props.timingCompletedAt, state: props.timingState } : null;
   return (
-    <ThreadMessage role="assistant" copyText={props.text} timing={timing} runId={props.runId}
+    <ThreadMessage role="assistant" copyText={props.text} timing={timing} activity={props.activity ?? null} runId={props.runId}
       model={props.model} agent={props.agent} onQuote={props.onQuote} onOpenDetails={() => props.onOpenDetails(props.runId)}>
       {isAnalysisMessage(props.text) ? <AnalysisMessage text={props.text} /> : <MarkdownMessage text={props.text} />}
     </ThreadMessage>
@@ -929,31 +934,32 @@ function inlineNode(token: MarkdownInline): ReactNode {
   return <em>{token.children.map((child, index) => <Fragment key={index}>{inlineNode(child)}</Fragment>)}</em>;
 }
 
-function MessageDuration(props: { timing: MessageTiming; onOpenDetails?(): void }): ReactElement {
+function MessageDuration(props: { activity?: RunActivity | null | undefined; timing: MessageTiming; onOpenDetails?(): void }): ReactElement {
+  const live = Boolean(props.activity) || props.timing.state === "working";
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    if (props.timing.completedAt) return;
+    if (props.timing.completedAt && !live) return;
     const interval = window.setInterval(() => setNow(Date.now()), 1_000);
     return () => window.clearInterval(interval);
-  }, [props.timing.completedAt]);
+  }, [props.timing.completedAt, live]);
   const startedAt = Date.parse(props.timing.startedAt);
-  const completedAt = props.timing.completedAt ? Date.parse(props.timing.completedAt) : now;
+  const completedAt = props.timing.completedAt && !live ? Date.parse(props.timing.completedAt) : now;
   const duration = formatDuration(Math.max(0, completedAt - startedAt));
-  const label = props.timing.state === "working"
-    ? `Working · ${duration}`
+  const label = live
+    ? `${props.activity ? activityLabel(props.activity) : "Working"} · ${duration}`
     : props.timing.state === "stopped"
       ? `Stopped after ${duration}`
       : `Worked for ${duration}`;
   return (
     <button
-      className={`message-duration is-${props.timing.state}`}
+      className={`message-duration is-${live ? "working" : props.timing.state}`}
       type="button"
       onClick={props.onOpenDetails}
       aria-label={`${label}. Open Agent details`}
-      title="Open Agent details"
+      title={props.activity ? `${activityLabel(props.activity)} ${activityElapsed(props.activity.since, now)} in this stage. Open Agent details` : "Open Agent details"}
     >
-      {props.timing.state === "completed" ? <CircleCheck size={13} /> : props.timing.state === "working" ? <LoaderCircle className="tool-event-spinner" size={13} /> : <CircleAlert size={13} />}
-      <span>{label}</span>
+      {live ? <LoaderCircle className="tool-event-spinner" size={13} aria-hidden="true" /> : props.timing.state === "completed" ? <CircleCheck size={13} /> : <CircleAlert size={13} />}
+      <span>{props.activity ? <><span role="status">{activityLabel(props.activity)}</span>{` · ${duration}`}</> : label}</span>
       <ChevronRight size={13} />
     </button>
   );
