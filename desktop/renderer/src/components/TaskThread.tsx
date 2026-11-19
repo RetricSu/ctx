@@ -1,3 +1,4 @@
+import { activityReplyId, runActivity, type RunActivity as RunActivityState } from "../run-activity.js";
 import { RunActivity } from "./RunActivity.js";
 import { MarkdownTaskContext } from "./MarkdownResources.js";
 import { memo, useState } from "react";
@@ -146,6 +147,10 @@ export const TaskThread = memo(function TaskThread(props: {
     task: props.task,
     timelineLength: props.timeline.length,
   });
+
+  const activity = !props.projectKickoff && props.memoryStage === "idle"
+    ? runActivity(props.agentRuns, props.timeline, ["create-task", "run-task"].includes(props.busyAction ?? "")) : null;
+  const replyId = activity ? activityReplyId(props.agentRuns, props.timeline) : null;
 
   return (
     <MarkdownTaskContext value={props.task.id}>
@@ -326,7 +331,7 @@ export const TaskThread = memo(function TaskThread(props: {
         </p>
       ) : null}
 
-      {renderTimeline(props)}
+      {renderTimeline(props, activity, replyId)}
 
       {props.handoffTransfer ? <HandoffProgress progress={props.handoffTransfer} onOpenControls={props.onOpenAgentDetails} /> : null}
 
@@ -339,15 +344,17 @@ export const TaskThread = memo(function TaskThread(props: {
         />
       ) : null}
 
-      {!props.projectKickoff && props.memoryStage === "idle" ? (
-        <RunActivity runs={props.agentRuns} timeline={props.timeline} sending={["create-task", "run-task"].includes(props.busyAction ?? "")} />
+      {activity && !replyId ? (
+        <ThreadMessage role="assistant" agent={speakingAgent(props.agentRuns, props.agents, props.agentRuns.at(-1)?.id ?? null) ?? props.agent ?? null}>
+          <RunActivity runs={props.agentRuns} timeline={props.timeline} sending={["create-task", "run-task"].includes(props.busyAction ?? "")} />
+        </ThreadMessage>
       ) : null}
     </section>
     </MarkdownTaskContext>
   );
 });
 
-function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[] {
+function renderTimeline(props: Parameters<typeof TaskThread>[0], activity: RunActivityState | null, replyId: string | null): ReactElement[] {
   const rendered: ReactElement[] = [];
   // Member assignments and direct @ conversations both render as cards anchored
   // right after their parent message (creation time), never as a second waterfall.
@@ -443,6 +450,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0]): ReactElement[]
       <AssistantTextMessage
         key={`text-${textKey}`}
         text={copyText}
+        activity={textTimingKey === replyId ? activity : null}
         runId={runId}
         model={speakingModel(props.agentRuns, runId)}
         agent={speakingAgent(props.agentRuns, props.agents, runId) ?? props.agent ?? null}

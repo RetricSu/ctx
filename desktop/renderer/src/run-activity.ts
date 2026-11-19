@@ -1,5 +1,5 @@
 import { isAgentRunBusy, type AgentRun } from "../../shared/ipc.js";
-import type { TaskTimelineItem } from "./task-timeline.js";
+import { splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 export interface RunActivity {
   phase: "preparing" | "starting" | "waiting" | "receiving" | "tool_pending" | "tools" | "checking" | "working";
@@ -62,4 +62,50 @@ export function activityElapsed(since: string | null, now: number): string {
   const elapsed = since ? Math.max(0, Math.floor((now - Date.parse(since)) / 1000)) : 0;
   if (!Number.isFinite(elapsed)) return "0s";
   return elapsed < 60 ? `${elapsed}s` : `${Math.floor(elapsed / 60)}m ${elapsed % 60}s`;
+}
+
+/** Latest visible reply in the executing turn, excluding history and queued followups. */
+export function activityReplyId(runs: readonly AgentRun[], timeline: readonly TaskTimelineItem[]): string | null {
+  const run = runs.at(-1);
+  if (!run) return null;
+  let reply: string | null = null;
+  let text = "";
+  let textId: string | null = null;
+  const flushText = () => {
+    if (stripContinuityCandidates(text).trim()) reply = textId;
+    text = "";
+    textId = null;
+  };
+  for (const item of timeline) {
+    if (item.kind === "local") {
+      if (!item.queued) {
+        flushText();
+        if (item.createdAt > (run.promptStartedAt ?? run.startedAt ?? run.updatedAt)) reply = null;
+      }
+      continue;
+    }
+    if (item.event.runId !== run.id || (run.promptStartedAt && item.createdAt < run.promptStartedAt)) continue;
+    if (item.event.kind === "text") {
+      text += item.event.text;
+      textId = item.id;
+    } else if (splitsAssistantText(item.event.kind)) {
+      flushText();
+      if (item.event.kind === "followup" && item.event.status === "sent") reply = null;
+    }
+  }
+  flushText();
+  return reply;
+}
+
+export function activityLabel(activity: RunActivity): string {
+  switch (activity.phase) {
+    case "preparing": return "Getting ready…";
+    case "starting": return "Starting up…";
+    case "waiting": return "Waiting for a reply…";
+    case "receiving": return "Writing a reply…";
+    case "tool_pending": return "Getting tools ready…";
+    case "tools": return "Running tools…";
+    case "checking": return "Checking the results…";
+    case "working": return "Working on it…";
+  }
 }

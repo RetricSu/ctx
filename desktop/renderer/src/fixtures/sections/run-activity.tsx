@@ -25,11 +25,15 @@ function ActivitySample({ dark = false }: { dark?: boolean }) {
 
 type MainPhase = "preparing" | "starting" | "waiting" | "tool-pending" | "tool-running" | "receiving" | "checking";
 
-function MainTaskPhase({ phase }: { phase: MainPhase }) {
+function MainTaskPhase({ phase, replied = false }: { phase: MainPhase; replied?: boolean }) {
   const start = new Date(Date.now() - 14_000).toISOString();
   const task = { ...makeTask(phase === "checking" ? "checking" : "running"), title: "给消息等待过程增加阶段提示", initialMessage: "检查消息发送后的等待过程，增加轻量的阶段提示，让我能知道当前在等什么。" };
   const run = makeRun(1, phase === "starting" ? "starting" : phase === "checking" ? "checking" : "running", { startedAt: start, updatedAt: start, promptStartedAt: start });
   const timeline: TaskTimelineItem[] = [];
+  if (replied) {
+    timeline.push({ id: "reply", taskId: task.id, kind: "run", createdAt: start, updatedAt: start,
+      event: { kind: "text", taskId: task.id, runId: run.id, sessionId: "s", text: "我会检查消息发送后的事件链路，并验证阶段提示的位置。" } });
+  }
   if (phase === "tool-pending" || phase === "tool-running") {
     timeline.push({ id: "tool", taskId: task.id, kind: "run", createdAt: start, updatedAt: start,
       event: { kind: "tool", taskId: task.id, runId: run.id, sessionId: "s", tool: "exec_command", status: phase === "tool-pending" ? "pending" : "running", title: "pnpm run test:desktop", callId: "a", detail: "pnpm run test:desktop" } });
@@ -60,6 +64,9 @@ export const section: FixtureSection = {
   component: "RunActivity",
   files: ["RunActivity.tsx", "run-activity.ts"],
   fixtures: [
+    { id: "main-replied-tools", title: "回复后 · 工具执行中", width: 840, render: () => <MainTaskPhase phase="tool-running" replied /> },
+    { id: "main-replied-waiting", title: "回复后 · 等待继续", width: 840, render: () => <MainTaskPhase phase="waiting" replied /> },
+    { id: "main-replied-tools-dark", title: "回复后 · 工具执行中 · 暗色", width: 840, theme: "dark", render: () => <MainTaskPhase phase="tool-running" replied /> },
     { id: "main-preparing", title: "主任务 · ctx 准备消息", width: 840, render: () => <MainTaskPhase phase="preparing" /> },
     { id: "main-starting", title: "主任务 · 启动运行时", width: 840, render: () => <MainTaskPhase phase="starting" /> },
     { id: "main-waiting", title: "主任务 · 等待模型 / 运行时", width: 840, render: () => <MainTaskPhase phase="waiting" /> },
