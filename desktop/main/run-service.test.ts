@@ -2273,6 +2273,33 @@ test("TaskRunService surfaces a runtime retrying signal as a reconnect status wi
   await runService.stopTask(task.id);
 });
 
+test("TaskRunService clears a reconnect notice as soon as assistant output resumes", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Reconnect then output", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  const runEvents: TaskRunEvent[] = [];
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({ kind: "retrying", sessionId: "session-run", attempt: 1, message: "Provider is reconnecting." });
+  await waitForCondition(() => runEvents.some((event) => event.kind === "status" && /Provider connection lost/.test(event.message)));
+  fake.emit({ kind: "text", sessionId: "session-run", text: "Recovered output", delta: "Recovered output" });
+  await waitForCondition(() => runEvents.some((event) => event.kind === "text" && event.text === "Recovered output"));
+
+  const restoredIndex = runEvents.findIndex((event) => event.kind === "status" && event.message === "Provider connection restored.");
+  const outputIndex = runEvents.findIndex((event) => event.kind === "text" && event.text === "Recovered output");
+  assert.ok(restoredIndex >= 0, "resumed output must clear the reconnect notice before idle");
+  assert.ok(restoredIndex < outputIndex, "recovery must be recorded before the resumed output");
+
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForStatus(projectService, task.id, "delivery_review");
+  assert.equal(runEvents.filter((event) => event.kind === "status" && event.message === "Provider connection restored.").length, 1);
+});
+
 test("TaskRunService clears a reconnect notice when recovery ends in idle", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));

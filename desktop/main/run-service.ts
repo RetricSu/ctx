@@ -3262,6 +3262,7 @@ export class TaskRunService {
     if (event.kind === "text") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       if (active.lane === "member") active.sendingFollowup = false;
+      await this.emitReconnectResumed(active);
       if (active.reconnect) {
         active.reconnect.streamed = true;
         // Output started, so the channel is back and any queued retry is redundant.
@@ -3282,6 +3283,7 @@ export class TaskRunService {
     if (event.kind === "tool") {
       if (!this.isActiveSessionEvent(active, event.sessionId)) return;
       if (active.lane === "member") active.sendingFollowup = false;
+      await this.emitReconnectResumed(active);
       if (active.lane === "main") {
         if (!active.currentTurnTools) active.currentTurnTools = [];
         active.currentTurnTools.push(event.title || event.tool);
@@ -3408,15 +3410,7 @@ export class TaskRunService {
       if (active.reconnect?.timer) return;
       // A turn that is about to complete normally ends the reconnect watch; the
       // next prompt dispatch re-arms it with fresh content.
-      const reconnectWasActive = active.reconnect !== null && active.lastReconnectKey !== null;
-      if (reconnectWasActive) {
-        await this.recordAndEmit(active, {
-          ...identity,
-          kind: "status",
-          status: "running",
-          message: reconnectResumedMessage(),
-        });
-      }
+      await this.emitReconnectResumed(active);
       this.clearReconnect(active);
       active.idleHandling = true;
       try {
@@ -3508,6 +3502,12 @@ export class TaskRunService {
     if (active.lastReconnectKey === message) return;
     active.lastReconnectKey = message;
     await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "running", message });
+  }
+
+  private async emitReconnectResumed(active: ActiveRun): Promise<void> {
+    if (active.lastReconnectKey === null) return;
+    active.lastReconnectKey = null;
+    await this.recordAndEmit(active, { taskId: active.taskId, kind: "status", status: "running", message: reconnectResumedMessage() });
   }
 
   private async recordTurnPrompt(active: ActiveRun, text: string, system: string | null | undefined, model: RuntimeModelRef | null | undefined, withAttachments: boolean): Promise<void> {
