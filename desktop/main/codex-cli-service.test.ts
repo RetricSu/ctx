@@ -237,6 +237,163 @@ test("Codex CLI surfaces nested error notification messages instead of a generic
   }
 });
 
+test("Codex MCP elicitation approval is surfaced as a permission prompt and answered with accept", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-elicit-accept-"));
+  const logPath = path.join(root, "responses.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexElicitationBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Elicit task");
+    const prompt = service.promptText(sessionId, "Control the app.");
+    const permission = await waitForEvent(
+      events,
+      service,
+      (event) => event.kind === "permission" && event.request.metadata.mode === "openaiForm",
+    );
+    assert.equal(permission.kind, "permission");
+    if (permission.kind !== "permission") throw new Error("unreachable");
+    assert.equal(permission.request.action, "Computer Use approval");
+    assert.deepEqual(permission.request.resources, ['Allow Computer Use to use "s2k"?']);
+    assert.equal(await service.respondPermission(sessionId, permission.request.requestId, "once"), true);
+    assert.equal(await prompt, "done");
+
+    const responses = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    // ctx must declare form-elicitation support or Codex declines these at the protocol level.
+    const initialize = responses.find((message) => message.method === "initialize");
+    assert.deepEqual(initialize?.params.capabilities.extensions, { "openai/elicitation": { form: {} } });
+    const elicitationResponse = responses.find((message) => message.id === 9001);
+    assert.deepEqual(elicitationResponse?.result, { action: "accept", content: null, _meta: null });
+  } finally {
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+    await service.stop();
+  }
+});
+
+test("Codex MCP elicitation rejection is answered with decline", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-elicit-decline-"));
+  const logPath = path.join(root, "responses.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexElicitationBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Elicit task");
+    const prompt = service.promptText(sessionId, "Control the app.");
+    const permission = await waitForEvent(events, service, (event) => event.kind === "permission");
+    if (permission.kind !== "permission") throw new Error("unreachable");
+    assert.equal(await service.respondPermission(sessionId, permission.request.requestId, "reject"), true);
+    assert.equal(await prompt, "done");
+
+    const responses = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const elicitationResponse = responses.find((message) => message.id === 9001);
+    assert.deepEqual(elicitationResponse?.result, { action: "decline", content: null, _meta: null });
+  } finally {
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+    await service.stop();
+  }
+});
+
+test("Codex MCP elicitation modes ctx cannot answer are canceled without a fatal error", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-elicit-url-"));
+  const logPath = path.join(root, "responses.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexElicitationBinary("url"));
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Elicit task");
+    const prompt = service.promptText(sessionId, "Open the login URL.");
+    assert.equal(await prompt, "done");
+    // Cancellation is handed back to Codex only; no fatal error event, no zombie prompt.
+    assert.equal(events.some((event) => event.kind === "error"), false);
+    assert.equal(events.some((event) => event.kind === "permission"), false);
+
+    const responses = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    const elicitationResponse = responses.find((message) => message.id === 9001);
+    assert.deepEqual(elicitationResponse?.result, { action: "cancel", content: null, _meta: null });
+  } finally {
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+    await service.stop();
+  }
+});
+
+test("Codex serverRequest/resolved clears pending elicitation prompts as cancelled", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-elicit-resolved-"));
+  const logPath = path.join(root, "responses.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexElicitationBinary("openaiForm", true));
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Elicit task");
+    const prompt = service.promptText(sessionId, "Control the app.");
+    const permission = await waitForEvent(events, service, (event) => event.kind === "permission");
+    if (permission.kind !== "permission") throw new Error("unreachable");
+
+    // Codex resolves the request itself (turn interrupted) before the user answers.
+    const resolved = await waitForEvent(
+      events,
+      service,
+      (event) => event.kind === "permission-replied" && event.requestId === permission.request.requestId,
+    );
+    assert.equal(resolved.kind, "permission-replied");
+    if (resolved.kind !== "permission-replied") throw new Error("unreachable");
+    assert.equal(resolved.reply, "cancelled");
+    assert.equal(await prompt, "done");
+    // The stale prompt no longer accepts replies.
+    assert.equal(await service.respondPermission(sessionId, permission.request.requestId, "once"), false);
+  } finally {
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+    await service.stop();
+  }
+});
+
 function waitForEvent(
   events: AgentRuntimeEvent[],
   service: CodexCliService,
@@ -315,6 +472,66 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
     }, 10);
     return;
   }
+  if (message.id !== undefined) reply(message.id, {});
+});
+`;
+}
+
+function fakeCodexElicitationBinary(mode = "openaiForm", resolveBeforeAnswer = false): string {
+  const params = mode === "url"
+    ? {
+      threadId: "thread-relay",
+      turnId: "turn-one",
+      serverName: "cua_repl",
+      environmentId: null,
+      mode: "url",
+      _meta: null,
+      message: "Open this URL to continue",
+      url: "https://example.invalid/login",
+      elicitationId: "elicitation-one",
+    }
+    : {
+      threadId: "thread-relay",
+      turnId: "turn-one",
+      serverName: "cua_repl",
+      environmentId: null,
+      mode,
+      _meta: { connector_name: "Computer Use" },
+      message: 'Allow Computer Use to use "s2k"?',
+      requestedSchema: { type: "object", properties: {} },
+    };
+  const resolveFirst = resolveBeforeAnswer
+    ? `setTimeout(() => {
+      notify("serverRequest/resolved", { threadId: "thread-relay", requestId: 9001 });
+      finish();
+    }, 50);`
+    : "";
+  return `#!/usr/bin/env node
+const fs = require("node:fs");
+const readline = require("node:readline");
+if (process.argv.includes("--version")) {
+  process.stdout.write("codex-cli 0.149.0\\n");
+  process.exit(0);
+}
+const reply = (id, result) => process.stdout.write(JSON.stringify({ id, result }) + "\\n");
+const notify = (method, params) => process.stdout.write(JSON.stringify({ method, params }) + "\\n");
+const finish = () => {
+  notify("item/agentMessage/delta", { threadId: "thread-relay", turnId: "turn-one", delta: "done" });
+  notify("turn/completed", { threadId: "thread-relay", turnId: "turn-one", turn: { id: "turn-one", status: "completed" } });
+};
+readline.createInterface({ input: process.stdin }).on("line", (line) => {
+  const message = JSON.parse(line);
+  if (process.env.FAKE_CODEX_LOG) fs.appendFileSync(process.env.FAKE_CODEX_LOG, JSON.stringify(message) + "\\n");
+  if (message.method === "initialize") return reply(message.id, { capabilities: {} });
+  if (message.method === "thread/start") return reply(message.id, { thread: { id: "thread-relay" } });
+  if (message.method === "thread/name/set") return reply(message.id, {});
+  if (message.method === "turn/start") {
+    reply(message.id, { turn: { id: "turn-one" } });
+    setTimeout(() => process.stdout.write(JSON.stringify({ id: 9001, method: "mcpServer/elicitation/request", params: ${JSON.stringify(params)} }) + "\\n"), 10);
+    ${resolveFirst}
+    return;
+  }
+  if (message.id === 9001) return finish();
   if (message.id !== undefined) reply(message.id, {});
 });
 `;

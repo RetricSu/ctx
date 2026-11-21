@@ -166,7 +166,14 @@ export class CodexCliService implements AgentRuntimeService {
     try {
       await this.request("initialize", {
         clientInfo: { name: "ctx", title: "Ctx Desktop", version: "0.1.0" },
-        capabilities: { experimentalApi: true, requestAttestation: false },
+        capabilities: {
+          experimentalApi: true,
+          requestAttestation: false,
+          // Declare form-elicitation support so Codex forwards MCP elicitation
+          // requests (e.g. the bundled computer-use plugin's per-app approval)
+          // to ctx instead of declining them at the protocol level.
+          extensions: { "openai/elicitation": { form: {} } },
+        },
       });
       this.notify("initialized");
       this.setStatus("running");
@@ -502,6 +509,10 @@ export class CodexCliService implements AgentRuntimeService {
       this.emit({ kind: "permission", request: permissionRequest(requestId, sessionId, request.method, params) });
       return;
     }
+    if (request.method === "mcpServer/elicitation/request") {
+      this.handleElicitationRequest(request.id, sessionId, params);
+      return;
+    }
     if (request.method === "item/tool/requestUserInput") {
       const requestId = `codex:${String(request.id)}`;
       const questions = Array.isArray(params.questions)
@@ -524,9 +535,74 @@ export class CodexCliService implements AgentRuntimeService {
     this.write({ id: request.id, error: { code: -32601, message: `Ctx does not implement ${request.method}.` } });
   }
 
+  /**
+   * Codex forwards MCP elicitation requests here (e.g. the bundled computer-use
+   * plugin asking "Allow Computer Use to use \"SomeApp\"?"). Message-only form
+   * elicitations become a regular ctx permission prompt; anything ctx cannot
+   * answer (URL flows, user verification, forms with input fields) is canceled
+   * with an explanatory error event instead of failing opaquely downstream.
+   */
+  private handleElicitationRequest(
+    rpcId: number | string,
+    sessionId: string,
+    params: Record<string, unknown>,
+  ): void {
+    const mode = stringValue(params.mode);
+    const message = stringValue(params.message);
+    const schemaProperties = isRecord(params.requestedSchema) && isRecord(params.requestedSchema.properties)
+      ? params.requestedSchema.properties
+      : {};
+    const messageOnlyForm = (mode === "form" || mode === "openai/form" || mode === "openaiForm")
+      && Boolean(message)
+      && Object.keys(schemaProperties).length === 0;
+    if (messageOnlyForm) {
+      const requestId = `codex:${String(rpcId)}`;
+      this.approvals.set(requestId, { rpcId, method: "mcpServer/elicitation/request", sessionId, params });
+      this.emit({ kind: "permission", request: permissionRequest(requestId, sessionId, "mcpServer/elicitation/request", params) });
+      return;
+    }
+    const reason = mode === "url"
+      ? "URL elicitation is not supported by ctx"
+      : mode === "userVerification" || mode === "openai/userVerification"
+        ? "user verification elicitation is not supported by ctx"
+        : message
+          ? "elicitation forms with input fields are not supported by ctx yet"
+          : `unsupported elicitation mode '${mode ?? "unknown"}'`;
+    // Hand the cancellation back to Codex without a ctx event: the declined
+    // tool call returns to the Agent, which relays the reason in its reply.
+    this.write({ id: rpcId, result: { action: "cancel", content: null, _meta: null } });
+  }
+
+  /**
+   * Codex resolves outstanding server requests itself when a turn completes or
+   * is interrupted. Drop matching pending prompts so the UI never keeps a
+   * zombie approval card, and record an explicit cancellation.
+   */
+  private handleServerRequestResolved(
+    sessionId: string | undefined,
+    params: Record<string, unknown>,
+  ): void {
+    const rpcId = params.requestId;
+    if (rpcId === undefined || rpcId === null || !sessionId) return;
+    for (const [requestId, approval] of this.approvals) {
+      if (approval.rpcId !== rpcId || approval.sessionId !== sessionId) continue;
+      this.approvals.delete(requestId);
+      this.emit({ kind: "permission-replied", sessionId, requestId, reply: "cancelled" });
+    }
+    for (const [requestId, question] of this.questions) {
+      if (question.rpcId !== rpcId || question.sessionId !== sessionId) continue;
+      this.questions.delete(requestId);
+      this.emit({ kind: "question-replied", sessionId, requestId, answers: {}, rejected: true });
+    }
+  }
+
   private handleNotification(notification: JsonRpcNotification): void {
     const params = isRecord(notification.params) ? notification.params : {};
     const sessionId = stringValue(params.threadId);
+    if (notification.method === "serverRequest/resolved") {
+      this.handleServerRequestResolved(sessionId, params);
+      return;
+    }
     const turnId = stringValue(params.turnId) ?? (isRecord(params.turn) ? stringValue(params.turn.id) : undefined);
     if (notification.method === "item/agentMessage/delta" && sessionId && turnId) {
       const delta = stringValue(params.delta) ?? "";
@@ -812,6 +888,19 @@ function permissionRequest(
       metadata: params,
     };
   }
+  if (method === "mcpServer/elicitation/request") {
+    const meta = isRecord(params._meta) ? params._meta : {};
+    const connector = stringValue(meta.connector_name) ?? stringValue(params.serverName) ?? "MCP server";
+    const resources = [stringValue(params.message), stringValue(meta.subtitle)]
+      .filter((value): value is string => Boolean(value));
+    return {
+      requestId,
+      sessionId,
+      action: `${connector} approval`,
+      resources,
+      metadata: params,
+    };
+  }
   return {
     requestId,
     sessionId,
@@ -822,6 +911,12 @@ function permissionRequest(
 }
 
 function approvalResponse(approval: PendingApproval, reply: AgentRuntimePermissionReply): Record<string, unknown> {
+  if (approval.method === "mcpServer/elicitation/request") {
+    // "Allow once" must grant exactly one approval: no persistence metadata.
+    return reply === "once"
+      ? { action: "accept", content: null, _meta: null }
+      : { action: "decline", content: null, _meta: null };
+  }
   if (approval.method === "item/permissions/requestApproval") {
     const requested = isRecord(approval.params.permissions) ? approval.params.permissions : {};
     return {

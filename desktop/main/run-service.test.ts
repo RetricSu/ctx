@@ -2004,6 +2004,52 @@ test("TaskRunService leaves a permission request pending when OpenCode rejects t
   await runService.stopTask(task.id);
 });
 
+test("TaskRunService treats a runtime-cancelled elicitation approval as non-fatal", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Cancelled elicitation", checkCommand: "" });
+  const fake = new FakeOpenCodeRun();
+  const runEvents: TaskRunEvent[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => fake));
+  runService.subscribe((event) => runEvents.push(event));
+
+  await runService.runTask(task.id);
+  fake.emit({
+    kind: "permission",
+    request: {
+      requestId: "elicitation-one",
+      sessionId: "session-run",
+      action: "Computer Use approval",
+      resources: ['Allow Computer Use to use "s2k"?'],
+      metadata: { mode: "openaiForm", serverName: "cua_repl" },
+    },
+  });
+  await waitForStatus(projectService, task.id, "needs_permission");
+
+  // The runtime resolves the request itself (Codex serverRequest/resolved, e.g. turn interrupted).
+  fake.emit({ kind: "permission-replied", sessionId: "session-run", requestId: "elicitation-one", reply: "cancelled" });
+  await waitForStatus(projectService, task.id, "running");
+  assert.equal(runEvents.some((event) => event.kind === "error"), false);
+  // A late user reply to the stale prompt no longer matches the active run.
+  await assert.rejects(() => runService.respondPermission({
+    taskId: task.id,
+    runId: "agent_run_stale",
+    sessionId: "session-run",
+    requestId: "elicitation-one",
+    reply: "once",
+  }), /does not match the active Agent Run/);
+
+  // The run keeps working: queued follow-ups still dispatch on idle.
+  await runService.sendFollowup({ taskId: task.id, message: "Retry the approval flow." });
+  fake.emit({ kind: "idle", sessionId: "session-run" });
+  await waitForCondition(() => fake.prompts.length === 2);
+  assert.equal(fake.prompts.at(-1)?.prompt, "Retry the approval flow.");
+  const stopped = await runService.stopTask(task.id);
+  assert.equal(stopped.status, "delivery_review");
+});
+
 test("TaskRunService does not start or review an abandoned task", async () => {
   const repo = makeRepo();
   const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-run-state-"));
