@@ -502,6 +502,10 @@ export class CodexCliService implements AgentRuntimeService {
       this.emit({ kind: "permission", request: permissionRequest(requestId, sessionId, request.method, params) });
       return;
     }
+    if (request.method === "mcpServer/elicitation/request") {
+      this.handleElicitationRequest(request.id, sessionId, params);
+      return;
+    }
     if (request.method === "item/tool/requestUserInput") {
       const requestId = `codex:${String(request.id)}`;
       const questions = Array.isArray(params.questions)
@@ -522,6 +526,43 @@ export class CodexCliService implements AgentRuntimeService {
       return;
     }
     this.write({ id: request.id, error: { code: -32601, message: `Ctx does not implement ${request.method}.` } });
+  }
+
+  /**
+   * Codex forwards MCP elicitation requests here (e.g. the bundled computer-use
+   * plugin asking "Allow Computer Use to use \"SomeApp\"?"). Message-only form
+   * elicitations become a regular ctx permission prompt; anything ctx cannot
+   * answer (URL flows, user verification, forms with input fields) is canceled
+   * with an explanatory error event instead of failing opaquely downstream.
+   */
+  private handleElicitationRequest(
+    rpcId: number | string,
+    sessionId: string,
+    params: Record<string, unknown>,
+  ): void {
+    const mode = stringValue(params.mode);
+    const message = stringValue(params.message);
+    const schemaProperties = isRecord(params.requestedSchema) && isRecord(params.requestedSchema.properties)
+      ? params.requestedSchema.properties
+      : {};
+    const messageOnlyForm = (mode === "form" || mode === "openai/form" || mode === "openaiForm")
+      && Boolean(message)
+      && Object.keys(schemaProperties).length === 0;
+    if (messageOnlyForm) {
+      const requestId = `codex:${String(rpcId)}`;
+      this.approvals.set(requestId, { rpcId, method: "mcpServer/elicitation/request", sessionId, params });
+      this.emit({ kind: "permission", request: permissionRequest(requestId, sessionId, "mcpServer/elicitation/request", params) });
+      return;
+    }
+    const reason = mode === "url"
+      ? "URL elicitation is not supported by ctx"
+      : mode === "userVerification" || mode === "openai/userVerification"
+        ? "user verification elicitation is not supported by ctx"
+        : message
+          ? "elicitation forms with input fields are not supported by ctx yet"
+          : `unsupported elicitation mode '${mode ?? "unknown"}'`;
+    this.write({ id: rpcId, result: { action: "cancel", content: null, _meta: null } });
+    this.emit({ kind: "error", sessionId, message: `Codex elicitation canceled: ${reason}.` });
   }
 
   private handleNotification(notification: JsonRpcNotification): void {
@@ -812,6 +853,19 @@ function permissionRequest(
       metadata: params,
     };
   }
+  if (method === "mcpServer/elicitation/request") {
+    const meta = isRecord(params._meta) ? params._meta : {};
+    const connector = stringValue(meta.connector_name) ?? stringValue(params.serverName) ?? "MCP server";
+    const resources = [stringValue(params.message), stringValue(meta.subtitle)]
+      .filter((value): value is string => Boolean(value));
+    return {
+      requestId,
+      sessionId,
+      action: `${connector} approval`,
+      resources,
+      metadata: params,
+    };
+  }
   return {
     requestId,
     sessionId,
@@ -822,6 +876,11 @@ function permissionRequest(
 }
 
 function approvalResponse(approval: PendingApproval, reply: AgentRuntimePermissionReply): Record<string, unknown> {
+  if (approval.method === "mcpServer/elicitation/request") {
+    return reply === "once"
+      ? { action: "accept", content: null, _meta: { persist: "session" } }
+      : { action: "decline", content: null, _meta: null };
+  }
   if (approval.method === "item/permissions/requestApproval") {
     const requested = isRecord(approval.params.permissions) ? approval.params.permissions : {};
     return {
