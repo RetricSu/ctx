@@ -270,10 +270,14 @@ test("Codex MCP elicitation approval is surfaced as a permission prompt and answ
     assert.equal(await prompt, "done");
 
     const responses = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    // ctx must declare form-elicitation support or Codex declines these at the protocol level.
+    const initialize = responses.find((message) => message.method === "initialize");
+    assert.deepEqual(initialize?.params.capabilities.extensions, { "openai/elicitation": { form: {} } });
     const elicitationResponse = responses.find((message) => message.id === 9001);
-    assert.deepEqual(elicitationResponse?.result, { action: "accept", content: null, _meta: { persist: "session" } });
+    assert.deepEqual(elicitationResponse?.result, { action: "accept", content: null, _meta: null });
   } finally {
-    process.env.FAKE_CODEX_LOG = previousLog;
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
     await service.stop();
   }
 });
@@ -307,12 +311,13 @@ test("Codex MCP elicitation rejection is answered with decline", async () => {
     const elicitationResponse = responses.find((message) => message.id === 9001);
     assert.deepEqual(elicitationResponse?.result, { action: "decline", content: null, _meta: null });
   } finally {
-    process.env.FAKE_CODEX_LOG = previousLog;
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
     await service.stop();
   }
 });
 
-test("Codex MCP elicitation modes ctx cannot answer are canceled with an error event", async () => {
+test("Codex MCP elicitation modes ctx cannot answer are canceled without a fatal error", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-elicit-url-"));
   const logPath = path.join(root, "responses.jsonl");
   const binaryPath = path.join(root, "fake-codex");
@@ -332,17 +337,59 @@ test("Codex MCP elicitation modes ctx cannot answer are canceled with an error e
     });
     const sessionId = await service.createSession("Elicit task");
     const prompt = service.promptText(sessionId, "Open the login URL.");
-    const error = await waitForEvent(events, service, (event) => event.kind === "error");
-    if (error.kind !== "error") throw new Error("unreachable");
-    assert.match(error.message, /elicitation canceled: URL elicitation is not supported by ctx/);
     assert.equal(await prompt, "done");
+    // Cancellation is handed back to Codex only; no fatal error event, no zombie prompt.
+    assert.equal(events.some((event) => event.kind === "error"), false);
     assert.equal(events.some((event) => event.kind === "permission"), false);
 
     const responses = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line));
     const elicitationResponse = responses.find((message) => message.id === 9001);
     assert.deepEqual(elicitationResponse?.result, { action: "cancel", content: null, _meta: null });
   } finally {
-    process.env.FAKE_CODEX_LOG = previousLog;
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+    await service.stop();
+  }
+});
+
+test("Codex serverRequest/resolved clears pending elicitation prompts as cancelled", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-elicit-resolved-"));
+  const logPath = path.join(root, "responses.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexElicitationBinary("openaiForm", true));
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  process.env.FAKE_CODEX_LOG = logPath;
+
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Elicit task");
+    const prompt = service.promptText(sessionId, "Control the app.");
+    const permission = await waitForEvent(events, service, (event) => event.kind === "permission");
+    if (permission.kind !== "permission") throw new Error("unreachable");
+
+    // Codex resolves the request itself (turn interrupted) before the user answers.
+    const resolved = await waitForEvent(
+      events,
+      service,
+      (event) => event.kind === "permission-replied" && event.requestId === permission.request.requestId,
+    );
+    assert.equal(resolved.kind, "permission-replied");
+    if (resolved.kind !== "permission-replied") throw new Error("unreachable");
+    assert.equal(resolved.reply, "cancelled");
+    assert.equal(await prompt, "done");
+    // The stale prompt no longer accepts replies.
+    assert.equal(await service.respondPermission(sessionId, permission.request.requestId, "once"), false);
+  } finally {
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
     await service.stop();
   }
 });
@@ -430,7 +477,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
 `;
 }
 
-function fakeCodexElicitationBinary(mode = "openaiForm"): string {
+function fakeCodexElicitationBinary(mode = "openaiForm", resolveBeforeAnswer = false): string {
   const params = mode === "url"
     ? {
       threadId: "thread-relay",
@@ -453,6 +500,12 @@ function fakeCodexElicitationBinary(mode = "openaiForm"): string {
       message: 'Allow Computer Use to use "s2k"?',
       requestedSchema: { type: "object", properties: {} },
     };
+  const resolveFirst = resolveBeforeAnswer
+    ? `setTimeout(() => {
+      notify("serverRequest/resolved", { threadId: "thread-relay", requestId: 9001 });
+      finish();
+    }, 50);`
+    : "";
   return `#!/usr/bin/env node
 const fs = require("node:fs");
 const readline = require("node:readline");
@@ -475,6 +528,7 @@ readline.createInterface({ input: process.stdin }).on("line", (line) => {
   if (message.method === "turn/start") {
     reply(message.id, { turn: { id: "turn-one" } });
     setTimeout(() => process.stdout.write(JSON.stringify({ id: 9001, method: "mcpServer/elicitation/request", params: ${JSON.stringify(params)} }) + "\\n"), 10);
+    ${resolveFirst}
     return;
   }
   if (message.id === 9001) return finish();

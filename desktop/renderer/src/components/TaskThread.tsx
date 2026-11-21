@@ -641,7 +641,7 @@ function renderTimeline(props: Parameters<typeof TaskThread>[0], activity: RunAc
         <ToolEvent
           key={`reply-${event.requestId}`}
           tool="permission"
-          title={event.reply === "once" ? "Allowed once" : "Rejected"}
+          title={event.reply === "once" ? "Allowed once" : event.reply === "cancelled" ? "Approval cancelled" : "Rejected"}
           detail={event.requestId}
           status="completed"
         />,

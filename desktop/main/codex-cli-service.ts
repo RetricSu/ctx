@@ -166,7 +166,14 @@ export class CodexCliService implements AgentRuntimeService {
     try {
       await this.request("initialize", {
         clientInfo: { name: "ctx", title: "Ctx Desktop", version: "0.1.0" },
-        capabilities: { experimentalApi: true, requestAttestation: false },
+        capabilities: {
+          experimentalApi: true,
+          requestAttestation: false,
+          // Declare form-elicitation support so Codex forwards MCP elicitation
+          // requests (e.g. the bundled computer-use plugin's per-app approval)
+          // to ctx instead of declining them at the protocol level.
+          extensions: { "openai/elicitation": { form: {} } },
+        },
       });
       this.notify("initialized");
       this.setStatus("running");
@@ -561,13 +568,41 @@ export class CodexCliService implements AgentRuntimeService {
         : message
           ? "elicitation forms with input fields are not supported by ctx yet"
           : `unsupported elicitation mode '${mode ?? "unknown"}'`;
+    // Hand the cancellation back to Codex without a ctx event: the declined
+    // tool call returns to the Agent, which relays the reason in its reply.
     this.write({ id: rpcId, result: { action: "cancel", content: null, _meta: null } });
-    this.emit({ kind: "error", sessionId, message: `Codex elicitation canceled: ${reason}.` });
+  }
+
+  /**
+   * Codex resolves outstanding server requests itself when a turn completes or
+   * is interrupted. Drop matching pending prompts so the UI never keeps a
+   * zombie approval card, and record an explicit cancellation.
+   */
+  private handleServerRequestResolved(
+    sessionId: string | undefined,
+    params: Record<string, unknown>,
+  ): void {
+    const rpcId = params.requestId;
+    if (rpcId === undefined || rpcId === null || !sessionId) return;
+    for (const [requestId, approval] of this.approvals) {
+      if (approval.rpcId !== rpcId || approval.sessionId !== sessionId) continue;
+      this.approvals.delete(requestId);
+      this.emit({ kind: "permission-replied", sessionId, requestId, reply: "cancelled" });
+    }
+    for (const [requestId, question] of this.questions) {
+      if (question.rpcId !== rpcId || question.sessionId !== sessionId) continue;
+      this.questions.delete(requestId);
+      this.emit({ kind: "question-replied", sessionId, requestId, answers: {}, rejected: true });
+    }
   }
 
   private handleNotification(notification: JsonRpcNotification): void {
     const params = isRecord(notification.params) ? notification.params : {};
     const sessionId = stringValue(params.threadId);
+    if (notification.method === "serverRequest/resolved") {
+      this.handleServerRequestResolved(sessionId, params);
+      return;
+    }
     const turnId = stringValue(params.turnId) ?? (isRecord(params.turn) ? stringValue(params.turn.id) : undefined);
     if (notification.method === "item/agentMessage/delta" && sessionId && turnId) {
       const delta = stringValue(params.delta) ?? "";
@@ -877,8 +912,9 @@ function permissionRequest(
 
 function approvalResponse(approval: PendingApproval, reply: AgentRuntimePermissionReply): Record<string, unknown> {
   if (approval.method === "mcpServer/elicitation/request") {
+    // "Allow once" must grant exactly one approval: no persistence metadata.
     return reply === "once"
-      ? { action: "accept", content: null, _meta: { persist: "session" } }
+      ? { action: "accept", content: null, _meta: null }
       : { action: "decline", content: null, _meta: null };
   }
   if (approval.method === "item/permissions/requestApproval") {
