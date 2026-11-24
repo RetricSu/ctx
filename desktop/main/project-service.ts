@@ -560,6 +560,18 @@ export class ProjectService {
     return updated;
   }
 
+  async setTaskPinned(taskId: string, pinned: boolean): Promise<TaskRecord> {
+    return this.store.update((state) => {
+      const task = state.tasks[taskId];
+      if (!task) throw new Error(`Unknown task: ${taskId}`);
+      const updated: TaskRecord = { ...task, updatedAt: this.isoNow() };
+      if (pinned) updated.pinnedAt = updated.updatedAt;
+      else delete updated.pinnedAt;
+      state.tasks[taskId] = updated;
+      return updated;
+    });
+  }
+
   async setTaskInitialMessage(taskId: string, initialMessage: string): Promise<TaskRecord> {
     const trimmed = initialMessage.trim();
     if (!trimmed) throw new Error("Task initial message is required.");

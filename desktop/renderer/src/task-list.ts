@@ -18,7 +18,7 @@ export function isActiveTask(task: Pick<TaskRecord, "status">): boolean {
 }
 
 type TaskOrderingFields = Pick<TaskRecord, "status"> &
-  Partial<Pick<TaskRecord, "updatedAt" | "statusChangedAt" | "createdAt">>;
+  Partial<Pick<TaskRecord, "updatedAt" | "statusChangedAt" | "createdAt" | "pinnedAt">>;
 
 function taskRecency(task: TaskOrderingFields): string {
   return task.updatedAt ?? task.statusChangedAt ?? task.createdAt ?? "";
@@ -32,18 +32,21 @@ function compareTaskRecency(left: TaskOrderingFields, right: TaskOrderingFields)
 }
 
 /**
- * Order tasks for the sidebar: active work (started, in-progress, attention, waiting)
- * first, followed by queued todo tasks, followed by finished history.
- * Within each tier, tasks are sorted by recency while preserving order when
- * timestamps are equal or absent.
+ * Order tasks for the sidebar: pinned tasks first, then active work
+ * (started, in-progress, attention, waiting), followed by queued todo
+ * tasks, followed by finished history. Within each tier, tasks are sorted
+ * by recency while preserving order when timestamps are equal or absent.
  */
 export function orderSidebarTasks<T extends TaskOrderingFields>(tasks: readonly T[]): T[] {
+  const pinned: T[] = [];
   const active: T[] = [];
   const todo: T[] = [];
   const finished: T[] = [];
 
   for (const task of tasks) {
-    if (isFinishedTask(task)) {
+    if (task.pinnedAt) {
+      pinned.push(task);
+    } else if (isFinishedTask(task)) {
       finished.push(task);
     } else if (isTodoTask(task)) {
       todo.push(task);
@@ -52,11 +55,12 @@ export function orderSidebarTasks<T extends TaskOrderingFields>(tasks: readonly 
     }
   }
 
+  pinned.sort(compareTaskRecency);
   active.sort(compareTaskRecency);
   todo.sort(compareTaskRecency);
   finished.sort(compareTaskRecency);
 
-  return [...active, ...todo, ...finished];
+  return [...pinned, ...active, ...todo, ...finished];
 }
 
 export function nextSidebarTaskCount(current: number | undefined, total: number): number {

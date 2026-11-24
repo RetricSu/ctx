@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
 import type { AgentDefinition, AppSettings, PhoneBridgeStatus, UsageProviderSnapshot, UsageSnapshot, UsageWindow, SavedProject, TaskRecord } from "../../../../shared/ipc.js";
 import { DEFAULT_APP_SETTINGS } from "../../../../shared/ipc.js";
 import { Sidebar } from "../../components/Sidebar.js";
 import type { FixtureSection } from "../types.js";
-import { generalist, reviewer, makeTask, makeFloorTask, noop, qa, teamAgents, forge, maestro, sidebarProject, sidebarProjects, makeRuntimeInventory } from "../shared.js";
+import { generalist, reviewer, makeTask, makeFloorTask, noop, now, qa, teamAgents, forge, maestro, sidebarProject, sidebarProjects, makeRuntimeInventory } from "../shared.js";
 
 const multiSidebarProjects: SavedProject[] = [
   { ...sidebarProject, repoId: "repo-inbox", name: "Inbox", kind: "inbox" },
@@ -45,6 +45,8 @@ function AgentDockFixture(props: {
   openDock?: boolean;
   openProjectMenu?: boolean;
   openAddProjectMenu?: boolean;
+  /** Task id whose right-click context menu should be open. */
+  openTaskMenu?: string | null;
   narrowSidebar?: boolean;
   selectedTaskId?: string | null;
   /** Dispatch synthetic drag events so the project drop indicator is visible. */
@@ -52,6 +54,7 @@ function AgentDockFixture(props: {
 }): ReactElement {
   const hostRef = useRef<HTMLDivElement>(null);
   const [appSettings, setAppSettings] = useState<AppSettings>(props.appSettings ?? DEFAULT_APP_SETTINGS);
+  const [fixtureTasks, setFixtureTasks] = useState<TaskRecord[]>(() => props.tasks ?? sidebarTasks);
   const [phoneBridge, setPhoneBridge] = useState<PhoneBridgeStatus | null>(props.phoneBridge ?? null);
   const [projectOrder, setProjectOrder] = useState<string[] | null>(null);
   const fixtureProjects = projectOrder
@@ -63,6 +66,22 @@ function AgentDockFixture(props: {
           - (projectOrder.indexOf(right.repoId) + 1 || Number.MAX_SAFE_INTEGER);
       })
     : props.projects ?? sidebarProjects;
+  // Dispatch synchronously after mount so screenshots capture the open menu.
+  useLayoutEffect(() => {
+    if (!props.openTaskMenu) return;
+    const title = fixtureTasks.find((task) => task.id === props.openTaskMenu)?.title;
+    const row = [...(hostRef.current?.querySelectorAll<HTMLButtonElement>(".task-link") ?? [])]
+      .find((element) => title && element.getAttribute("aria-label")?.startsWith(title));
+    if (!row) return;
+    const rect = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent("contextmenu", {
+      bubbles: true,
+      cancelable: true,
+      clientX: rect.left + 12,
+      clientY: rect.top + rect.height / 2,
+    }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   useEffect(() => {
     if (props.openDock !== false) {
       hostRef.current?.querySelector("details.agent-dock")?.setAttribute("open", "");
@@ -116,7 +135,7 @@ function AgentDockFixture(props: {
     >
       <Sidebar
         projects={fixtureProjects}
-        tasks={props.tasks ?? sidebarTasks}
+        tasks={fixtureTasks}
         initialOpenProjectMenu={props.openProjectMenu ? "repo-fixture" : null}
         activeRepoId="repo-fixture"
         selectedTaskId={props.selectedTaskId !== undefined ? props.selectedTaskId : null}
@@ -150,6 +169,8 @@ function AgentDockFixture(props: {
         onUpdateAcceptCheck={noop}
         onNewPrimaryTask={noop}
         onSelectTask={noop}
+        onToggleTaskPin={(task) => setFixtureTasks((current) => current.map((entry) => entry.id === task.id ? { ...entry, pinnedAt: entry.pinnedAt ? null : now } : entry))}
+        onDeleteTask={(task) => setFixtureTasks((current) => current.filter((entry) => entry.id !== task.id))}
         onOpenTaskSearch={noop}
         onOpenCommands={noop}
         onOpenContext={noop}
@@ -375,6 +396,21 @@ export const section: FixtureSection = {
       ),
     },
     { id: "project-menu", title: "Project menu", note: "menu stays inside a narrow sidebar", width: 230, frame: "sidebar", render: () => <AgentDockFixture openDock={false} openProjectMenu narrowSidebar projects={multiSidebarProjects} /> },
+    {
+      id: "task-menu",
+      title: "Task context menu",
+      note: "right-click on a task row shows pin, copy, and delete",
+      width: 230,
+      frame: "sidebar",
+      render: () => (
+        <AgentDockFixture
+          openDock={false}
+          narrowSidebar
+          openTaskMenu="sidebar-running"
+          tasks={sidebarStatusTasks.map((task) => task.id === "sidebar-review" ? { ...task, pinnedAt: now } : task)}
+        />
+      ),
+    },
     {
       id: "project-attention",
       title: "Sidebar projects · pending review",

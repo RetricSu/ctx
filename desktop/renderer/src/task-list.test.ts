@@ -124,6 +124,30 @@ test("task status presentation separates todo, working, completed, and abandoned
   assert.equal(taskStatusLabel("abandoned"), "Abandoned");
 });
 
+test("pinned tasks float to the top of the sidebar list, sorted by recency", () => {
+  const tasks = [
+    { id: "running-1", status: "running" as const, updatedAt: "2026-09-02T12:00:00.000Z", pinnedAt: "2026-09-01T08:00:00.000Z" },
+    { id: "todo-1", status: "ready_to_run" as const, updatedAt: "2026-09-02T10:00:00.000Z", pinnedAt: "2026-09-02T09:00:00.000Z" },
+    { id: "review-1", status: "delivery_review" as const, updatedAt: "2026-09-02T11:00:00.000Z" },
+    { id: "todo-2", status: "ready_to_run" as const, updatedAt: "2026-09-02T10:30:00.000Z" },
+  ];
+
+  assert.deepEqual(orderSidebarTasks(tasks).map((task) => task.id), [
+    "running-1",
+    "todo-1",
+    "review-1",
+    "todo-2",
+  ]);
+  // Unpinning falls back to the tiered recency order.
+  const unpinned = tasks.map((task) => task.id === "todo-1" ? { ...task, pinnedAt: null } : task);
+  assert.deepEqual(orderSidebarTasks(unpinned).map((task) => task.id), [
+    "running-1",
+    "review-1",
+    "todo-2",
+    "todo-1",
+  ]);
+});
+
 test("sidebar reveals one task page at a time and caps at the total", () => {
   assert.equal(nextSidebarTaskCount(undefined, 20), 12);
   assert.equal(nextSidebarTaskCount(12, 20), 18);
