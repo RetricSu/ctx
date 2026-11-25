@@ -86,7 +86,11 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
       model_provider: "tokenapi",
       model_reasoning_effort: "high",
       model_providers: { tokenapi: { name: "Token API", base_url: "https://example.invalid/v1" } },
-      mcp_servers: { node_repl: disabledStub, cua_repl: disabledStub },
+      mcp_servers: {
+        node_repl: disabledStub,
+        cua_repl: disabledStub,
+        playwright: { command: "npx", args: ["-y", "@playwright/mcp@0.0.86"], default_tools_approval_mode: "approve" },
+      },
     });
     assert.equal(start?.params.cwd, root);
     assert.equal(start?.params.sandbox, "workspace-write");
@@ -109,6 +113,9 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
     const readOnlyStart = readOnlyRequests.find((request) => request.method === "thread/start");
     assert.equal(readOnlyStart?.params.approvalPolicy, "never");
     assert.equal(readOnlyStart?.params.sandbox, "read-only");
+    // Read-only sessions must not drive a browser.
+    const readOnlyServers = (readOnlyStart?.params.config as { mcp_servers?: Record<string, unknown> } | undefined)?.mcp_servers;
+    assert.equal(readOnlyServers?.playwright, undefined);
   } finally {
     await service.stop();
     if (previousHome === undefined) delete process.env.CODEX_HOME;
@@ -236,6 +243,8 @@ test("Codex disables the ChatGPT computer-use MCP servers when the browser acces
     assert.ok(servers?.node_repl?.command);
     assert.equal(servers?.cua_repl?.enabled, false);
     assert.ok(servers?.cua_repl?.command);
+    // The broken ChatGPT computer-use servers are replaced with Playwright.
+    assert.equal((servers?.playwright as { command?: string } | undefined)?.command, "npx");
   } finally {
     await service.stop();
     if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
