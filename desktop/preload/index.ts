@@ -109,6 +109,7 @@ const api: DesktopApi = Object.freeze({
     return () => ipcRenderer.removeListener(DESKTOP_IPC.usageEvent, wrapped);
   },
   setUsageCredential: (input: SetUsageCredentialInput) => ipcRenderer.invoke(DESKTOP_IPC.setUsageCredential, input),
+  prepareSpeechSynthesis: () => ipcRenderer.invoke(DESKTOP_IPC.prepareSpeechSynthesis),
   inspectSpeech: () => ipcRenderer.invoke(DESKTOP_IPC.inspectSpeech),
   transcribeSpeech: (input: TranscribeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.transcribeSpeech, input),
   synthesizeSpeech: (input: SynthesizeSpeechInput) => ipcRenderer.invoke(DESKTOP_IPC.synthesizeSpeech, input),

@@ -449,18 +449,25 @@ export class PhoneBridgeService {
           repoId = resumedCall?.repoId ?? requestedRepoId ?? projects.find((project) => project.kind === "inbox")?.repoId ?? projects[0]?.repoId ?? "";
           if (!repoId) throw new Error("No project is available for this call.");
           saveCallSnapshot();
-          await (this.options.phoneSynthesis.prepare?.() ?? Promise.resolve());
-          if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
-          await this.runSpeechTask(async () => {
-            if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
-            await this.options.speechService.startStream();
-            if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) {
-              await this.options.speechService.cancelStream().catch(() => undefined);
-              return;
-            }
-            streamOpen = true;
-            this.currentStreamCallId = callId;
-          });
+          const preparation = await Promise.allSettled([
+            this.options.phoneSynthesis.prepare?.(),
+            this.runSpeechTask(async () => {
+              if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
+              await this.options.speechService.startStream();
+              if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) {
+                await this.options.speechService.cancelStream().catch(() => undefined);
+                return;
+              }
+              streamOpen = true;
+              this.currentStreamCallId = callId;
+            }),
+          ]);
+          const failure = preparation.find((result) => result.status === "rejected");
+          if (failure) {
+            streamOpen = false;
+            this.cleanupCallSpeech(callId);
+            throw failure.reason;
+          }
           if (this.activeCallId !== callId || socket.readyState !== WebSocket.OPEN) return;
           status("connected"); status("listening"); return;
         }
@@ -669,7 +676,10 @@ function splitSpeechChunks(text: string, firstChunk: boolean): { chunks: string[
     let end = -1;
     for (const match of rest.matchAll(boundary)) {
       const candidate = (match.index ?? 0) + match[0].length;
-      if (candidate >= minLength) { end = candidate; break; }
+      if (candidate >= minLength || (firstChunk && /^[。!！？?]/u.test(match[0]))) {
+        end = candidate;
+        break;
+      }
     }
     if (end < 0 && rest.length >= maxLength) {
       const window = rest.slice(0, maxLength);

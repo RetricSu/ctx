@@ -77,6 +77,7 @@ export const DESKTOP_IPC = {
   refreshUsage: "ctx-desktop:usage:refresh",
   setUsageCredential: "ctx-desktop:usage:set-credential",
   usageEvent: "ctx-desktop:usage:event",
+  prepareSpeechSynthesis: "ctx-desktop:speech:prepare-synthesis",
   inspectSpeech: "ctx-desktop:speech:inspect",
   transcribeSpeech: "ctx-desktop:speech:transcribe",
   synthesizeSpeech: "ctx-desktop:speech:synthesize",
@@ -410,6 +411,8 @@ export interface SpeechStreamChunkInput {
 export type SpeechStreamEvent =
   | { kind: "partial"; text: string };
 
+export const MAX_SPEECH_SYNTHESIS_CHARACTERS = 1_200;
+
 export interface SynthesizeSpeechInput {
   text: string;
   language?: string;
@@ -485,6 +488,7 @@ export interface DesktopApi {
   refreshUsage(): Promise<void>;
   onUsageEvent(listener: (payload: UsageEventPayload) => void): () => void;
   setUsageCredential(input: SetUsageCredentialInput): Promise<void>;
+  prepareSpeechSynthesis(): Promise<void>;
   inspectSpeech(): Promise<SpeechInspection>;
   transcribeSpeech(input: TranscribeSpeechInput): Promise<SpeechTranscription>;
   synthesizeSpeech(input: SynthesizeSpeechInput): Promise<SpeechSynthesis>;

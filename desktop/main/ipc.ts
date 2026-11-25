@@ -14,6 +14,7 @@ import {
   type TaskLabel,
   AGENT_AVATAR_MIME_TYPES,
   MAX_AGENT_AVATAR_BYTES,
+  MAX_SPEECH_SYNTHESIS_CHARACTERS,
   type AnswerProjectMemoryInterviewInput,
   type AnswerMemoryInterviewInput,
   type AgentContinuityKind,
@@ -276,6 +277,11 @@ export function registerDesktopIpc(
     const parsed = assertSetUsageCredentialInput(input);
     await usageService.setConfiguredSecret(parsed.providerId, parsed.secret);
     await usageService.refreshProvider(parsed.providerId);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.prepareSpeechSynthesis, async (event) => {
+    assertTrustedSender(event);
+    return speechService.prepareSynthesis();
   });
 
   ipcMain.handle(DESKTOP_IPC.inspectSpeech, async (event) => {
@@ -1935,7 +1941,7 @@ function assertSynthesizeSpeechInput(value: unknown): SynthesizeSpeechInput {
   const input = value as Record<string, unknown>;
   assertString(input.text, "text");
   const text = input.text.trim();
-  if (text.length > 1_200) throw new Error("Speech synthesis text exceeds the 1,200 character limit.");
+  if (text.length > MAX_SPEECH_SYNTHESIS_CHARACTERS) throw new Error("Speech synthesis text exceeds the 1,200 character limit.");
   if (input.language !== undefined && typeof input.language !== "string") {
     throw new Error("language must be a string when provided.");
   }
