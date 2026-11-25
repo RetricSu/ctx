@@ -1048,7 +1048,7 @@ test("Manager activity collapses when selecting a task or clicking the floor lan
   // When the user clicks the task floor lanes in the background, the panel automatically collapses.
   assert.match(taskFloorComponentSource, /onFloorClick\?:\s*\(\(\)\s*=>\s*void\)\s*\|\s*undefined;/);
   assert.match(taskFloorComponentSource, /onClick=\{props\.onFloorClick\}/);
-  assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*if \(deskPanelOpen\) setDeskPanelOpen\(false\);\s*\}\}/);
+  assert.match(appSource, /<TaskFloor[\s\S]*?onFloorClick=\{\(\) => \{\s*setDeskPanelOpen\(false\);\s*\}\}/);
   assert.match(appSource, /selectTask = useCallback[\s\S]*?setDeskPanelOpen\(false\);/);
 });
 

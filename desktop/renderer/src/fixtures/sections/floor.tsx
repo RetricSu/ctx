@@ -6,6 +6,7 @@ import { TaskFloor } from "../../components/TaskFloor.js";
 import type { FloorView } from "../../task-floor.js";
 import type { VoiceInputStatus } from "../../hooks/useVoiceInput.js";
 import { ManagerVoiceView, type ManagerVoicePhase } from "../../components/ManagerVoiceConversation.js";
+import type { ManagerFollowupsProps } from "../../components/ManagerFollowups.js";
 import { DeskComposer } from "../../components/DeskComposer.js";
 import { latestDeskExchange } from "../../desk-sessions.js";
 import type { TaskTimelineItem } from "../../task-timeline.js";
@@ -108,7 +109,10 @@ function BoardReviewFixture({ dark = false, simulateDrag = false }: { dark?: boo
   );
 }
 
-function FloorDeskPanel(props: {
+export function FloorDeskPanel(props: {
+  followups?: ManagerFollowupsProps;
+  initialFollowupsOpen?: boolean;
+  initialView?: FloorView;
   tasks: TaskRecord[];
   runs?: AgentRun[];
   live?: LiveAgentSession[];
@@ -197,6 +201,7 @@ function FloorDeskPanel(props: {
   });
   const deskRunning = deskRuns.some((run) => isAgentRunInProgress(run.status));
   const exchange = latestDeskExchange(timeline, deskRuns);
+  const [followupsOpen, setFollowupsOpen] = useState(Boolean(props.initialFollowupsOpen));
   const [deskOpen, setDeskOpen] = useState(props.deskOpen ?? false);
   useEffect(() => {
     if (props.deskOpen !== undefined) setDeskOpen(props.deskOpen);
@@ -219,14 +224,23 @@ function FloorDeskPanel(props: {
           {...(props.live ? { live: props.live } : {})}
           supervisorMode={props.supervisorMode}
           onToggleSupervisor={props.onToggleSupervisor}
-          onFloorClick={() => setDeskOpen(false)}
+          {...(props.initialView ? { initialView: props.initialView } : {})}
+          onFloorClick={() => { setDeskOpen(false); setFollowupsOpen(false); }}
         />
       </div>
       <div className="composer-dock">
       <DeskComposer
         threadRef={threadRef}
         open={deskOpen}
-        onToggleOpen={setDeskOpen}
+        followups={props.followups ? { ...props.followups, onEntrust: async (message) => {
+          await props.followups!.onEntrust(message);
+          setSubmitted((items) => [...items, { id: `entrust-${items.length}`, taskId: deskTask, kind: "local", text: message, createdAt: now, updatedAt: now }]);
+          setFollowupsOpen(false);
+          setDeskOpen(true);
+        } } : undefined}
+        followupsOpen={followupsOpen}
+        onToggleFollowups={() => { setDeskOpen(false); setFollowupsOpen((open) => !open); }}
+        onToggleOpen={(open) => { setDeskOpen(open); setFollowupsOpen(false); }}
         loading={props.loading === true}
         supervisorMode={props.supervisorMode}
         supervisorTargetRunId={props.supervisorTargetRunId}

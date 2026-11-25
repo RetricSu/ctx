@@ -1,5 +1,4 @@
 import { managerVoiceMessage } from "./manager-voice.js";
-import { ManagerFollowups } from "./components/ManagerFollowups.js";
 import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
 import { AcceptanceMergeSetupNotice } from "./components/AcceptanceMergeSetupNotice.js";
 import { projectsNeedingMergeSetup } from "./acceptance-merge-setup.js";
@@ -291,7 +290,9 @@ export function App(): ReactElement {
   const [changesReviewOpen, setChangesReviewOpen] = useState(false);
   const [commitHistoryOpen, setCommitHistoryOpen] = useState(false);
   const [floorOpen, setFloorOpen] = useState(false);
-  const [deskPanelOpen, setDeskPanelOpen] = useState(false);
+  const [deskPanel, setDeskPanel] = useState<"activity" | "followups" | null>(null);
+  const deskPanelOpen = deskPanel === "activity";
+  const setDeskPanelOpen = useCallback((open: boolean) => setDeskPanel(open ? "activity" : null), []);
   const [deskRunsLoading, setDeskRunsLoading] = useState(false);
   const [deskHistoryLoading, setDeskHistoryLoading] = useState(false);
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
@@ -3711,10 +3712,6 @@ export function App(): ReactElement {
           </div>
         ) : floorOpen ? (
           <div className="floor-workspace">
-              <ManagerFollowups key={activeRepoId} items={managerFollowups} tasks={projectTasks} loading={followupsLoading} migrationNotice={activeProject.managerFollowupMigrationNotice}
-                onUpdate={(input) => window.ctxDesktop!.updateManagerFollowup(input)}
-                onSelectTask={selectTask} onEntrust={sendManagerEntrustment}
-                entrustDisabled={composerDisabled || Boolean(deskId && taskBusyAction(taskBusyActions, deskId))} />
               <TaskFloor
                 tasks={projectTasks}
                 runs={floorRuns}
@@ -3727,7 +3724,7 @@ export function App(): ReactElement {
                 onMoveTask={handleMoveFloorTask}
                 onNewTask={startProjectTask}
                 onFloorClick={() => {
-                  if (deskPanelOpen) setDeskPanelOpen(false);
+                  setDeskPanelOpen(false);
                 }}
               />
           </div>
@@ -3914,6 +3911,18 @@ export function App(): ReactElement {
           {floorOpen ? (
             <DeskComposer
               key={deskId}
+              followups={activeProject ? {
+                items: managerFollowups,
+                tasks: projectTasks,
+                loading: followupsLoading,
+                migrationNotice: activeProject.managerFollowupMigrationNotice,
+                onUpdate: (input) => window.ctxDesktop!.updateManagerFollowup(input),
+                onSelectTask: selectTask,
+                onEntrust: sendManagerEntrustment,
+                entrustDisabled: composerDisabled || deskRunsLoading || deskHistoryLoading || Boolean(deskId && taskBusyAction(taskBusyActions, deskId)),
+              } : undefined}
+              followupsOpen={deskPanel === "followups"}
+              onToggleFollowups={() => setDeskPanel(deskPanel === "followups" ? null : "followups")}
               open={deskPanelOpen}
               onToggleOpen={setDeskPanelOpen}
               loading={deskRunsLoading || deskHistoryLoading}

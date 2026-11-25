@@ -1,11 +1,11 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactElement } from "react";
 import type { TaskRecord } from "../../../shared/ipc.js";
-import type { ManagerFollowup, UpdateManagerFollowupInput } from "../../../shared/manager-followups.js";
+import type { FollowupTask, ManagerFollowup, UpdateManagerFollowupInput } from "../../../shared/manager-followups.js";
 import { buildManagerEntrustment } from "../manager-entrustment.js";
 import { isFinishedTask } from "../task-list.js";
 const states = { active: "跟进中", paused: "已暂停", cancelled: "已取消", completed: "已完成" };
-export function ManagerFollowups(props: {
+export interface ManagerFollowupsProps {
   items: ManagerFollowup[];
   tasks: readonly TaskRecord[];
   onUpdate(input: UpdateManagerFollowupInput): Promise<unknown>;
@@ -14,11 +14,37 @@ export function ManagerFollowups(props: {
   entrustDisabled?: boolean;
   loading?: boolean;
   migrationNotice?: string | undefined;
-}): ReactElement {
+}
+
+function needsHuman(item: FollowupTask, task?: TaskRecord): boolean {
+  return item.state === "needs_human" || ["needs_permission", "needs_input", "context_review", "delivery_review"].includes(task?.status ?? "");
+}
+
+function summarizeFollowups(items: ManagerFollowup[], tasks: readonly TaskRecord[]) {
+  const summary = { acting: 0, waiting: 0, attention: 0 };
+  if (!items.length) return summary;
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  for (const record of items) {
+    if (record.state !== "active") continue;
+    for (const item of record.tasks) {
+      if (needsHuman(item, tasksById.get(item.taskId))) summary.attention++;
+      else if (item.state === "acting") summary.acting++;
+      else if (item.state !== "done") summary.waiting++;
+    }
+  }
+  return summary;
+}
+
+export function useFollowupSummary(props?: ManagerFollowupsProps) {
+  const items = props?.items;
+  const tasks = props?.tasks;
+  return useMemo(() => summarizeFollowups(items ?? [], tasks ?? []), [items, tasks]);
+}
+
+export function ManagerFollowups(props: ManagerFollowupsProps): ReactElement {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
-  const formId = useId();
   const [composing, setComposing] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [taskIds, setTaskIds] = useState<string[]>([]);
@@ -63,31 +89,36 @@ export function ManagerFollowups(props: {
       setBusy(null);
     }
   };
-  const activeTasks = props.items.filter((r) => r.state === "active").flatMap((r) => r.tasks);
+  const summary = useFollowupSummary(props);
   return <section className={`manager-followups${composing ? " is-composing" : ""}`} aria-label="Manager 项目托管" aria-busy={props.loading || busy !== null || sending}>
-  <header><div><h2>Manager 项目跟进</h2><p>推进什么、在等什么、什么时候需要你。</p></div><button className="button-secondary" type="button" aria-expanded={composing} aria-controls={formId} disabled={sending} onClick={() => { setComposing((open) => !open); setSent(false); }}>交代托付</button></header>
-  {activeTasks.length ? <p className="manager-followup-overview">正在推进 {activeTasks.filter((t) => t.state === "acting").length} · 等待 {activeTasks.filter((t) => t.state === "waiting" || t.state === "pending").length} · 需要你 {activeTasks.filter((t) => t.state === "needs_human").length}</p> : null}
+  <header>
+    <h2>{composing ? "新建托付" : "项目跟进"}</h2>
+    {!composing && <button className="button-secondary" type="button" onClick={() => { setComposing(true); setSent(false); }}>
+      {instruction || taskIds.length ? "继续填写托付" : "新建托付"}
+    </button>}
+  </header>
+  {!composing && (summary.acting + summary.waiting + summary.attention > 0) && <p className="manager-followup-overview">正在推进 {summary.acting} · 等待 {summary.waiting} · 需要你 {summary.attention}</p>}
   {props.migrationNotice ? <p>{props.migrationNotice}</p> : null}
   {error ? <p className="manager-followup-error" role="alert">{error}</p> : null}
-  {sent ? <p role="status">已发送给 Manager，请在下方会话查看回复与跟进安排。</p> : null}
-  {composing ? <form id={formId} className="manager-entrustment" onSubmit={(event) => { event.preventDefault(); void entrust(); }}>
+  {sent ? <p role="status">托付已发送，可在会话记录中查看回复。</p> : null}
+  {composing ? <form className="manager-entrustment" onSubmit={(event) => { event.preventDefault(); void entrust(); }}>
     <label className="field">托付要求<textarea className="field-input" autoFocus value={instruction} onChange={(event) => setInstruction(event.target.value)} rows={3} required maxLength={8000} disabled={sending} placeholder="希望推进到什么结果？可以启动或修正哪些任务？遇到什么情况需要先问你？" /></label>
-    <fieldset disabled={sending}><legend>选择任务，按勾选顺序排列优先级（最多 32 个）</legend>
+    <fieldset disabled={sending}><legend>任务优先级 · 按勾选顺序（{taskIds.length}/32）</legend>
       {availableTasks.length ? availableTasks.map((task) => <label key={task.id}>
         <input type="checkbox" checked={taskIds.includes(task.id)} disabled={taskIds.length >= 32 && !taskIds.includes(task.id)} onChange={(event) => setTaskIds((ids) => event.target.checked ? [...ids, task.id] : ids.filter((id) => id !== task.id))} />
         <span>{taskIds.includes(task.id) ? `${taskIds.indexOf(task.id) + 1}. ` : ""}{task.title}</span>
       </label>) : <p>当前没有可托付的任务，请先创建任务。</p>}
     </fieldset>
-    <p>发送后由 Manager 确认目标、授权边界和停止条件。交付仍由你验收。</p>
-    {props.entrustDisabled ? <p role="status">Manager 暂时无法接收消息，请检查下方运行时设置或等待发送完成。</p> : null}
-    <div className="manager-followup-controls"><button className="button-primary" type="submit" disabled={sending || props.entrustDisabled || !instruction.trim() || !taskIds.length}>{sending ? "正在发送…" : "发送托付给 Manager"}</button><button className="button-quiet" type="button" disabled={sending} onClick={() => setComposing(false)}>取消</button></div>
+    <p>Manager 会在会话中确认授权范围和停止条件。交付由你验收。</p>
+    {props.entrustDisabled ? <p role="status">Manager 暂时无法接收消息，请检查 Manager 运行时设置或等待发送完成。</p> : null}
+    <div className="manager-followup-controls"><button className="button-primary" type="submit" disabled={sending || props.entrustDisabled || !instruction.trim() || !taskIds.length}>{sending ? "正在发送…" : "发送托付"}</button><button className="button-quiet" type="button" disabled={sending} onClick={() => setComposing(false)}>收起草稿</button></div>
   </form> : null}
-  {props.loading ? <p>正在读取跟进安排…</p> : !props.items.length && !composing && !sent ? <p className="manager-followup-empty">还没有跟进安排。点击“交代托付”，选择任务并告诉 Manager 你的要求。</p> : props.items.map((r) => <div className="manager-followup" key={r.id}>
+  {composing ? null : props.loading ? <p>正在读取跟进安排…</p> : !props.items.length && !sent ? <p className="manager-followup-empty">还没有跟进安排。新建托付后，可以在这里查看任务进展和需要你处理的事项。</p> : props.items.map((r) => <div className="manager-followup" key={r.id}>
    <div className="manager-followup-heading"><strong>{r.goal}</strong><span><i className={`status-dot is-${r.state === "active" ? "live" : "idle"}`}/>{states[r.state]}</span></div>
    <p className="manager-followup-notice">{r.notice}</p>
    <ul>{r.tasks.map((t) => {
         const task = props.tasks.find((x) => x.id === t.taskId);
-        const needsYou = t.state === "needs_human" || ["needs_permission", "needs_input", "context_review", "delivery_review"].includes(task?.status ?? "");
+        const needsYou = needsHuman(t, task);
         return <li key={t.taskId}>
      <div className="manager-followup-task"><i className={`status-dot is-${needsYou ? "attention" : t.state === "acting" ? "live" : "idle"}`}/>
       <button type="button" className="button-quiet" disabled={!task} onClick={() => task && props.onSelectTask(task)}>{task?.title ?? t.taskId}</button>
