@@ -2,11 +2,12 @@ import { useCallback, useEffect, useRef, useState } from "react";
 
 const MAX_RECORDING_MS = 120_000;
 const TARGET_SAMPLE_RATE = 16_000;
-const PROCESSOR_BUFFER_SIZE = 4_096;
+const PROCESSOR_BUFFER_SIZE = 1_024;
 
 export type VoiceInputStatus = "idle" | "checking" | "recording" | "transcribing";
 
 export function useVoiceInput(options: {
+  requireSynthesis?: boolean;
   onTranscript(text: string): void;
   onError(message: string): void;
   onRecordingLimit?(): void;
@@ -171,6 +172,10 @@ export function useVoiceInput(options: {
     if (!navigator.mediaDevices?.getUserMedia) throw new Error("Microphone capture is unavailable in this environment.");
     const generation = ++generationRef.current;
     setStatus("checking");
+    if (optionsRef.current.requireSynthesis) {
+      // Kokoro loads on its own worker while permission and recognition prepare.
+      void api.prepareSpeechSynthesis().catch(() => undefined);
+    }
     const streamPromise = navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -190,6 +195,7 @@ export function useVoiceInput(options: {
     void streamPromise.catch(() => undefined);
     try {
       const inspection = await api.inspectSpeech();
+      if (optionsRef.current.requireSynthesis && !inspection.synthesis.ready) throw new Error(inspection.synthesis.detail);
       if (!inspection.transcription.ready) throw new Error(inspection.transcription.detail);
     } catch (error) {
       void streamPromise.then((stream) => stream.getTracks().forEach((track) => track.stop())).catch(() => undefined);

@@ -1,4 +1,5 @@
 import type { AgentRun } from "../../shared/ipc.js";
+import { firstSpokenSentence } from "./voice-reply-playback.js";
 import { splitsAssistantText, stripContinuityCandidates, type TaskTimelineItem } from "./task-timeline.js";
 
 // Repeated on each spoken turn so returning to text does not depend on a sticky
@@ -7,7 +8,7 @@ export function managerVoiceMessage(text: string): string {
   return `${text.trim()}\n\n[Voice conversation: for this reply, use the language I spoke. Answer naturally in one or two short sentences. Avoid Markdown, code, and lists; ask one brief question if needed. All existing approval and permission boundaries still apply.]`;
 }
 
-export type ManagerVoiceReply = { kind: "waiting" } | { kind: "answer"; text: string } | { kind: "attention"; message: string };
+export type ManagerVoiceReply = { kind: "waiting"; lead?: string } | { kind: "answer"; text: string } | { kind: "attention"; message: string };
 
 /** Only consume this send's run and events which arrived after its snapshot. */
 export function managerVoiceReply(
@@ -43,7 +44,8 @@ export function managerVoiceReply(
         : { kind: "attention", message: "Manager finished without a spoken reply. Check Activity." };
     } else if (splitsAssistantText(event.kind)) boundary = true;
   }
-  return { kind: "waiting" };
+  const lead = !boundary && firstSpokenSentence(spokenManagerText(text));
+  return lead && lead.length <= 200 ? { kind: "waiting", lead } : { kind: "waiting" };
 }
 
 export function spokenManagerText(text: string): string {

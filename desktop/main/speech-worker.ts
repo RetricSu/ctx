@@ -47,6 +47,7 @@ let offlineRecognizerPromise: Promise<OfflineRecognizer> | null = null;
 let configuredCacheDir: string | null = null;
 
 interface ActiveSpeechStream {
+  cacheDir: string;
   stream: OnlineStream;
   committedText: string;
   chunks: Float32Array[];
@@ -204,7 +205,7 @@ interface SherpaOnnxModule {
   OfflineTts: { createAsync(config: Record<string, unknown>): Promise<OfflineTts> };
   GenerationConfig: new (options: Record<string, unknown>) => unknown;
   OnlineRecognizer: new (config: Record<string, unknown>) => OnlineRecognizer;
-  OfflineRecognizer: new (config: Record<string, unknown>) => OfflineRecognizer;
+  OfflineRecognizer: { createAsync(config: Record<string, unknown>): Promise<OfflineRecognizer> };
   readWave(filename: string, enableExternalBuffer?: boolean): { samples: Float32Array; sampleRate: number };
 }
 
@@ -251,7 +252,7 @@ parentPort.on("message", (request: SpeechWorkerRequest) => {
 
 async function startStream(cacheDir: string): Promise<void> {
   const recognizer = await requireOnlineRecognizer(cacheDir);
-  activeStream = { stream: recognizer.createStream(), committedText: "", chunks: [], sampleCount: 0 };
+  activeStream = { cacheDir, stream: recognizer.createStream(), committedText: "", chunks: [], sampleCount: 0 };
 }
 
 function pushStreamChunk(request: StreamChunkWorkerRequest): SpeechWorkerResponse {
@@ -265,6 +266,11 @@ function pushStreamChunk(request: StreamChunkWorkerRequest): SpeechWorkerRespons
     samples = samples.subarray(0, remaining);
   }
   if (samples.length > 0) {
+    if (session.sampleCount === 0) {
+      // Load on the native async thread while the first microphone frames arrive.
+      // Finalization shares this promise and retains its streaming-text fallback.
+      void requireOfflineRecognizer(session.cacheDir).catch(() => undefined);
+    }
     session.chunks.push(samples);
     session.sampleCount += samples.length;
     session.stream.acceptWaveform({ samples, sampleRate: SAMPLE_RATE });
@@ -515,7 +521,7 @@ async function requireOfflineRecognizer(cacheDir: string): Promise<OfflineRecogn
   if (!offlineRecognizerPromise) {
     offlineRecognizerPromise = ensureModelArchive(cacheDir, SENSE_VOICE_MODEL).then((modelRoot) => {
       const sherpa = requireSherpaOnnx();
-      return new sherpa.OfflineRecognizer({
+      return sherpa.OfflineRecognizer.createAsync({
         featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
         modelConfig: {
           senseVoice: {

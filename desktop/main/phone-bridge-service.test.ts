@@ -36,6 +36,8 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
   let listener: ((event: TaskRunEvent) => void) | null = null;
   const managerMessages: string[] = [];
   const managerRepoIds: string[] = [];
+  let markRecognitionStarted!: () => void;
+  const recognitionStarted = new Promise<void>((resolve) => { markRecognitionStarted = resolve; });
   const speech = {
     streamOpen: false,
     chunks: 0,
@@ -45,8 +47,12 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     languages: [] as string[],
     refineModes: [] as boolean[],
     prepared: 0,
-    async prepareSynthesis() { this.prepared++; },
-    async startStream() { this.streamOpen = true; },
+    async prepareSynthesis() {
+      this.prepared++;
+      // The call can finish warming only if recognition starts independently.
+      await recognitionStarted;
+    },
+    async startStream() { this.streamOpen = true; markRecognitionStarted(); },
     pushStreamChunk() { this.chunks++; },
     async endStream(options?: { refine?: boolean }) {
       this.streamOpen = false;
@@ -84,7 +90,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
         managerMessages.push(input.message);
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "tool", sessionId: "session_1", tool: "inspect_task", status: "running", title: "inspect_task", detail: null });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "tool", sessionId: "session_1", tool: "inspect_task", status: "completed", title: "inspect_task", detail: null });
-        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "I can hear you. The project is on track, with one item still needing confirmation." });
+        listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "text", sessionId: "session_1", text: "Ready! The project is on track, with one item still needing confirmation." });
         listener?.({ taskId: deskTaskId(input.repoId), runId: "run_1", agentId: "manager", kind: "idle", sessionId: "session_1" });
         return { id: "run_1" };
       },
@@ -132,7 +138,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     assert.ok(messages.some((message) => message.type === "call:status" && message.state === "tool" && message.detail === "inspect_task"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "现在项目怎么样"));
     assert.ok(messages.some((message) => message.type === "transcript:user" && message.text === "KPI 那项是什么意思"));
-    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "I can hear you."));
+    assert.ok(messages.some((message) => message.type === "transcript:agent" && message.textChunk === "Ready!"));
     assert.equal(messages.filter((message) => message.type === "audio:pcm").length >= 4, true);
     assert.ok(messages.some((message) => message.type === "audio:start" && Number(message.sampleRate) === 24_000));
     const finalListening = messages.map((message) => message.type === "call:status" && message.state === "listening").lastIndexOf(true);
@@ -146,7 +152,7 @@ test("Phone Bridge authenticates a PWA call and carries speech through Manager D
     assert.equal(managerMessages[1], "The CEO said: KPI 那项是什么意思");
     assert.equal(speech.chunks, 2);
     assert.equal(speech.prepared, 1);
-    assert.equal(speech.synthesized[0], "I can hear you.");
+    assert.equal(speech.synthesized[0], "Ready!");
     assert.deepEqual(speech.refineModes, [true, true]);
     assert.equal(speech.languages.every((language) => language === "en"), true);
     assert.equal(speech.speakerIds.every((speakerId) => speakerId === undefined), true);

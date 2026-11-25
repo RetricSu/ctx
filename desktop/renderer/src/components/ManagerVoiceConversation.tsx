@@ -4,9 +4,17 @@ import type { AgentRun } from "../../../shared/ipc.js";
 import type { TaskTimelineItem } from "../task-timeline.js";
 import { managerVoiceReply } from "../manager-voice.js";
 import { useVoiceInput } from "../hooks/useVoiceInput.js";
-import { useSpeechPlayback } from "../hooks/useSpeechPlayback.js";
+import { prepareVoiceLead, type PreparedVoiceLead } from "../voice-reply-playback.js";
+import { synthesizeLocalSpeech, useSpeechPlayback } from "../hooks/useSpeechPlayback.js";
 
 export type ManagerVoicePhase = "starting" | "listening" | "waiting" | "speaking" | "paused";
+
+interface PendingVoiceTurn {
+  baseline: Set<string>;
+  runId: string | null;
+  message: string;
+  prepared: PreparedVoiceLead | null;
+}
 
 export function ManagerVoiceConversation(props: {
   timeline: TaskTimelineItem[];
@@ -23,7 +31,7 @@ export function ManagerVoiceConversation(props: {
   const propsRef = useRef(props);
   propsRef.current = props;
   const mounted = useRef(false);
-  const pending = useRef<{ baseline: Set<string>; runId: string | null; message: string } | null>(null);
+  const pending = useRef<PendingVoiceTurn | null>(null);
   const pause = useCallback((message: string) => {
     if (!mounted.current) return;
     pending.current = null;
@@ -32,6 +40,7 @@ export function ManagerVoiceConversation(props: {
   }, []);
   const playback = useSpeechPlayback(pause);
   const voice = useVoiceInput({
+    requireSynthesis: true,
     onError: pause,
     onRecordingLimit: () => {
       voiceRef.current.cancel();
@@ -45,7 +54,14 @@ export function ManagerVoiceConversation(props: {
       }
       setTranscript(text);
       setPhase("waiting");
-      const turn = { baseline: new Set(propsRef.current.timeline.map((item) => item.id)), runId: null as string | null, message: text };
+      // Refresh the worker if a long recording outlived the idle timeout.
+      void window.ctxDesktop?.prepareSpeechSynthesis().catch(() => undefined);
+      const turn: PendingVoiceTurn = {
+        baseline: new Set(propsRef.current.timeline.map((item) => item.id)),
+        runId: null,
+        message: text,
+        prepared: null,
+      };
       pending.current = turn;
       void propsRef.current.onSend(text).then((runId) => {
         if (!mounted.current || pending.current !== turn) return;
@@ -63,23 +79,24 @@ export function ManagerVoiceConversation(props: {
   voiceRef.current = voice;
 
   useEffect(() => {
-    let disposed = false;
     mounted.current = true;
-    void window.ctxDesktop?.inspectSpeech().then((inspection) => {
-      if (disposed || !mounted.current) return;
-      if (!inspection.synthesis.ready) { pause(inspection.synthesis.detail); return; }
-      setPhase("listening");
-      void voiceRef.current.toggle();
-    }).catch((error: unknown) => { if (!disposed) pause(error instanceof Error ? error.message : String(error)); });
-    if (!window.ctxDesktop) pause("Local speech is unavailable in this app session.");
-    return () => { disposed = true; mounted.current = false; pending.current = null; };
-  }, [pause]);
+    setPhase("listening");
+    void voiceRef.current.toggle();
+    return () => { mounted.current = false; pending.current = null; };
+  }, []);
 
   useEffect(() => {
     const turn = pending.current;
     if (phase !== "waiting" || !turn?.runId) return;
     const reply = managerVoiceReply(props.timeline, props.runs.find((run) => run.id === turn.runId), turn.baseline, turn.message);
-    if (reply.kind === "waiting") return;
+    if (reply.kind === "waiting") {
+      // Only playback of the final, confirmed answer is allowed. A lead from
+      // narration or an interrupted turn is discarded by the text match.
+      if (reply.lead && !turn.prepared) {
+        turn.prepared = prepareVoiceLead(reply.lead, synthesizeLocalSpeech);
+      }
+      return;
+    }
     pending.current = null;
     if (reply.kind === "attention") {
       pause(reply.message);
@@ -89,7 +106,7 @@ export function ManagerVoiceConversation(props: {
     setTranscript(reply.text);
     setNotice("");
     setPhase("speaking");
-    playback.speak(reply.text);
+    playback.speak(reply.text, turn.prepared);
   }, [phase, revision, props.timeline, props.runs, props.onActivity, pause, playback.speak]);
 
   useEffect(() => {

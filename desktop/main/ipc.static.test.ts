@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import test from "node:test";
+import { MAX_SPEECH_SYNTHESIS_CHARACTERS } from "../shared/ipc.js";
 
 const ipcSource = readFileSync(path.join(process.cwd(), "desktop", "main", "ipc.ts"), "utf8");
 const preloadSource = readFileSync(path.join(process.cwd(), "desktop", "preload", "index.ts"), "utf8");
@@ -152,7 +153,9 @@ test("local speech audio stays behind validated size, type, and sender checks", 
   assert.match(ipcSource, /input\.audio\.byteLength > 16 \* 1024 \* 1024/);
   assert.match(ipcSource, /input\.mimeType !== "audio\/wav"/);
   assert.match(ipcSource, /speechService\.synthesize\(parsed\.text, parsed\.language\)/);
-  assert.match(ipcSource, /text\.length > 1_200/);
+  assert.match(ipcSource, /text\.length > MAX_SPEECH_SYNTHESIS_CHARACTERS/);
+  assert.equal(MAX_SPEECH_SYNTHESIS_CHARACTERS, 1_200);
+  assert.match(ipcSource, /ipcMain\.handle\(DESKTOP_IPC\.prepareSpeechSynthesis, async \(event\) => \{\s*assertTrustedSender\(event\);\s*return speechService\.prepareSynthesis\(\);/);
 });
 
 test("streaming speech channels validate chunks and broadcast partial events", () => {
