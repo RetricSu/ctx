@@ -80,11 +80,17 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
 
     const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
     const start = requests.find((request) => request.method === "thread/start");
+    const disabledStub = { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" }, enabled: false };
     assert.deepEqual(start?.params.config, {
       model: "gpt-5.5",
       model_provider: "tokenapi",
       model_reasoning_effort: "high",
       model_providers: { tokenapi: { name: "Token API", base_url: "https://example.invalid/v1" } },
+      mcp_servers: {
+        node_repl: disabledStub,
+        cua_repl: disabledStub,
+        playwright: { command: "npx", args: ["-y", "@playwright/mcp@0.0.86"], default_tools_approval_mode: "approve" },
+      },
     });
     assert.equal(start?.params.cwd, root);
     assert.equal(start?.params.sandbox, "workspace-write");
@@ -107,6 +113,9 @@ test("Codex CLI discovers named profiles and applies the selected profile throug
     const readOnlyStart = readOnlyRequests.find((request) => request.method === "thread/start");
     assert.equal(readOnlyStart?.params.approvalPolicy, "never");
     assert.equal(readOnlyStart?.params.sandbox, "read-only");
+    // Read-only sessions must not drive a browser.
+    const readOnlyServers = (readOnlyStart?.params.config as { mcp_servers?: Record<string, unknown> } | undefined)?.mcp_servers;
+    assert.equal(readOnlyServers?.playwright, undefined);
   } finally {
     await service.stop();
     if (previousHome === undefined) delete process.env.CODEX_HOME;
@@ -204,6 +213,44 @@ test("Codex ask MCP server is injected without auto-approval", async () => {
     await session.close();
     if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
     else process.env.FAKE_CODEX_LOG = previousLog;
+  }
+});
+
+test("Codex disables the ChatGPT computer-use MCP servers when the browser access host is absent", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-codex-cua-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-codex");
+  writeFileSync(binaryPath, fakeCodexBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_CODEX_LOG;
+  const previousPipe = process.env.BROWSER_USE_ACCESS_PIPE_PATH;
+  process.env.FAKE_CODEX_LOG = logPath;
+  delete process.env.BROWSER_USE_ACCESS_PIPE_PATH;
+  const service = new CodexCliService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      target: { runtimeId: "codex", profileId: "", model: null, reasoningEffort: null },
+    });
+    await service.createSession("Computer use disabled");
+    const requests = readFileSync(logPath, "utf8").trim().split("\n").map((line) => JSON.parse(line) as { method: string; params: Record<string, unknown> });
+    const start = requests.find((request) => request.method === "thread/start");
+    const servers = (start?.params.config as { mcp_servers?: Record<string, { command?: string; enabled?: boolean }> } | undefined)?.mcp_servers;
+    // Both entries must stay disabled stubs with a transport: Codex rejects
+    // the whole thread config with "invalid transport" otherwise.
+    assert.equal(servers?.node_repl?.enabled, false);
+    assert.ok(servers?.node_repl?.command);
+    assert.equal(servers?.cua_repl?.enabled, false);
+    assert.ok(servers?.cua_repl?.command);
+    // The broken ChatGPT computer-use servers are replaced with Playwright.
+    assert.equal((servers?.playwright as { command?: string } | undefined)?.command, "npx");
+  } finally {
+    await service.stop();
+    if (previousLog === undefined) delete process.env.FAKE_CODEX_LOG;
+    else process.env.FAKE_CODEX_LOG = previousLog;
+    if (previousPipe === undefined) delete process.env.BROWSER_USE_ACCESS_PIPE_PATH;
+    else process.env.BROWSER_USE_ACCESS_PIPE_PATH = previousPipe;
   }
 });
 

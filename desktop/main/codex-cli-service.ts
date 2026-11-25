@@ -186,7 +186,7 @@ export class CodexCliService implements AgentRuntimeService {
 
   async createSession(title: string): Promise<string> {
     const options = this.requireStartOptions();
-    const config = mergeTargetConfig(this.profileConfig, options.target, mcpServersFor(options));
+    const config = mergeTargetConfig(this.profileConfig, options.target, mcpServersFor(options), browserUseEnabledFor(options));
     const access = codexAccess(options);
     const model = options.target.model;
     const result = await this.request("thread/start", {
@@ -207,7 +207,7 @@ export class CodexCliService implements AgentRuntimeService {
 
   async resumeSession(sessionId: string): Promise<void> {
     const options = this.requireStartOptions();
-    const config = mergeTargetConfig(this.profileConfig, options.target, mcpServersFor(options));
+    const config = mergeTargetConfig(this.profileConfig, options.target, mcpServersFor(options), browserUseEnabledFor(options));
     const access = codexAccess(options);
     const model = options.target.model;
     await this.request("thread/resume", {
@@ -814,16 +814,51 @@ function mcpServersFor(options: AgentRuntimeStartOptions): AgentToolMcpServer[] 
   return runtimeToolAdapters(options)?.mcpServers ?? [];
 }
 
-function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarget, mcpServers: AgentToolMcpServer[] = []): Record<string, unknown> {
+function browserUseEnabledFor(options: AgentRuntimeStartOptions): boolean {
+  // Candidate probes and read-only sessions must not drive a browser.
+  return options.candidate !== true && options.workspaceMode !== "read_only";
+}
+
+function mergeTargetConfig(config: Record<string, unknown>, target: RuntimeTarget, mcpServers: AgentToolMcpServer[] = [], browserUse = false): Record<string, unknown> {
   const merged: Record<string, unknown> = {
     ...config,
     ...(target.model ? { model: target.model.modelId } : {}),
     ...(target.model?.providerId ? { model_provider: target.model.providerId } : {}),
     ...(target.reasoningEffort ? { model_reasoning_effort: target.reasoningEffort } : {}),
   };
-  if (mcpServers.length === 0) return merged;
-  const existing = isRecord(merged.mcp_servers) ? merged.mcp_servers : {};
   const injected: Record<string, unknown> = {};
+  // ChatGPT.app writes [mcp_servers.node_repl] into ~/.codex/config.toml and
+  // installs the bundled unified-computer-use plugin (cua_repl). Both drive
+  // the app's browser access host, whose pipe path only exists in the
+  // environment of processes ChatGPT.app spawns itself. Offered without it,
+  // the model keeps calling the tool and every call fails with "The browser
+  // access host is unavailable", so disable both unless ctx inherited that
+  // environment. Disabled entries must still carry a transport or Codex
+  // rejects the whole config with "invalid transport", hence the stub.
+  if (!process.env.BROWSER_USE_ACCESS_PIPE_PATH?.trim()) {
+    const disabledStub = { command: process.execPath, env: { ELECTRON_RUN_AS_NODE: "1" }, enabled: false };
+    injected.node_repl = disabledStub;
+    injected.cua_repl = disabledStub;
+  }
+  if (browserUse) {
+    // Working browser automation for Codex sessions: the ChatGPT
+    // computer-use servers above cannot run outside ChatGPT.app, so give the
+    // model a dedicated Playwright MCP instead. Pinned so npx serves it from
+    // its cache instead of re-resolving on every thread start. Actions stay
+    // in a Playwright-managed browser profile, so Codex auto-review is
+    // skipped the same way as for the auto ctx_tools server.
+    injected.playwright = {
+      command: "npx",
+      args: ["-y", "@playwright/mcp@0.0.86"],
+      default_tools_approval_mode: "approve",
+    };
+  }
+  const existing = isRecord(merged.mcp_servers) ? merged.mcp_servers : {};
+  if (mcpServers.length === 0) {
+    if (Object.keys(injected).length === 0) return merged;
+    merged.mcp_servers = { ...existing, ...injected };
+    return merged;
+  }
   for (const server of mcpServers) {
     // Electron's process.execPath is the GUI binary. Without this, Codex
     // spawning the MCP on thread/start would open another Ctx window.
