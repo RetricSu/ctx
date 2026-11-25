@@ -2754,6 +2754,17 @@ export function App(): ReactElement {
     void deleteTask();
   }, [deleteTask]);
 
+  const toggleTaskPin = useCallback(async (task: TaskRecord) => {
+    const api = window.ctxDesktop;
+    if (!api) return;
+    try {
+      const updated = await api.setTaskPinned({ taskId: task.id, pinned: !task.pinnedAt });
+      setTasks((current) => current.map((entry) => (entry.id === updated.id ? updated : entry)));
+    } catch (error) {
+      setNotice(errorMessage(error));
+    }
+  }, []);
+
   useEffect(() => {
     void Promise.all([inspectRuntime(), refreshWorkspace(), loadAppInfo(), loadAppSettings(), loadPhoneBridge()]);
   }, [inspectRuntime, loadAppInfo, loadAppSettings, loadPhoneBridge, refreshWorkspace]);
@@ -3525,6 +3536,8 @@ export function App(): ReactElement {
         onStopPhoneTunnel={stopPhoneTunnel}
         onNewPrimaryTask={startPrimaryTask}
         onSelectTask={selectTask}
+        onToggleTaskPin={(task) => void toggleTaskPin(task)}
+        onDeleteTask={(task) => void deleteTask(task.id)}
         onOpenTaskSearch={openTaskSearch}
         onOpenContext={openContext}
         onInspectRuntime={inspectRuntime}

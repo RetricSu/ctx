@@ -28,6 +28,7 @@ import {
   type CreateTaskInput,
   type TaskStartMode,
   type SetTaskTitleInput,
+  type SetTaskPinnedInput,
   type SetTaskInitialMessageInput,
   type SetAgentAvatarInput,
   type CompleteMemoryInterviewInput,
@@ -548,6 +549,12 @@ export function registerDesktopIpc(
     assertTrustedSender(event);
     const parsed = assertSetTaskTitleInput(input);
     return projectService.setTaskTitle(parsed.taskId, parsed.title, parsed.label);
+  });
+
+  ipcMain.handle(DESKTOP_IPC.setTaskPinned, async (event, input: unknown) => {
+    assertTrustedSender(event);
+    const parsed = assertSetTaskPinnedInput(input);
+    return projectService.setTaskPinned(parsed.taskId, parsed.pinned);
   });
 
   ipcMain.handle(DESKTOP_IPC.updateTaskSchedule, async (event, input: unknown) => {
@@ -1295,6 +1302,18 @@ function assertTaskStartMode(value: unknown): TaskStartMode | undefined {
     throw new Error("startMode must be manual or scheduled.");
   }
   return value;
+}
+
+function assertSetTaskPinnedInput(value: unknown): SetTaskPinnedInput {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new Error("Task pin input must be an object.");
+  }
+  const input = value as Record<string, unknown>;
+  assertString(input.taskId, "taskId");
+  if (typeof input.pinned !== "boolean") {
+    throw new Error("pinned must be a boolean.");
+  }
+  return { taskId: input.taskId, pinned: input.pinned };
 }
 
 function assertSetTaskInitialMessageInput(value: unknown): SetTaskInitialMessageInput {

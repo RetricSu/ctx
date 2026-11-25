@@ -179,6 +179,7 @@ export const DESKTOP_IPC = {
   stopTask: "ctx-desktop:task:stop",
   abortToolCall: "ctx-desktop:run:abort-tool-call",
   deleteTask: "ctx-desktop:task:delete",
+  setTaskPinned: "ctx-desktop:task:set-pinned",
   abandonTask: "ctx-desktop:task:abandon",
   respondTaskPermission: "ctx-desktop:task:respond-permission",
   respondTaskQuestion: "ctx-desktop:task:respond-question",
@@ -517,6 +518,7 @@ export interface DesktopApi {
   listTasks(): Promise<TaskRecord[]>;
   createTask(input: CreateTaskInput): Promise<TaskRecord>;
   setTaskTitle(input: SetTaskTitleInput): Promise<TaskRecord>;
+  setTaskPinned(input: SetTaskPinnedInput): Promise<TaskRecord>;
   setTaskInitialMessage(input: SetTaskInitialMessageInput): Promise<TaskRecord>;
   updateTaskSchedule(input: UpdateTaskScheduleInput): Promise<TaskRecord>;
   updateTaskOwner(input: UpdateTaskOwnerInput): Promise<TaskRecord>;
@@ -1070,6 +1072,8 @@ export interface TaskRecord {
   updatedAt: string;
   /** When the task last entered its current floor band. Legacy tasks fall back to updatedAt. */
   statusChangedAt?: string;
+  /** ISO timestamp when the task was pinned to the top of the sidebar; absent or null means not pinned. */
+  pinnedAt?: string | null;
   /** Queued task start policy. Legacy records without this field are manual. */
   startMode?: TaskStartMode;
   /** ISO timestamp for a one-shot scheduled first run. */
@@ -1212,6 +1216,11 @@ export interface SetTaskTitleInput {
   taskId: string;
   title: string;
   label?: TaskLabel;
+}
+
+export interface SetTaskPinnedInput {
+  taskId: string;
+  pinned: boolean;
 }
 
 export interface SetTaskInitialMessageInput {

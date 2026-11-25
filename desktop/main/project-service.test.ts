@@ -2416,6 +2416,24 @@ test("setTaskTitle persists label when provided and keeps existing label when om
   assert.equal((await service.getTask(task.id)).label, "bug");
 });
 
+test("setTaskPinned records and clears the pin timestamp and persists it", async () => {
+  const repo = makeRepo();
+  const service = makeService();
+  const preflight = await service.selectRepository(repo);
+  const task = await service.createTask({ repoId: preflight.repoId, title: "Pin me" });
+  assert.equal(task.pinnedAt, undefined);
+
+  const pinned = await service.setTaskPinned(task.id, true);
+  assert.equal(typeof pinned.pinnedAt, "string");
+  assert.equal((await service.getTask(task.id)).pinnedAt, pinned.pinnedAt);
+
+  const unpinned = await service.setTaskPinned(task.id, false);
+  assert.equal(unpinned.pinnedAt, undefined);
+  assert.equal((await service.getTask(task.id)).pinnedAt, undefined);
+
+  await assert.rejects(() => service.setTaskPinned("missing-task", true), /Unknown task/);
+});
+
 test("setTaskInitialMessage updates initialMessage for ready_to_run unstarted tasks and rejects after start", async () => {
   const repo = makeRepo();
   const service = makeService();

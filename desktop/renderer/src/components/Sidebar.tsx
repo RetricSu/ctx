@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
 import type { DragEvent, ReactElement } from "react";
 import QRCode from "qrcode";
-import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, LoaderCircle, Moon, Phone, Plus, Radio, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
+import { Bell, ChevronDown, ChevronLeft, ChevronRight, Copy, Ellipsis, FileDiff, Folder, FolderGit2, FolderOpen, FolderPlus, Gauge, GitBranch, Inbox, LoaderCircle, Moon, Phone, Pin, Plus, Radio, RotateCcw, Search, Settings, ShieldCheck, SquareArrowOutUpRight, Trash2, Users, Waypoints } from "lucide-react";
 import {
   isInboxProject,
   taskOccupiesPrimaryCheckout,
@@ -29,6 +29,7 @@ import { AcceptanceCheckDialog } from "./AcceptanceCheckDialog.js";
 import { AgentAvatarMark, type AgentMarkSource } from "./agent-glyphs.js";
 import { UsagePanel } from "./UsagePanel.js";
 import { NotificationListItem } from "./Notification.js";
+import { TaskContextMenu, type TaskContextMenuAnchor } from "./TaskContextMenu.js";
 
 interface SidebarProps {
   projects: SavedProject[];
@@ -59,6 +60,10 @@ interface SidebarProps {
   onStopPhoneTunnel?(): void;
   onNewPrimaryTask(repoId: string): void;
   onSelectTask(task: TaskRecord): void;
+  /** Toggle pinning a task to the top of its sidebar list. */
+  onToggleTaskPin?(task: TaskRecord): void;
+  /** Delete an unstarted todo task from the task context menu. */
+  onDeleteTask?(task: TaskRecord): void;
   onOpenTaskSearch?(): void;
   onOpenCommands?(): void;
   onOpenContext(): void;
@@ -91,6 +96,7 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
   const remindersRef = useRef<HTMLDetailsElement>(null);
   const [visibleTaskCounts, setVisibleTaskCounts] = useState<Record<string, number>>({});
   const [openProjectMenu, setOpenProjectMenu] = useState<string | null>(props.initialOpenProjectMenu ?? null);
+  const [taskMenu, setTaskMenu] = useState<TaskContextMenuAnchor | null>(null);
   const [openAddMenu, setOpenAddMenu] = useState(false);
   const [acceptCheckProject, setAcceptCheckProject] = useState<SavedProject | null>(null);
   const [dragProjectId, setDragProjectId] = useState<string | null>(null);
@@ -157,6 +163,7 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
   }, [props.selectedTaskId, reminderIds, seenReminderIds, markTaskReminderSeen]);
 
   const projectsReorderable = typeof props.onReorderProjects === "function";
+  const taskMenuTask = taskMenu ? props.tasks.find((task) => task.id === taskMenu.taskId) ?? null : null;
 
   const handleProjectDragOver = (event: DragEvent<HTMLElement>, project: SavedProject) => {
     if (!dragProjectId || dragProjectId === project.repoId || isInboxProject(project)) return;
@@ -448,11 +455,15 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
                           className={`task-link${props.selectedTaskId === task.id ? " is-selected" : ""}`}
                           key={task.id}
                           type="button"
-                          aria-label={`${task.title}, ${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
-                          title={`${taskStatusLabel(task.status)}${taskHandoffLabel(task) ? ` · ${taskHandoffLabel(task)}` : ""}`}
+                          aria-label={`${task.title}, ${taskStatusLabel(task.status)}${task.pinnedAt ? ", Pinned" : ""}${taskHandoffLabel(task) ? `, ${taskHandoffLabel(task)}` : ""}`}
+                          title={`${taskStatusLabel(task.status)}${task.pinnedAt ? " · Pinned" : ""}${taskHandoffLabel(task) ? ` · ${taskHandoffLabel(task)}` : ""}`}
                           onClick={() => {
                             markTaskReminderSeen(task.id);
                             props.onSelectTask(task);
+                          }}
+                          onContextMenu={(event) => {
+                            event.preventDefault();
+                            setTaskMenu({ taskId: task.id, x: event.clientX, y: event.clientY });
                           }}
                         >
                           {task.label ? (
@@ -464,6 +475,7 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
                             <span title={task.title}>{task.title}</span>
                           )}
                           {taskHandoffLabel(task) ? <small className="task-link-handoff">{taskHandoffLabel(task)}</small> : null}
+                          {task.pinnedAt ? <Pin className="task-link-pin" size={11} aria-hidden="true" /> : null}
                           <i className={`task-state state-${taskStatusTone(task.status)}`} aria-hidden="true" />
                         </button>
                       ))}
@@ -643,6 +655,16 @@ export const Sidebar = memo(function Sidebar(props: SidebarProps): ReactElement 
         onClose={() => setAcceptCheckProject(null)}
         onSave={props.onUpdateAcceptCheck}
       />
+      {taskMenu && taskMenuTask ? (
+        <TaskContextMenu
+          task={taskMenuTask}
+          x={taskMenu.x}
+          y={taskMenu.y}
+          onClose={() => setTaskMenu(null)}
+          {...(props.onToggleTaskPin ? { onTogglePin: props.onToggleTaskPin } : {})}
+          {...(props.onDeleteTask ? { onDelete: props.onDeleteTask } : {})}
+        />
+      ) : null}
     </>
   );
 });
