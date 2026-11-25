@@ -1,4 +1,4 @@
-import { parseFollowupUpdate } from "../shared/manager-followups.js";
+import { parseManagerEntrustmentScope, parseFollowupUpdate } from "../shared/manager-followups.js";
 import { affectsTrayPreview } from "../shared/tray-events.js";
 import { TaskEventEncoder } from "../shared/task-event-transport.js";
 import { app, BrowserWindow, clipboard, dialog, ipcMain, shell, type IpcMainInvokeEvent } from "electron";
@@ -1738,6 +1738,7 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
   }
   return {
     repoId: input.repoId,
+    ...(input.entrustment !== undefined ? { entrustment: parseManagerEntrustmentScope(input.entrustment) } : {}),
     message: input.message,
     ...(attachments.length ? { attachments } : {}),
     ...(input.runtimeTarget !== undefined ? { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) } : {}),

@@ -232,11 +232,10 @@ export function FloorDeskPanel(props: {
       <DeskComposer
         threadRef={threadRef}
         open={deskOpen}
-        followups={props.followups ? { ...props.followups, onEntrust: async (message) => {
-          await props.followups!.onEntrust(message);
+        followups={props.followups ? { ...props.followups, onEntrust: async (message, scope) => {
+          const runId = await props.followups!.onEntrust(message, scope);
           setSubmitted((items) => [...items, { id: `entrust-${items.length}`, taskId: deskTask, kind: "local", text: message, createdAt: now, updatedAt: now }]);
-          setFollowupsOpen(false);
-          setDeskOpen(true);
+          return runId;
         } } : undefined}
         followupsOpen={followupsOpen}
         onToggleFollowups={() => { setDeskOpen(false); setFollowupsOpen((open) => !open); }}

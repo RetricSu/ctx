@@ -2,6 +2,7 @@
  * pnpm exec tsx desktop/main/manager-followup-smoke.ts
  * Creates only a temporary repository/state. Uses the existing Codex account/model.
  */
+import { buildManagerEntrustment } from "../renderer/src/manager-entrustment.js";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, readFile, writeFile } from "node:fs/promises";
@@ -44,7 +45,9 @@ try {
     ids.push(task.id);
   }
   console.log(JSON.stringify({ root, repoId: preflight.repoId, taskIds: ids, runtime: "codex", model: "existing configured default" }));
-  await runs.sendManagerDesk({ repoId: preflight.repoId, runtimeTarget: target, message: `帮我盯住这两个已经授权的隔离测试任务，按 ${ids.join(",")} 的顺序推进到交付待审；失败先排查，可以在原会话里做有界修正，不切模型、账户或权限，不自动验收，需要我授权或做产品决定时再找我。请保存跟进安排，之后替我持续推进。` });
+  const entrustment = { taskIds: ids, startTasks: true, repairTasks: true };
+  const message = buildManagerEntrustment(await project.listTasks(), ids, "按所选顺序启动这两个隔离测试任务，推进到交付待审。失败先排查，权限、产品决定或验收交给我。请保存跟进安排。", entrustment);
+  await runs.sendManagerDesk({ repoId: preflight.repoId, runtimeTarget: target, message, entrustment });
   const deadline = Date.now() + 7 * 60000;
   while (Date.now() < deadline) {
     const tasks = await Promise.all(ids.map((id) => project.getTask(id)));
@@ -63,7 +66,8 @@ try {
     assert.equal(await readFile(path.join(tasks[i]!.worktreePath, `${name}.txt`), "utf8"), `manager-followup-${name}\n`);
   await runs.reconcileSupervisor(preflight.repoId);
   const record = (await runs.listManagerFollowups(preflight.repoId))[0]!;
-  assert.equal(record.tasks.length, 2);
+  assert.deepEqual(record.tasks.map((t) => t.taskId), ids);
+  assert.equal(record.source.text, message);
   assert.ok(record.tasks.every((t) => t.state === "needs_human" && t.action?.status === "succeeded"));
   assert.ok(record.tasks.every((t) => t.attempts === 1));
   await runs.updateManagerFollowup({ id: record.id, operation: "pause" });

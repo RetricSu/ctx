@@ -80,6 +80,7 @@
   overflow-y: auto;
   overscroll-behavior: contain;
 }
+.manager-followups-pane:has(.is-composing) { max-height: min(64cqh, 490px); }
 .manager-followups-pane .manager-entrustment > .manager-followup-controls {
   position: sticky;
   bottom: 0;

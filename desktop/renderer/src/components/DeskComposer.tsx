@@ -481,7 +481,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           </div>
         </header>
         {props.followups && <div className="manager-followups-pane" id={followupsId} hidden={!props.followupsOpen}>
-          <ManagerFollowups {...props.followups} />
+          <ManagerFollowups {...props.followups} visible={props.followupsOpen} onOpenConversation={() => props.onToggleOpen(true)} />
         </div>}
         <div hidden={props.followupsOpen}>
         <div className="manager-assistant-body">

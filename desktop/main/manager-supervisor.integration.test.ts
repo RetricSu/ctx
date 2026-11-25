@@ -115,7 +115,7 @@ function fakeRuntimeFactory(creator: () => FakeOpenCodeRun): AgentRuntimeFactory
     },
   };
 }
-async function setupFollowup() {
+async function setupFollowup(scoped = false) {
   const repo = makeRepo(), stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-manager-followup-"));
   const project = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
   const preflight = await project.selectRepository(repo);
@@ -124,7 +124,7 @@ async function setupFollowup() {
   const runs = new TaskRunService(project, factory);
   const a = await project.createTask({ repoId: preflight.repoId, title: "A", checkCommand: "" });
   const b = await project.createTask({ repoId: preflight.repoId, title: "B", checkCommand: "" });
-  const desk = await runs.sendManagerDesk({ repoId: preflight.repoId, message: "盯住 A/B，按优先级启动已授权任务；失败先排查，验收找我。", runtimeTarget: DEFAULT_TARGET });
+  const desk = await runs.sendManagerDesk({ repoId: preflight.repoId, ...(scoped ? { entrustment: { taskIds: [a.id, b.id], startTasks: false, repairTasks: false } } : {}), message: "盯住 A/B，按优先级启动已授权任务；失败先排查，验收找我。", runtimeTarget: DEFAULT_TARGET });
   const manager = services[0]!;
   const tools = manager.starts[0]!.toolSession!;
   const create = async (taskIds = [a.id, b.id].join(",")) => JSON.parse(await tools.invoke("create_manager_followup", { goal: "推进 A/B", taskIds, constraints: "原会话内修正；不自动验收", stopCondition: "完成或需要授权与产品决定", startTasks: true, repairTasks: true })) as ManagerFollowup;
@@ -156,6 +156,34 @@ test("human entrustment -> durable scope -> event wake -> existing start tool ->
     await x.runs.shutdown();
   }
 });
+test("structured entrustment enforces the human selection and action ceiling before anything runs", async () => {
+  const x = await setupFollowup(true);
+  try {
+    const input = { goal: "观察进展", constraints: "只观察", stopCondition: "交付找我", taskIds: [x.a.id, x.b.id].join(","), startTasks: false, repairTasks: false };
+    const third = await x.project.createTask({ repoId: x.preflight.repoId, title: "unselected", checkCommand: "" });
+    for (const patch of [{ taskIds: [x.b.id, x.a.id].join(",") }, { taskIds: x.a.id }, { taskIds: third.id }, { startTasks: true }, { repairTasks: true }])
+      await assert.rejects(x.tools.invoke("create_manager_followup", { ...input, ...patch }), /human/);
+    await assert.rejects(x.tools.invoke("start_task", { taskId: x.a.id }));
+    await assert.rejects(x.tools.invoke("inspect_task", { taskId: third.id }));
+    assert.deepEqual(await x.runs.listManagerFollowups(), []);
+    await x.tools.invoke("create_manager_followup", input);
+    x.idle();
+    await waitFor(() => !x.runs.isDeskBusy(x.preflight.repoId));
+    await x.runs.reconcileSupervisor(x.preflight.repoId);
+    assert.equal((await x.project.getTask(x.a.id)).status, "ready_to_run");
+    assert.equal(x.manager.prompts.length, 1);
+    const [record] = await x.runs.listManagerFollowups();
+    assert.deepEqual(record?.tasks.map((task) => task.taskId), [x.a.id, x.b.id]);
+    assert.equal(record?.startTasks, false);
+    await x.runs.sendManagerDesk({ repoId: x.preflight.repoId, message: "单独观察第三项", entrustment: { taskIds: [third.id], startTasks: false, repairTasks: false } });
+    await assert.rejects(x.tools.invoke("create_manager_followup", input), /human/);
+    await x.tools.invoke("create_manager_followup", { ...input, taskIds: third.id });
+    const records = await x.runs.listManagerFollowups();
+    assert.equal(records.length, 2);
+    assert.ok(records.every((r) => r.state === "active"));
+  } finally { await x.runs.shutdown(); }
+});
+
 test("background tools cannot operate another task, accept delivery, create authority or mutate Context", async () => {
   const x = await setupFollowup();
   try {

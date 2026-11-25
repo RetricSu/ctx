@@ -11230,3 +11230,9 @@ html.tray-anchor-above .tray-resize::after {
   .manager-entrustment { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
   .manager-entrustment > p, .manager-entrustment > .manager-followup-controls { grid-column: 1 / -1; }
 }
+
+.manager-entrustment-instruction { min-width: 0; }
+.manager-entrustment-instruction > button { margin-top: var(--space-2); }
+.manager-entrustment .manager-entrustment-actions { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--space-5); }
+
+.manager-entrustment-hint { color: var(--text-secondary); font-size: var(--text-sm); }

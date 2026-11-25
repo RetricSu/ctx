@@ -2,7 +2,7 @@ import { managerVoiceMessage } from "./manager-voice.js";
 import { AcceptanceCheckDialog } from "./components/AcceptanceCheckDialog.js";
 import { AcceptanceMergeSetupNotice } from "./components/AcceptanceMergeSetupNotice.js";
 import { projectsNeedingMergeSetup } from "./acceptance-merge-setup.js";
-import type { ManagerFollowup } from "../../shared/manager-followups.js";
+import type { ManagerEntrustmentScope, ManagerFollowup } from "../../shared/manager-followups.js";
 import { startTransition, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactElement } from "react";
 import {
@@ -1888,7 +1888,9 @@ export function App(): ReactElement {
     }
   }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
-  const sendManagerEntrustment = useCallback(async (message: string) => {
+  const managerRepoRef = useRef(activeRepoId);
+  managerRepoRef.current = activeRepoId;
+  const sendManagerEntrustment = useCallback(async (message: string, entrustment: ManagerEntrustmentScope) => {
     const api = window.ctxDesktop;
     if (!api || !activeRepoId) throw new Error("项目尚未就绪，请稍后重试。");
     const taskId = deskTaskId(activeRepoId);
@@ -1897,18 +1899,19 @@ export function App(): ReactElement {
       const run = await api.sendManagerDesk({
         repoId: activeRepoId,
         message,
+        entrustment,
         runtimeTarget: effectiveRuntimeTarget,
         ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
       });
-      setDeskRuns((current) => upsertAgentRun(current, run));
-      setDeskPanelOpen(true);
+      if (managerRepoRef.current === activeRepoId) {
+        setDeskRuns((current) => upsertAgentRun(current, run));
+      }
+      return run.id;
     } finally {
       endTaskAction(taskId, "desk-send");
     }
   }, [activeRepoId, beginTaskAction, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
-  const managerVoiceRepoRef = useRef(activeRepoId);
-  managerVoiceRepoRef.current = activeRepoId;
   const sendDeskVoiceMessage = useCallback(async (text: string): Promise<string> => {
     const api = window.ctxDesktop;
     if (!api || !activeRepoId) throw new Error("Manager is not ready.");
@@ -1921,7 +1924,7 @@ export function App(): ReactElement {
         runtimeTarget: effectiveRuntimeTarget,
         ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
       });
-      if (managerVoiceRepoRef.current === activeRepoId) {
+      if (managerRepoRef.current === activeRepoId) {
         setDeskRuns((current) => upsertAgentRun(current, run));
       }
       return run.id;
@@ -3919,7 +3922,8 @@ export function App(): ReactElement {
                 onUpdate: (input) => window.ctxDesktop!.updateManagerFollowup(input),
                 onSelectTask: selectTask,
                 onEntrust: sendManagerEntrustment,
-                entrustDisabled: composerDisabled || deskRunsLoading || deskHistoryLoading || Boolean(deskId && taskBusyAction(taskBusyActions, deskId)),
+                managerWorking: deskWorking,
+                entrustDisabled: deskWorking || composerDisabled || deskRunsLoading || deskHistoryLoading || Boolean(deskId && taskBusyAction(taskBusyActions, deskId)),
               } : undefined}
               followupsOpen={deskPanel === "followups"}
               onToggleFollowups={() => setDeskPanel(deskPanel === "followups" ? null : "followups")}

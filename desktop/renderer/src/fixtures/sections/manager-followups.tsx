@@ -36,9 +36,15 @@ function Fixture({ state = "active", empty = false, detail = false, composing = 
   const [items, setItems] = useState<ManagerFollowup[]>(empty ? [] : [{ ...record, state, notice: state === "paused" ? "已暂停，不再派发新动作。已有执行结果保留。" : state === "cancelled" ? "已取消，待发动作已撤销。" : record.notice, ...(detail ? { tasks: [{ ...record.tasks[2]!, lastAction: "Manager 会话恢复失败", nextStep: "原会话无法恢复。查看原运行记录，重新绑定 Manager 后再决定继续或取消。", action: { followupId: record.id, taskId: "c", revision: 1, actionId: "action-demo", taskRevision: "c-rev", kind: "attention", status: "failed", runId: "run-demo", result: "原 session 不可用；未创建替代会话，未发送续跑 prompt。" } }] } : {}) }]);
   const followups: ManagerFollowupsProps = {
     items, tasks: noTasks ? [] : tasks, onSelectTask: noop,
-    onEntrust: async (message) => {
+    onEntrust: async (message, scope) => {
       if (fail) throw new Error("Manager 连接失败，请重试。");
       setReceived(message);
+      if (board) setItems((current) => [...current, {
+        ...record, id: "fixture-arrangement", goal: "按托付要求跟进所选任务", startTasks: scope.startTasks, repairTasks: scope.repairTasks,
+        source: { ...record.source, runId: "fixture-manager", text: message },
+        tasks: scope.taskIds.map((id) => record.tasks.find((task) => task.taskId === id)!),
+      }]);
+      return "fixture-manager";
     },
     onUpdate: async (input) => {
       setItems((current) => current.map((r) => r.id === input.id ? {
