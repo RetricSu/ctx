@@ -1,6 +1,21 @@
 import type { RuntimeTarget, TaskRecord } from "./ipc.js";
 export type FollowupState = "active" | "paused" | "cancelled" | "completed";
 export type FollowupTaskState = "pending" | "acting" | "waiting" | "needs_human" | "done";
+/** The human-selected ceiling for a structured entrustment turn. */
+export interface ManagerEntrustmentScope {
+  taskIds: string[];
+  startTasks: boolean;
+  repairTasks: boolean;
+}
+
+export function parseManagerEntrustmentScope(value: unknown): ManagerEntrustmentScope {
+  const scope = value as Partial<ManagerEntrustmentScope> | null;
+  if (!Array.isArray(scope?.taskIds) || scope.taskIds.some((id) => typeof id !== "string" || !id || id.trim() !== id || id.includes(","))
+    || typeof scope.startTasks !== "boolean" || typeof scope.repairTasks !== "boolean")
+    throw new Error("Invalid Manager entrustment scope.");
+  return { taskIds: parseFollowupTaskIds(scope.taskIds.join(",")), startTasks: scope.startTasks, repairTasks: scope.repairTasks };
+}
+
 export interface FollowupPolicy {
   followupId: string;
   taskId: string;

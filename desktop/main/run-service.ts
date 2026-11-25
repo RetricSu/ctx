@@ -1,4 +1,5 @@
 import { managerFollowupTools } from "./manager-followup-tools.js";
+import { parseFollowupTaskIds, type ManagerEntrustmentScope } from "../shared/manager-followups.js";
 import type { FollowupPolicy, ManagerFollowup, CreateManagerFollowupInput, UpdateManagerFollowupInput } from "../shared/manager-followups.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -281,7 +282,7 @@ interface ActiveRun {
     request: TaskPermissionRequest;
     previousTaskStatus?: TaskStatus;
   }>;
-  currentHumanMessage?: { id: string; text: string } | undefined;
+  currentHumanMessage?: { id: string; text: string; entrustment?: ManagerEntrustmentScope | undefined } | undefined;
   currentFollowupPolicy?: FollowupPolicy | undefined;
   currentTurnSource?: FollowupSource | undefined;
   currentTurnActionClass?: SupervisorActionClass | undefined;
@@ -297,6 +298,7 @@ interface HandoffSummaryRequest {
 }
 
 interface QueuedFollowup {
+  entrustment?: ManagerEntrustmentScope | undefined;
   followupPolicy?: FollowupPolicy | undefined;
   id: string;
   message: string;
@@ -463,6 +465,14 @@ export class TaskRunService {
   private async createManagerFollowup(context: ToolContext, input: CreateManagerFollowupInput): Promise<string> {
     const active = this.activeForTool(context);
     const source = this.humanFollowupSource(active);
+    const scope = active.currentHumanMessage?.entrustment;
+    if (scope) {
+      const ids = parseFollowupTaskIds(input.taskIds);
+      if (scope.taskIds.length !== ids.length || ids.some((id, index) => id !== scope.taskIds[index]))
+        throw new Error("Save exactly the tasks selected by the human, in their original priority order.");
+      if ((input.startTasks && !scope.startTasks) || (input.repairTasks && !scope.repairTasks))
+        throw new Error("Requested actions exceed the human-selected entrustment scope.");
+    }
     return JSON.stringify(await this.supervisor.create(await this.repoIdForRun(active.taskId), input, source, active.target, () => active.currentHumanMessage?.id === source.messageId));
   }
   private async updateManagerFollowupFromTool(context: ToolContext, input: UpdateManagerFollowupInput): Promise<string> {
@@ -2237,6 +2247,10 @@ export class TaskRunService {
     const deskId = deskTaskId(repoId);
     const message = input.message.trim();
     const attachments = input.attachments ?? [];
+    if (input.entrustment) {
+      if (input.source || input.interrupt || input.discard || !message) throw new Error("A new human message is required for entrustment.");
+      if (this.isDeskBusy(repoId)) throw new Error("Manager 正在处理另一条指令。请在本轮结束后发送，草稿已保留。");
+    }
     if (input.interrupt) {
       const active = this.requireActive(deskId);
       if (!input.messageId) throw new Error("An interrupting follow-up must identify a queued message.");
@@ -2258,7 +2272,9 @@ export class TaskRunService {
     if (input.source !== "manager-supervisor") {
       const current = this.liveMain(deskId);
       if (current) current.currentHumanMessage = undefined;
-      await this.supervisor.suspend(repoId);
+      // A form submission can only create a new arrangement. Free-form messages
+      // can revise any existing instruction and still suspend the whole project.
+      if (!input.entrustment) await this.supervisor.suspend(repoId);
     }
     else {
       if (!input.followupPolicy || !input.runId) throw new Error("A persisted follow-up and bound Manager session are required.");
@@ -2286,13 +2302,13 @@ export class TaskRunService {
           live.target = resolveInventoryRuntimeTarget(input.runtimeTarget, await this.runtimeFactory.inspectAll());
           await this.workflowService.updateAgentRun(live.runId, { runtimeTarget: live.target });
         }
-        return this.sendDeskFollowup(live, message, attachments, input.source, input.actionClass, input.followupPolicy);
+        return this.sendDeskFollowup(live, message, attachments, input.source, input.actionClass, input.followupPolicy, input.entrustment);
       }
       const run = await this.workflowService.getAgentRun(targetRunId).catch(() => null);
       if (run) {
         if (run.taskId !== deskId) throw new Error("The selected Manager conversation does not belong to this project.");
         if (this.liveMain(deskId)) throw new Error("This desk already has a live conversation.");
-        return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null, input.source, input.actionClass, input.followupPolicy);
+        return this.resumeDeskRun(run, message, attachments, input.runtimeTarget ?? null, input.source, input.actionClass, input.followupPolicy, input.entrustment);
       }
       if (input.source !== "manager-supervisor") {
         throw new Error(`The selected Manager conversation ${targetRunId} could not be found.`);
@@ -2315,6 +2331,7 @@ export class TaskRunService {
       id: `followup_${randomBytes(6).toString("hex")}`,
       message,
       attachments,
+      entrustment: input.entrustment,
       ...(input.source !== undefined ? { source: input.source } : {}),
       ...(input.actionClass !== undefined ? { actionClass: input.actionClass } : {}),
     };
@@ -2329,6 +2346,7 @@ export class TaskRunService {
     source?: FollowupSource,
     actionClass?: SupervisorActionClass,
     followupPolicy?: FollowupPolicy,
+    entrustment?: ManagerEntrustmentScope,
   ): Promise<AgentRun> {
     if (!active.sessionId) throw new Error("Agent session is not ready.");
     if (followupPolicy && (!active.sessionIdle || active.pendingFollowups.length || active.sendingFollowup)) throw new Error("Manager is busy; background actions are not queued.");
@@ -2336,6 +2354,7 @@ export class TaskRunService {
       id: `followup_${randomBytes(6).toString("hex")}`,
       message,
       attachments,
+      entrustment,
       ...(source !== undefined ? { source } : {}),
       ...(actionClass !== undefined ? { actionClass } : {}),
       ...(followupPolicy ? { followupPolicy } : {}),
@@ -3085,7 +3104,7 @@ export class TaskRunService {
       active.sessionId = sessionId;
       await this.workflowService.updateAgentRun(run.id, { status: "running", sessionId });
       await this.recordAndEmit(active, { taskId: run.taskId, kind: "status", status: "running", message: `${run.agent.name} started with ${runtimeLabel(run.runtimeTarget)}.` });
-      active.currentHumanMessage = !visibleFollowup.source || visibleFollowup.source === "followup" ? { id: visibleFollowup.id, text: visibleFollowup.message } : undefined;
+      active.currentHumanMessage = !visibleFollowup.source || visibleFollowup.source === "followup" ? { id: visibleFollowup.id, text: visibleFollowup.message, entrustment: visibleFollowup.entrustment } : undefined;
       active.currentFollowupPolicy = visibleFollowup.followupPolicy;
       active.currentTurnSource = visibleFollowup.source ?? "followup";
       active.currentTurnActionClass = visibleFollowup.actionClass;
@@ -3120,6 +3139,7 @@ export class TaskRunService {
     source?: FollowupSource,
     actionClass?: SupervisorActionClass,
     followupPolicy?: FollowupPolicy,
+    entrustment?: ManagerEntrustmentScope,
   ): Promise<AgentRun> {
     const deskId = run.taskId;
     this.assertLaneFree(deskId, "main");
@@ -3211,7 +3231,7 @@ export class TaskRunService {
             : `Restarted the Manager conversation with ${runtimeLabel(target)} from the recorded transcript.`,
       });
       const messageId = `followup_${randomBytes(6).toString("hex")}`;
-      active.currentHumanMessage = !source || source === "followup" ? { id: messageId, text: message } : undefined;
+      active.currentHumanMessage = !source || source === "followup" ? { id: messageId, text: message, entrustment } : undefined;
       active.currentFollowupPolicy = followupPolicy;
       active.currentTurnSource = source ?? "followup";
       active.currentTurnActionClass = actionClass;
@@ -3772,7 +3792,7 @@ export class TaskRunService {
         this.pairDeliveredThisTurn.delete(active.taskId);
       }
     }
-    active.currentHumanMessage = isDeskTaskId(active.taskId) && (!followup.source || followup.source === "followup") ? { id: followup.id, text: followup.message } : undefined;
+    active.currentHumanMessage = isDeskTaskId(active.taskId) && (!followup.source || followup.source === "followup") ? { id: followup.id, text: followup.message, entrustment: followup.entrustment } : undefined;
     active.currentFollowupPolicy = followup.followupPolicy;
     active.currentTurnSource = followup.source ?? "followup";
     active.currentTurnActionClass = followup.actionClass;
@@ -3827,6 +3847,7 @@ export class TaskRunService {
     if (!steer) return false;
     const index = active.pendingFollowups.findIndex((followup) => followup.id === messageId);
     if (index < 0) return false;
+    if (active.pendingFollowups[index]?.entrustment) throw new Error("A scoped entrustment must start on its own Manager turn.");
     const [followup] = active.pendingFollowups.splice(index, 1);
     if (!followup) return false;
     active.sendingFollowup = true;
@@ -4849,6 +4870,14 @@ ${message}`;
 
   private async authorizeToolCall(active: ActiveRun, toolName: string, args: unknown): Promise<{ allowed: boolean; reason?: string }> {
     if (isDeskTaskId(active.taskId) && !active.currentHumanMessage && !active.currentFollowupPolicy) return { allowed: false, reason: "The Manager turn has ended; wait for a new human message or authorized follow-up." };
+    const scope = active.currentHumanMessage?.entrustment;
+    if (scope) {
+      const scopedRead = toolName === "inspect_task" || toolName === "read_task_transcript";
+      const taskId = (args as { taskId?: string } | null)?.taskId;
+      if (scopedRead ? !taskId || !scope.taskIds.includes(taskId)
+        : !["list_tasks", "inspect_floor", "list_manager_followups", "create_manager_followup"].includes(toolName))
+        return { allowed: false, reason: "This turn records the selected follow-up. Its dispatcher owns subsequent task actions." };
+    }
     if (active.currentFollowupPolicy || active.currentTurnSource === "manager-supervisor") {
       const p = active.currentFollowupPolicy;
       if (!p) return { allowed: false, reason: "Missing persistent follow-up policy." };

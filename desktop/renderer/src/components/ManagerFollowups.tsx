@@ -1,48 +1,91 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ReactElement } from "react";
 import type { TaskRecord } from "../../../shared/ipc.js";
-import type { ManagerFollowup, UpdateManagerFollowupInput } from "../../../shared/manager-followups.js";
+import type { FollowupTask, ManagerEntrustmentScope, ManagerFollowup, UpdateManagerFollowupInput } from "../../../shared/manager-followups.js";
 import { buildManagerEntrustment } from "../manager-entrustment.js";
+import { useVoiceInput } from "../hooks/useVoiceInput.js";
 import { isFinishedTask } from "../task-list.js";
 const states = { active: "跟进中", paused: "已暂停", cancelled: "已取消", completed: "已完成" };
-export function ManagerFollowups(props: {
+export interface ManagerFollowupsProps {
   items: ManagerFollowup[];
   tasks: readonly TaskRecord[];
   onUpdate(input: UpdateManagerFollowupInput): Promise<unknown>;
   onSelectTask(task: TaskRecord): void;
-  onEntrust(message: string): Promise<void>;
+  onEntrust(message: string, scope: ManagerEntrustmentScope): Promise<string>;
+  managerWorking?: boolean;
   entrustDisabled?: boolean;
   loading?: boolean;
   migrationNotice?: string | undefined;
-}): ReactElement {
+}
+
+function needsHuman(item: FollowupTask, task?: TaskRecord): boolean {
+  return item.state === "needs_human" || ["needs_permission", "needs_input", "context_review", "delivery_review"].includes(task?.status ?? "");
+}
+
+function summarizeFollowups(items: ManagerFollowup[], tasks: readonly TaskRecord[]) {
+  const summary = { acting: 0, waiting: 0, attention: 0 };
+  if (!items.length) return summary;
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
+  for (const record of items) {
+    if (record.state !== "active") continue;
+    for (const item of record.tasks) {
+      if (needsHuman(item, tasksById.get(item.taskId))) summary.attention++;
+      else if (item.state === "acting") summary.acting++;
+      else if (item.state !== "done") summary.waiting++;
+    }
+  }
+  return summary;
+}
+
+export function useFollowupSummary(props?: ManagerFollowupsProps) {
+  const items = props?.items;
+  const tasks = props?.tasks;
+  return useMemo(() => summarizeFollowups(items ?? [], tasks ?? []), [items, tasks]);
+}
+
+export function ManagerFollowups(props: ManagerFollowupsProps & { visible?: boolean | undefined; onOpenConversation?: () => void }): ReactElement {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [editing, setEditing] = useState<string | null>(null);
-  const formId = useId();
   const [composing, setComposing] = useState(false);
   const [instruction, setInstruction] = useState("");
   const [taskIds, setTaskIds] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
-  const [sent, setSent] = useState(false);
-  const availableTasks = props.tasks.filter((task) => !isFinishedTask(task));
+  const [receipt, setReceipt] = useState<{ runId: string; message: string; priorIds: string[] } | null>(null);
+  const [startTasks, setStartTasks] = useState(false);
+  const [repairTasks, setRepairTasks] = useState(false);
+  const voice = useVoiceInput({
+    onTranscript: (text) => setInstruction((current) => [current, text.trim()].filter(Boolean).join("\n")),
+    onError: setError,
+  });
   useEffect(() => {
-    setTaskIds((ids) => {
-      const remaining = ids.filter((id) => props.tasks.some((task) => task.id === id && !isFinishedTask(task)));
-      return remaining.length === ids.length ? ids : remaining;
-    });
-  }, [props.tasks]);
+    if (props.visible === false || !composing) voice.cancel();
+  }, [props.visible, composing, voice.cancel]);
+  const recording = voice.status !== "idle";
+  const availableTasks = useMemo(() => {
+    const assigned = new Set(props.items.filter((r) => r.state === "active" || r.state === "paused").flatMap((r) => r.tasks.map((t) => t.taskId)));
+    return props.tasks.filter((t) => !isFinishedTask(t) && !assigned.has(t.id));
+  }, [props.items, props.tasks]);
+  const unavailableIds = taskIds.filter((id) => !availableTasks.some((task) => task.id === id));
+  const saved = receipt && props.items.find((r) => r.source.runId === receipt.runId && r.source.text === receipt.message && !receipt.priorIds.includes(r.id));
+  useEffect(() => {
+    if (!saved) return;
+    setInstruction("");
+    setTaskIds([]);
+    setStartTasks(false);
+    setRepairTasks(false);
+  }, [saved?.id]);
   const entrust = async () => {
-    if (sending || props.entrustDisabled) return;
+    if (sending || recording || unavailableIds.length || props.entrustDisabled) return;
     setError("");
-    setSent(false);
+    setReceipt(null);
     try {
-      const message = buildManagerEntrustment(props.tasks, taskIds, instruction);
+      const scope = { taskIds, startTasks, repairTasks };
+      const message = buildManagerEntrustment(availableTasks, taskIds, instruction, scope);
       setSending(true);
-      await props.onEntrust(message);
-      setInstruction("");
-      setTaskIds([]);
+      const runId = await props.onEntrust(message, scope);
+      setReceipt({ runId, message, priorIds: props.items.map((r) => r.id) });
       setComposing(false);
-      setSent(true);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -63,31 +106,49 @@ export function ManagerFollowups(props: {
       setBusy(null);
     }
   };
-  const activeTasks = props.items.filter((r) => r.state === "active").flatMap((r) => r.tasks);
+  const summary = useFollowupSummary(props);
   return <section className={`manager-followups${composing ? " is-composing" : ""}`} aria-label="Manager 项目托管" aria-busy={props.loading || busy !== null || sending}>
-  <header><div><h2>Manager 项目跟进</h2><p>推进什么、在等什么、什么时候需要你。</p></div><button className="button-secondary" type="button" aria-expanded={composing} aria-controls={formId} disabled={sending} onClick={() => { setComposing((open) => !open); setSent(false); }}>交代托付</button></header>
-  {activeTasks.length ? <p className="manager-followup-overview">正在推进 {activeTasks.filter((t) => t.state === "acting").length} · 等待 {activeTasks.filter((t) => t.state === "waiting" || t.state === "pending").length} · 需要你 {activeTasks.filter((t) => t.state === "needs_human").length}</p> : null}
+  <header>
+    <h2>{composing ? "新建托付" : "项目跟进"}</h2>
+    {!composing && <button className="button-secondary" type="button" onClick={() => { setComposing(true); setReceipt(null); }}>
+      {instruction || taskIds.length ? "继续填写托付" : "新建托付"}
+    </button>}
+  </header>
+  {!composing && (summary.acting + summary.waiting + summary.attention > 0) && <p className="manager-followup-overview">正在推进 {summary.acting} · 等待 {summary.waiting} · 需要你 {summary.attention}</p>}
   {props.migrationNotice ? <p>{props.migrationNotice}</p> : null}
   {error ? <p className="manager-followup-error" role="alert">{error}</p> : null}
-  {sent ? <p role="status">已发送给 Manager，请在下方会话查看回复与跟进安排。</p> : null}
-  {composing ? <form id={formId} className="manager-entrustment" onSubmit={(event) => { event.preventDefault(); void entrust(); }}>
-    <label className="field">托付要求<textarea className="field-input" autoFocus value={instruction} onChange={(event) => setInstruction(event.target.value)} rows={3} required maxLength={8000} disabled={sending} placeholder="希望推进到什么结果？可以启动或修正哪些任务？遇到什么情况需要先问你？" /></label>
-    <fieldset disabled={sending}><legend>选择任务，按勾选顺序排列优先级（最多 32 个）</legend>
+  {receipt && <p role="status">{saved ? `已保存跟进安排：${saved.goal}` : props.managerWorking ? "托付已发送，正在等待 Manager 保存安排。" : "这次托付还没有保存为安排。可查看会话回复，或继续编辑草稿。"}
+    {props.onOpenConversation && <button className="button-quiet" type="button" onClick={props.onOpenConversation}>查看会话</button>}
+  </p>}
+  {composing ? <form className="manager-entrustment" onSubmit={(event) => { event.preventDefault(); void entrust(); }}>
+    <div className="manager-entrustment-instruction"><label className="field">托付要求<textarea className="field-input" autoFocus value={instruction} onChange={(event) => setInstruction(event.target.value)} rows={3} required maxLength={8000} disabled={sending} placeholder="希望推进到什么结果？遇到什么情况需要停下来问你？" /></label>
+      <button className="button-quiet" type="button" disabled={sending || voice.status === "checking" || voice.status === "transcribing"} onClick={() => void voice.toggle()}>
+        {voice.status === "recording" ? `结束口述 · ${voice.elapsedSeconds}s` : voice.status === "transcribing" ? "正在转写…" : voice.status === "checking" ? "准备麦克风…" : "口述托付要求"}
+      </button>
+      {voice.partialText && <p role="status">{voice.partialText}</p>}
+    </div>
+    <fieldset disabled={sending}><legend>任务优先级 · 按勾选顺序（{taskIds.length}/32）</legend>
       {availableTasks.length ? availableTasks.map((task) => <label key={task.id}>
         <input type="checkbox" checked={taskIds.includes(task.id)} disabled={taskIds.length >= 32 && !taskIds.includes(task.id)} onChange={(event) => setTaskIds((ids) => event.target.checked ? [...ids, task.id] : ids.filter((id) => id !== task.id))} />
         <span>{taskIds.includes(task.id) ? `${taskIds.indexOf(task.id) + 1}. ` : ""}{task.title}</span>
-      </label>) : <p>当前没有可托付的任务，请先创建任务。</p>}
+      </label>) : <p>暂无可选任务。已在跟进中的任务可在原安排中修改。</p>}
+      {unavailableIds.map((id) => <label key={id}><input type="checkbox" checked onChange={() => setTaskIds((ids) => ids.filter((item) => item !== id))} />{props.tasks.find((task) => task.id === id)?.title ?? id}（已结束或已托付，请取消勾选）</label>)}
     </fieldset>
-    <p>发送后由 Manager 确认目标、授权边界和停止条件。交付仍由你验收。</p>
-    {props.entrustDisabled ? <p role="status">Manager 暂时无法接收消息，请检查下方运行时设置或等待发送完成。</p> : null}
-    <div className="manager-followup-controls"><button className="button-primary" type="submit" disabled={sending || props.entrustDisabled || !instruction.trim() || !taskIds.length}>{sending ? "正在发送…" : "发送托付给 Manager"}</button><button className="button-quiet" type="button" disabled={sending} onClick={() => setComposing(false)}>取消</button></div>
+    <fieldset className="manager-entrustment-actions" disabled={sending}>
+      <legend>允许的动作（默认只观察）</legend>
+      <label><input type="checkbox" checked={startTasks} onChange={(event) => setStartTasks(event.target.checked)} />启动已选任务</label>
+      <label><input type="checkbox" checked={repairTasks} onChange={(event) => setRepairTasks(event.target.checked)} />在原任务会话内修正</label>
+    </fieldset>
+    {instruction.length > 8000 && <p role="alert">托付要求超过 8000 字，请缩短后再发送。</p>}
+    {props.entrustDisabled ? <p role="status">Manager 暂时无法接收消息，请检查 Manager 运行时设置或等待发送完成。</p> : null}
+    <div className="manager-followup-controls"><button className="button-primary" type="submit" disabled={sending || recording || unavailableIds.length > 0 || instruction.length > 8000 || props.entrustDisabled || !instruction.trim() || !taskIds.length}>{sending ? "正在发送…" : "发送托付"}</button><button className="button-quiet" type="button" disabled={sending} onClick={() => setComposing(false)}>收起草稿</button><span className="manager-entrustment-hint">交付由你验收</span></div>
   </form> : null}
-  {props.loading ? <p>正在读取跟进安排…</p> : !props.items.length && !composing && !sent ? <p className="manager-followup-empty">还没有跟进安排。点击“交代托付”，选择任务并告诉 Manager 你的要求。</p> : props.items.map((r) => <div className="manager-followup" key={r.id}>
+  {composing ? null : props.loading ? <p>正在读取跟进安排…</p> : !props.items.length && !receipt ? <p className="manager-followup-empty">还没有跟进安排。新建托付后，可以在这里查看任务进展和需要你处理的事项。</p> : props.items.map((r) => <div className="manager-followup" key={r.id}>
    <div className="manager-followup-heading"><strong>{r.goal}</strong><span><i className={`status-dot is-${r.state === "active" ? "live" : "idle"}`}/>{states[r.state]}</span></div>
    <p className="manager-followup-notice">{r.notice}</p>
    <ul>{r.tasks.map((t) => {
         const task = props.tasks.find((x) => x.id === t.taskId);
-        const needsYou = t.state === "needs_human" || ["needs_permission", "needs_input", "context_review", "delivery_review"].includes(task?.status ?? "");
+        const needsYou = needsHuman(t, task);
         return <li key={t.taskId}>
      <div className="manager-followup-task"><i className={`status-dot is-${needsYou ? "attention" : t.state === "acting" ? "live" : "idle"}`}/>
       <button type="button" className="button-quiet" disabled={!task} onClick={() => task && props.onSelectTask(task)}>{task?.title ?? t.taskId}</button>

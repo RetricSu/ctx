@@ -73,6 +73,21 @@
   font-size: var(--text-sm);
   white-space: nowrap;
 }
+.manager-followups-pane {
+  margin-top: var(--space-4);
+  border-top: 1px solid var(--border-subtle);
+  max-height: min(52cqh, 420px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.manager-followups-pane:has(.is-composing) { max-height: min(64cqh, 490px); }
+.manager-followups-pane .manager-entrustment > .manager-followup-controls {
+  position: sticky;
+  bottom: 0;
+  padding-block: var(--space-2);
+  background: var(--surface-raised);
+}
+.manager-followups-toggle.is-active,
 .manager-activity-toggle.is-active {
   background: var(--surface-selected);
   color: var(--text-primary);

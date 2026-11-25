@@ -1,9 +1,9 @@
 import { useLayoutEffect, useRef, useState } from "react";
-import { ManagerFollowups } from "../../components/ManagerFollowups.js";
-import { TaskFloor } from "../../components/TaskFloor.js";
+import { ManagerFollowups, type ManagerFollowupsProps } from "../../components/ManagerFollowups.js";
+import { FloorDeskPanel } from "./floor.js";
 import type { ManagerFollowup, FollowupState } from "../../../../shared/manager-followups.js";
 import type { FixtureSection } from "../types.js";
-import { generalist, makeTask, noop } from "../shared.js";
+import { makeTask, noop } from "../shared.js";
 const time = "2026-11-11T10:00:00Z";
 const tasks = [
   { ...makeTask("needs_attention"), id: "a", title: "A · 整理 Gemini 接入的真实运行证据" },
@@ -31,13 +31,35 @@ function Fixture({ state = "active", empty = false, detail = false, composing = 
   const containerRef = useRef<HTMLDivElement>(null);
   const [received, setReceived] = useState("");
   useLayoutEffect(() => {
-    if (composing) containerRef.current?.querySelector<HTMLButtonElement>("button[aria-expanded]")?.click();
+    if (composing) containerRef.current?.querySelector<HTMLButtonElement>(".manager-followups header button")?.click();
   }, [composing]);
   const [items, setItems] = useState<ManagerFollowup[]>(empty ? [] : [{ ...record, state, notice: state === "paused" ? "已暂停，不再派发新动作。已有执行结果保留。" : state === "cancelled" ? "已取消，待发动作已撤销。" : record.notice, ...(detail ? { tasks: [{ ...record.tasks[2]!, lastAction: "Manager 会话恢复失败", nextStep: "原会话无法恢复。查看原运行记录，重新绑定 Manager 后再决定继续或取消。", action: { followupId: record.id, taskId: "c", revision: 1, actionId: "action-demo", taskRevision: "c-rev", kind: "attention", status: "failed", runId: "run-demo", result: "原 session 不可用；未创建替代会话，未发送续跑 prompt。" } }] } : {}) }]);
-  return <div ref={containerRef} className={board ? "floor-workspace" : undefined} style={board ? { height: 720 } : undefined}><ManagerFollowups items={items} tasks={noTasks ? [] : tasks} onSelectTask={noop} onEntrust={async (message) => {
-    if (fail) throw new Error("Manager 连接失败，请重试。");
-    setReceived(message);
-  }} onUpdate={async (input) => { setItems((current) => current.map((r) => r.id === input.id ? { ...r, revision: r.revision + 1, state: input.operation === "pause" || input.operation === "update" ? "paused" : input.operation === "cancel" ? "cancelled" : "active", notice: input.operation === "cancel" ? "已取消，不再派发新动作。" : "安排已更新。", constraints: input.constraints ?? r.constraints } : r)); }}/>{received ? <details><summary>已发送的消息（fixture）</summary><pre>{received}</pre></details> : null}{board ? <TaskFloor tasks={tasks} runs={[]} agents={[generalist]} liveSessions={[]} selectedTaskId={null} nowMs={Date.parse(time)} initialView="board" onSelectTask={noop} onNewTask={noop}/> : null}</div>;
+  const followups: ManagerFollowupsProps = {
+    items, tasks: noTasks ? [] : tasks, onSelectTask: noop,
+    onEntrust: async (message, scope) => {
+      if (fail) throw new Error("Manager 连接失败，请重试。");
+      setReceived(message);
+      if (board) setItems((current) => [...current, {
+        ...record, id: "fixture-arrangement", goal: "按托付要求跟进所选任务", startTasks: scope.startTasks, repairTasks: scope.repairTasks,
+        source: { ...record.source, runId: "fixture-manager", text: message },
+        tasks: scope.taskIds.map((id) => record.tasks.find((task) => task.taskId === id)!),
+      }]);
+      return "fixture-manager";
+    },
+    onUpdate: async (input) => {
+      setItems((current) => current.map((r) => r.id === input.id ? {
+        ...r, revision: r.revision + 1,
+        state: input.operation === "pause" || input.operation === "update" ? "paused" : input.operation === "cancel" ? "cancelled" : "active",
+        notice: input.operation === "cancel" ? "已取消，不再派发新动作。" : "安排已更新。",
+        constraints: input.constraints ?? r.constraints,
+      } : r));
+    },
+  };
+  return <div ref={containerRef}>{board
+    ? <FloorDeskPanel tasks={tasks} sessions={[]} initialView="board" followups={followups} initialFollowupsOpen={composing} />
+    : <ManagerFollowups {...followups} />}
+    {received && !board ? <details><summary>已发送的消息（fixture）</summary><pre>{received}</pre></details> : null}
+  </div>;
 }
 export const section: FixtureSection = {
   id: "manager-followups",
@@ -50,7 +72,9 @@ export const section: FixtureSection = {
     { id: "entrust-narrow", title: "窄屏填写托付", width: 420, render: () => <Fixture empty composing/> },
     { id: "entrust-retry", title: "发送失败保留托付草稿", width: 760, render: () => <Fixture empty composing fail/> },
     { id: "entrust-no-tasks", title: "没有可托付任务", width: 760, render: () => <Fixture empty composing noTasks/> },
+    { id: "board-overview", title: "看板与 Manager 工作区", width: 1100, render: () => <Fixture board/> },
     { id: "board-entrust", title: "看板中填写托付", width: 1100, render: () => <Fixture empty composing board/> },
+    { id: "board-entrust-narrow", title: "窄屏看板中填写托付", width: 420, render: () => <Fixture empty composing board/> },
     { id: "board-entrust-dark", title: "看板中填写托付 · dark", width: 1100, theme: "dark", render: () => <Fixture empty composing board/> },
     { id: "mixed", title: "推进、等待与需要你", width: 760, render: () => <Fixture /> },
     { id: "mixed-dark", title: "推进、等待与需要你 · dark", width: 760, theme: "dark", render: () => <Fixture /> },

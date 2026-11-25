@@ -13,6 +13,7 @@ import {
   Ellipsis,
   FileText,
   History,
+  ListChecks,
   Image as ImageIcon,
   LoaderCircle,
   MessageSquarePlus,
@@ -41,6 +42,7 @@ import type {
   ComposerImageAttachment,
   QueuedFollowupPreview,
 } from "./Composer.js";
+import { ManagerFollowups, useFollowupSummary, type ManagerFollowupsProps } from "./ManagerFollowups.js";
 import { DeskConversation } from "./DeskConversation.js";
 import { DeskPanel } from "./DeskPanel.js";
 import { ManagerVoiceConversation } from "./ManagerVoiceConversation.js";
@@ -60,6 +62,9 @@ import "../manager-assistant.css";
 // the same draft; the transcript and runtime controls are secondary disclosures.
 
 interface DeskComposerProps {
+  followups?: ManagerFollowupsProps | undefined;
+  followupsOpen?: boolean;
+  onToggleFollowups?(): void;
   open: boolean;
   onToggleOpen(open: boolean): void;
   loading: boolean;
@@ -135,6 +140,8 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   const settingsRef = useRef<HTMLDetailsElement>(null);
   useDismissibleDetails(settingsRef);
   const activityId = useId();
+  const followupsId = useId();
+  const followupsToggle = useRef<HTMLButtonElement>(null);
   const composingRef = useRef(false);
   const lastEmittedValueRef = useRef(props.value);
   const [voiceConversation, setVoiceConversation] = useState(false);
@@ -152,6 +159,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
     syncTextareaHeight(node, 26, 140);
   }, [
     props.value,
+    props.followupsOpen,
     props.imageAttachments.length,
     props.fileAttachments.length,
   ]);
@@ -164,7 +172,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
     props.voiceStatus === "idle" &&
     (props.value.trim() !== "" || hasAttachments);
   const attachmentsDisabled =
-    props.attachmentsDisabled === true || props.disabled === true;
+    props.attachmentsDisabled === true || props.disabled === true || props.followupsOpen === true;
   const selectedRuntime =
     props.runtimeInventory?.runtimes.find(
       (runtime) => runtime.id === props.runtimeTarget.runtimeId,
@@ -209,6 +217,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
     requests?.[requests.length - 1]?.scrollIntoView({ block: "nearest" });
   }, [activityId, pendingRequestKey, props.open]);
 
+  const followupAttention = useFollowupSummary(props.followups).attention;
   const recording = props.voiceStatus === "recording";
   const voiceBusy =
     props.voiceStatus === "checking" || props.voiceStatus === "transcribing";
@@ -231,11 +240,11 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                   ? "Stopped · ready to continue"
                   : props.exchange?.failed
                     ? "Needs attention"
-                    : "Ready when you are";
+                    : followupAttention ? `${followupAttention} 项跟进需要你处理` : "Ready when you are";
   const tone =
     recording || voiceBusy || props.working
       ? "is-live"
-      : needsResponse || props.exchange?.failed
+      : needsResponse || props.exchange?.failed || followupAttention > 0
         ? "is-attention"
         : "is-idle";
 
@@ -289,9 +298,14 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
       className={`manager-assistant${props.open ? " is-open" : ""}`}
       aria-label="Manager personal assistant"
       onKeyDown={(event) => {
-        if (event.key !== "Escape" || event.defaultPrevented || !props.open)
+        if (event.key !== "Escape" || event.defaultPrevented || (!props.open && !props.followupsOpen))
           return;
         if ((event.target as Element).closest(".manager-settings")) return;
+        if (props.followupsOpen) {
+          props.onToggleFollowups?.();
+          followupsToggle.current?.focus();
+          return;
+        }
         props.onToggleOpen(false);
         textareaRef.current?.focus();
       }}
@@ -366,6 +380,21 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                 Stop
               </button>
             ) : null}
+            {props.followups && (
+              <button
+                ref={followupsToggle}
+                className={`button-quiet manager-followups-toggle${props.followupsOpen ? " is-active" : ""}`}
+                type="button"
+                aria-expanded={Boolean(props.followupsOpen)}
+                aria-controls={followupsId}
+                disabled={voiceConversation || props.voiceStatus !== "idle"}
+                onClick={props.onToggleFollowups}
+              >
+                <ListChecks size={16} />
+                跟进与托付
+                {props.followups.items.some((item) => item.state === "active") && <span className="status-dot is-live" aria-label="有跟进中的安排" />}
+              </button>
+            )}
             <button
               className={`button-quiet manager-activity-toggle${props.open ? " is-active" : ""}`}
               type="button"
@@ -451,6 +480,10 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
             </details>
           </div>
         </header>
+        {props.followups && <div className="manager-followups-pane" id={followupsId} hidden={!props.followupsOpen}>
+          <ManagerFollowups {...props.followups} visible={props.followupsOpen} onOpenConversation={() => props.onToggleOpen(true)} />
+        </div>}
+        <div hidden={props.followupsOpen}>
         <div className="manager-assistant-body">
           {voiceConversation && props.onVoiceSend ? <ManagerVoiceConversation
             timeline={props.timeline}
@@ -648,6 +681,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           >
             <ArrowUp size={18} />
           </button>
+        </div>
         </div>
       </div>
     </section>

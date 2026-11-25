@@ -1,4 +1,4 @@
-import type { ManagerFollowup, UpdateManagerFollowupInput, FollowupPolicy } from "./manager-followups.js";
+import type { ManagerEntrustmentScope, ManagerFollowup, UpdateManagerFollowupInput, FollowupPolicy } from "./manager-followups.js";
 import type { MarkdownResourceInput } from "./markdown-resources.js";
 export const EXPECTED_OPENCODE_VERSION = "1.18.32";
 
@@ -1784,6 +1784,7 @@ export interface TaskFollowupInput {
 }
 
 export interface ManagerDeskSendInput {
+  entrustment?: ManagerEntrustmentScope;
   repoId: string;
   message: string;
   attachments?: ImageAttachmentInput[];
