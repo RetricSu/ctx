@@ -10,6 +10,8 @@ import {
   ArrowUp,
   AudioLines,
   Bot,
+  ChevronDown,
+  ChevronUp,
   Ellipsis,
   FileText,
   History,
@@ -146,6 +148,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
   const lastEmittedValueRef = useRef(props.value);
   const [voiceConversation, setVoiceConversation] = useState(false);
   const [dragDepth, setDragDepth] = useState(0);
+  const [collapsed, setCollapsed] = useState(false);
 
   useLayoutEffect(() => {
     const node = textareaRef.current;
@@ -293,6 +296,16 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
     if (files.length > 0) props.onAddFiles(files);
   };
 
+  const isCompact =
+    collapsed &&
+    !voiceConversation &&
+    props.voiceStatus === "idle" &&
+    !props.followupsOpen &&
+    !props.open &&
+    !hasAttachments &&
+    props.queuedFollowups.length === 0 &&
+    !props.value.trim();
+
   return (
     <section
       className={`manager-assistant${props.open ? " is-open" : ""}`}
@@ -346,7 +359,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
         </DeskPanel>
       ) : null}
       <div
-        className={`manager-assistant-card${dragDepth > 0 ? " is-drop-target" : ""}`}
+        className={`manager-assistant-card${isCompact ? " is-collapsed" : ""}${dragDepth > 0 ? " is-drop-target" : ""}`}
         onDragEnter={onDragEnter}
         onDragOver={onDragOver}
         onDragLeave={onDragLeave}
@@ -391,8 +404,8 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                 onClick={props.onToggleFollowups}
               >
                 <ListChecks size={16} />
-                跟进与托付
-                {props.followups.items.some((item) => item.state === "active") && <span className="status-dot is-live" aria-label="有跟进中的安排" />}
+                Follow-ups
+                {props.followups.items.some((item) => item.state === "active") && <span className="status-dot is-live" aria-label="Active follow-ups" />}
               </button>
             )}
             <button
@@ -478,12 +491,23 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                 ) : null}
               </div>
             </details>
+            <button
+              className="icon-button compact manager-collapse-toggle"
+              type="button"
+              aria-label={isCompact ? "Expand Manager" : "Minimize Manager"}
+              title={isCompact ? "Expand Manager" : "Minimize Manager"}
+              aria-expanded={!isCompact}
+              onClick={() => setCollapsed((current) => !current)}
+            >
+              {isCompact ? <ChevronUp size={16} /> : <ChevronDown size={16} />}
+            </button>
           </div>
         </header>
         {props.followups && <div className="manager-followups-pane" id={followupsId} hidden={!props.followupsOpen}>
           <ManagerFollowups {...props.followups} visible={props.followupsOpen} onOpenConversation={() => props.onToggleOpen(true)} />
         </div>}
         <div hidden={props.followupsOpen}>
+        {!isCompact ? (
         <div className="manager-assistant-body">
           {voiceConversation && props.onVoiceSend ? <ManagerVoiceConversation
             timeline={props.timeline}
@@ -563,6 +587,7 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
           </div>
           </>}
         </div>
+        ) : null}
         {props.runtimeHandoffNotice ? (
           <p className="manager-handoff-notice" role="status">
             {props.runtimeHandoffNotice}

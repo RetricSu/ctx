@@ -15,9 +15,17 @@
   position: relative;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
-  padding: var(--space-6);
+  padding: var(--space-4) var(--space-5);
   background: var(--surface-raised);
   box-shadow: var(--shadow-composer);
+}
+
+.manager-assistant-card.is-collapsed {
+  padding: var(--space-3) var(--space-4);
+}
+
+.manager-assistant-card.is-collapsed .manager-assistant-header {
+  margin-bottom: var(--space-3);
 }
 
 .manager-assistant-card.is-drop-target {
@@ -145,8 +153,8 @@
   display: flex;
   min-width: 0;
   align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-7) 0;
+  gap: var(--space-6);
+  padding: var(--space-4) 0;
 }
 .manager-overview {
   display: grid;

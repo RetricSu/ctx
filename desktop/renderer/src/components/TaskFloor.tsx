@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { CSSProperties, ReactElement } from "react";
-import { Plus } from "lucide-react";
+import { ChevronLeft, ChevronRight, Plus } from "lucide-react";
 import type { AgentDefinition, AgentSquad, FloorRun, LiveAgentSession, ManagerSupervisorMode, TaskRecord } from "../../../shared/ipc.js";
 import {
   boardDropActionLabel,
@@ -83,10 +83,19 @@ function floorSectionDotTone(sectionId: string): string {
   return "idle";
 }
 
+const COLLAPSIBLE_BOARD_SECTIONS = new Set<FloorSectionId>(["completed", "abandoned"]);
+
 export function TaskFloor(props: TaskFloorProps): ReactElement {
   const [view, setView] = useState<FloorView>(() => props.initialView ?? readFloorView());
   const [dragTaskId, setDragTaskId] = useState<string | null>(null);
   const [dropSectionId, setDropSectionId] = useState<FloorSectionId | null>(null);
+  const [collapsedColumns, setCollapsedColumns] = useState<Partial<Record<FloorSectionId, boolean>>>({
+    abandoned: true,
+  });
+
+  const toggleColumnCollapsed = (sectionId: FloorSectionId) => {
+    setCollapsedColumns((current) => ({ ...current, [sectionId]: !current[sectionId] }));
+  };
 
   useEffect(() => {
     if (props.initialView !== undefined) {
@@ -195,10 +204,12 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
           {sections.map((section) => {
             const isDropTarget = dropSectionId === section.id;
             const canDropHere = draggedBrick ? canMoveTaskToSection(draggedBrick.task, section.id) : false;
+            const isCollapsible = COLLAPSIBLE_BOARD_SECTIONS.has(section.id);
+            const isCollapsed = isCollapsible && Boolean(collapsedColumns[section.id]) && !(isDropTarget && canDropHere);
             return (
               <div
                 key={section.id}
-                className={`floor-board-column is-${section.id}${isDropTarget && canDropHere ? " is-drop-target" : ""}`}
+                className={`floor-board-column is-${section.id}${isCollapsed ? " is-collapsed" : ""}${isDropTarget && canDropHere ? " is-drop-target" : ""}`}
                 onDragOver={(event) => {
                   if (!draggedBrick || !canMoveTaskToSection(draggedBrick.task, section.id)) {
                     return;
@@ -227,6 +238,25 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                   void props.onMoveTask?.(targetTask, section.id);
                 }}
               >
+                {isCollapsed ? (
+                  <button
+                    type="button"
+                    className="floor-board-collapsed-rail"
+                    aria-expanded="false"
+                    aria-label={`Expand ${section.title} (${section.bricks.length})`}
+                    title={`Expand ${section.title} (${section.bricks.length})`}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      toggleColumnCollapsed(section.id);
+                    }}
+                  >
+                    <ChevronLeft size={13} aria-hidden="true" />
+                    <span className={`status-dot is-${floorSectionDotTone(section.id)}`} aria-hidden="true" />
+                    <span className="floor-board-collapsed-title">{section.title}</span>
+                    <span className="floor-board-column-count">{section.bricks.length}</span>
+                  </button>
+                ) : (
+                  <>
                 <header className="floor-board-column-header" title={section.hint}>
                   <div className="floor-board-column-title-group">
                     <span className="floor-board-column-title">
@@ -234,6 +264,21 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                       {section.title}
                     </span>
                     <span className="floor-board-column-count">{section.bricks.length}</span>
+                    {isCollapsible ? (
+                      <button
+                        type="button"
+                        className="floor-board-column-toggle"
+                        aria-expanded="true"
+                        aria-label={`Collapse ${section.title}`}
+                        title={`Collapse ${section.title}`}
+                        onClick={(event) => {
+                          event.stopPropagation();
+                          toggleColumnCollapsed(section.id);
+                        }}
+                      >
+                        <ChevronRight size={13} aria-hidden="true" />
+                      </button>
+                    ) : null}
                   </div>
                 </header>
                 <div className="floor-board-cards">
@@ -276,6 +321,9 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                       >
                         <span className="floor-board-card-title">{brick.task.title}</span>
                         <div className="floor-board-card-meta">
+                          {brick.task.label ? (
+                            <span className="chip task-label-chip">{brick.task.label}</span>
+                          ) : null}
                           <span className="floor-board-card-owner">
                             <span
                               className="status-dot"
@@ -309,6 +357,8 @@ export function TaskFloor(props: TaskFloorProps): ReactElement {
                     </div>
                   ) : null}
                 </div>
+                  </>
+                )}
               </div>
             );
           })}
