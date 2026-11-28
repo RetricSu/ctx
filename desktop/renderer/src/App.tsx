@@ -3567,7 +3567,10 @@ export function App(): ReactElement {
               <span className="main-titlebar-task-icon" aria-hidden="true">
                 {isInboxProject(activeProject) ? <Inbox size={16} /> : <Folder size={16} />}
               </span>
-              <span className="main-titlebar-title">{floorHeadline}</span>
+              <span className="main-titlebar-title">{activeProject.name}</span>
+              {floorHeadline ? (
+                <span className="main-titlebar-subtitle">· {floorHeadline}</span>
+              ) : null}
             </div>
           ) : selectedTask ? (
             <TaskTitleMenu
