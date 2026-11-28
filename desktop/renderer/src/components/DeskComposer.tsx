@@ -45,6 +45,7 @@ import type {
   QueuedFollowupPreview,
 } from "./Composer.js";
 import { ManagerFollowups, useFollowupSummary, type ManagerFollowupsProps } from "./ManagerFollowups.js";
+import { AgentAvatarMark } from "./agent-glyphs.js";
 import { DeskConversation } from "./DeskConversation.js";
 import { DeskPanel } from "./DeskPanel.js";
 import { ManagerVoiceConversation } from "./ManagerVoiceConversation.js";
@@ -372,7 +373,11 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
         ) : null}
         <header className="manager-assistant-header">
           <span className="manager-assistant-mark" aria-hidden="true">
-            <Bot size={21} strokeWidth={1.6} />
+            {props.agent ? (
+              <AgentAvatarMark agent={props.agent} glyphSize={20} />
+            ) : (
+              <Bot size={21} strokeWidth={1.6} />
+            )}
           </span>
           <div className="manager-assistant-identity">
             <strong>Manager</strong>
