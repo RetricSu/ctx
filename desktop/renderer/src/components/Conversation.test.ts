@@ -432,6 +432,54 @@ test("markdown parsing turns headings, emphasis, lists, and nested code into str
   );
 });
 
+test("markdown parsing nests indented sub-bullets and keeps loose lists in one block", () => {
+  const blocks = parseMarkdownBlocks([
+    "1. **保持 Neovim 进程常驻**",
+    "   - 之前每次关闭都会在 UI 线程调用 `vim.shutdown()`",
+    "   - 现在新增 `vim.resetForToggle()`",
+    "     - 仅在应用退出时调用 `vim.shutdown()`",
+    "",
+    "2. **支持 Esc 切换 Vim 模式**",
+    "   - 普通编辑模式 → Vim 模式",
+    "   - Vim 模式 → 普通编辑模式",
+    "",
+    "修改文件如下。",
+  ].join("\n"));
+
+  assert.deepEqual(blocks.map((block) => block.type), ["list", "paragraph"]);
+  const list = blocks[0];
+  if (list?.type !== "list") throw new Error("expected list");
+  assert.equal(list.ordered, true);
+  assert.deepEqual(list.items.map((item) => item.text), ["**保持 Neovim 进程常驻**", "**支持 Esc 切换 Vim 模式**"]);
+  assert.deepEqual(list.items[0]?.children.map((item) => item.text), [
+    "之前每次关闭都会在 UI 线程调用 `vim.shutdown()`",
+    "现在新增 `vim.resetForToggle()`",
+  ]);
+  assert.deepEqual(list.items[0]?.children[1]?.children.map((item) => item.text), ["仅在应用退出时调用 `vim.shutdown()`"]);
+  assert.deepEqual(list.items[1]?.children.map((item) => item.text), ["普通编辑模式 → Vim 模式", "Vim 模式 → 普通编辑模式"]);
+  assert.equal(blocks[1]?.type === "paragraph" ? blocks[1].text : null, "修改文件如下。");
+});
+
+test("markdown parsing keeps indented continuations inline and splits mixed top-level markers", () => {
+  const blocks = parseMarkdownBlocks([
+    "- first item",
+    "  wrapped continuation line",
+    "",
+    "- second item",
+    "1. numbered restart",
+  ].join("\n"));
+
+  assert.deepEqual(blocks.map((block) => block.type), ["list", "list"]);
+  const bullets = blocks[0];
+  if (bullets?.type !== "list") throw new Error("expected bullet list");
+  assert.equal(bullets.ordered, false);
+  assert.deepEqual(bullets.items.map((item) => item.text), ["first item wrapped continuation line", "second item"]);
+  const numbered = blocks[1];
+  if (numbered?.type !== "list") throw new Error("expected numbered list");
+  assert.equal(numbered.ordered, true);
+  assert.deepEqual(numbered.items.map((item) => item.text), ["numbered restart"]);
+});
+
 test("markdown parsing turns GFM pipe tables into structured rows", () => {
   const blocks = parseMarkdownBlocks([
     "3. Created",

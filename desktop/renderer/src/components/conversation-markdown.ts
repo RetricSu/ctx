@@ -1,10 +1,12 @@
 /** Pure markdown parsing for Conversation.tsx. Keep UI components in Conversation. */
 export type MarkdownTableAlign = "left" | "center" | "right";
 
+export type MarkdownListItem = { text: string; ordered: boolean; children: MarkdownListItem[] };
+
 export type MarkdownBlock =
   | { type: "heading"; level: number; text: string }
   | { type: "paragraph"; text: string }
-  | { type: "list"; ordered: boolean; items: string[] }
+  | { type: "list"; ordered: boolean; items: MarkdownListItem[] }
   | { type: "code"; language: string; value: string }
   | { type: "quote"; text: string }
   | { type: "table"; align: Array<MarkdownTableAlign | null>; header: string[]; rows: string[][] };
@@ -68,18 +70,14 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
       continue;
     }
 
-    const unordered = line.match(/^[-*+]\s+(.+)$/);
-    if (unordered?.[1] !== undefined) {
-      const list = takeListItems(lines, index, /^[-*+]\s+(.+)$/, unordered[1]);
-      blocks.push({ type: "list", ordered: false, items: list.items });
-      index = list.nextIndex;
-      continue;
-    }
-
-    const ordered = line.match(/^\d+[.)]\s+(.+)$/);
-    if (ordered?.[1] !== undefined) {
-      const list = takeListItems(lines, index, /^\d+[.)]\s+(.+)$/, ordered[1]);
-      blocks.push({ type: "list", ordered: true, items: list.items });
+    const firstItem = line.match(/^([-*+]|\d{1,9}[.)])\s+(.+)$/);
+    if (firstItem?.[1] && firstItem[2] !== undefined) {
+      const list = takeListItems(lines, index, {
+        indent: "",
+        ordered: /\d/.test(firstItem[1]),
+        text: firstItem[2],
+      });
+      blocks.push({ type: "list", ordered: list.items[0]?.ordered ?? false, items: list.items });
       index = list.nextIndex;
       continue;
     }
@@ -107,33 +105,82 @@ export function parseMarkdownBlocks(text: string): MarkdownBlock[] {
   return blocks;
 }
 
+type ListItemMatch = { indent: string; ordered: boolean; text: string };
+
+function matchListItem(line: string): ListItemMatch | null {
+  const match = line.match(/^([ \t]*)([-*+]|\d{1,9}[.)])\s+(.+)$/);
+  if (!match || match[1] === undefined || match[2] === undefined || match[3] === undefined) return null;
+  return { indent: match[1], ordered: /\d/.test(match[2]), text: match[3] };
+}
+
+function indentWidth(indent: string): number {
+  let width = 0;
+  for (const char of indent) width += char === "\t" ? 4 : 1;
+  return width;
+}
+
 function takeListItems(
   lines: string[],
   start: number,
-  pattern: RegExp,
-  firstItem: string,
-): { items: string[]; nextIndex: number } {
-  const items = [firstItem];
-  let index = start + 1;
+  first: ListItemMatch,
+): { items: MarkdownListItem[]; nextIndex: number } {
+  const root: MarkdownListItem[] = [];
+  const levels: Array<{ indent: number; items: MarkdownListItem[] }> = [
+    { indent: indentWidth(first.indent), items: root },
+  ];
+  let lastItem: MarkdownListItem | null = null;
+  let index = start;
+
+  const append = (match: ListItemMatch): MarkdownListItem | null => {
+    const indent = indentWidth(match.indent);
+    while (levels.length > 1 && indent < levels[levels.length - 1]!.indent) levels.pop();
+    let level = levels[levels.length - 1]!;
+    if (indent > level.indent && lastItem) {
+      const children: MarkdownListItem[] = [];
+      lastItem.children = children;
+      level = { indent, items: children };
+      levels.push(level);
+    }
+    // Keep bullet/numbered runs at the top level as separate lists.
+    if (level.items === root && match.ordered !== first.ordered) return null;
+    const item: MarkdownListItem = { text: match.text, ordered: match.ordered, children: [] };
+    level.items.push(item);
+    return item;
+  };
+
+  lastItem = append(first);
+  index += 1;
+
   while (index < lines.length) {
     const currentLine = lines[index];
     if (currentLine === undefined) break;
-    const item = currentLine.match(pattern);
-    const captured = item?.[1];
-    if (captured !== undefined) {
-      items.push(captured);
+    if (currentLine.trim() === "") {
+      // Loose lists: a blank line does not end the list when another item follows.
+      let next = index + 1;
+      while (next < lines.length && (lines[next] ?? "").trim() === "") next += 1;
+      if (next < lines.length && matchListItem(lines[next] ?? "")) {
+        index = next;
+        continue;
+      }
+      break;
+    }
+    const match = matchListItem(currentLine);
+    if (match) {
+      const item = append(match);
+      if (!item) break;
+      lastItem = item;
       index += 1;
       continue;
     }
-    const last = items.at(-1);
-    if (last !== undefined && /^[ \t]{2,}\S/.test(currentLine)) {
-      items[items.length - 1] = `${last} ${currentLine.trim()}`;
+    if (lastItem && /^[ \t]{2,}\S/.test(currentLine)) {
+      lastItem.text = `${lastItem.text} ${currentLine.trim()}`;
       index += 1;
       continue;
     }
     break;
   }
-  return { items, nextIndex: index };
+
+  return { items: root, nextIndex: index };
 }
 
 function takeTable(
