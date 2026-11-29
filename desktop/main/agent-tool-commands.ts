@@ -253,7 +253,7 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
   workspaceMode: { type: "string", enum: WORKSPACE_MODES, description: "read_write or read_only." },
   accessCeiling: { type: "string", enum: ACCESS_CEILINGS, description: "ask, auto, or full." },
   continuityEnabled: { type: "boolean", description: "Enable or disable learned collaboration continuity for this Agent. Default true." },
-  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, or dsh. Omit to leave unset." },
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime default: opencode, codex, pi, omp, dsh, or agy. Omit to leave unset." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
   providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
   modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },
@@ -261,7 +261,7 @@ const AGENT_EDITABLE_PROPERTIES: Record<string, ToolInputProperty> = {
 };
 
 export const RUNTIME_OVERRIDE_PROPERTIES: Record<string, ToolInputProperty> = {
-  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, or dsh. Omit to use defaults." },
+  runtimeId: { type: "string", enum: RUNTIME_IDS, description: "Runtime override: opencode, codex, pi, omp, dsh, or agy. Omit to use defaults." },
   profileId: { type: "string", description: "Runtime profile id, for example a Codex profile. Omit to leave unset." },
   providerId: { type: "string", description: "Model provider id, for example openai or anthropic. Required for OpenCode, Pi, and Oh My Pi models." },
   modelId: { type: "string", description: "Model id, for example gpt-5. Requires runtimeId." },

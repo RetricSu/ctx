@@ -2,6 +2,7 @@ import type { RuntimeInventory, RuntimeTarget } from "../shared/ipc.js";
 import { canReuseConversationTarget, type AgentRuntimeFactory, type AgentRuntimeService } from "./agent-runtime.js";
 import { CodexCliService, inspectCodexInstallation } from "./codex-cli-service.js";
 import { DshWebService, inspectDshInstallation } from "./dsh-web-service.js";
+import { AgyAcpService, inspectAgyInstallation } from "./agy-acp-service.js";
 import { inspectOpenCodeInstallation, OpenCodeService } from "./opencode-service.js";
 import { inspectPiInstallation, PiCliService } from "./pi-cli-service.js";
 
@@ -24,12 +25,13 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
   }
 
   private async inspectInstalledRuntimes(): Promise<RuntimeInventory> {
-    const [openCode, codex, pi, omp, dsh] = await Promise.all([
+    const [openCode, codex, pi, omp, dsh, agy] = await Promise.all([
       inspectOpenCodeInstallation(),
       inspectCodexInstallation(),
       inspectPiInstallation(),
       inspectPiInstallation({ runtimeId: "omp" }),
       inspectDshInstallation(),
+      inspectAgyInstallation(),
     ]);
     return {
       runtimes: [
@@ -44,6 +46,7 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
         pi,
         omp,
         dsh,
+        agy,
       ],
     };
   }
@@ -58,7 +61,9 @@ export class RuntimeRegistry implements AgentRuntimeFactory {
           ? new PiCliService({ runtimeId: "omp" })
           : target.runtimeId === "dsh"
             ? new DshWebService()
-            : new OpenCodeService();
+            : target.runtimeId === "agy"
+              ? new AgyAcpService()
+              : new OpenCodeService();
     const start = service.start.bind(service);
     service.start = async (options) => {
       const inventory = await this.inspectAll();

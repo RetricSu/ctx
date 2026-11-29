@@ -927,13 +927,13 @@ test("parseCreateAgentInput requires name, instructions, and outputContract", ()
     outputContract: "Report findings.",
     providerId: "openai",
     modelId: "gpt-5",
-  }), /runtimeId must be opencode, codex, pi, omp, or dsh/);
+  }), /runtimeId must be opencode, codex, pi, omp, dsh, or agy/);
   assert.throws(() => parseCreateAgentInput({
     name: "Scout",
     instructions: "Look around.",
     outputContract: "Report findings.",
     reasoningEffort: "xhigh",
-  }), /runtimeId must be opencode, codex, pi, omp, or dsh/);
+  }), /runtimeId must be opencode, codex, pi, omp, dsh, or agy/);
   assert.throws(() => parseCreateAgentInput({
     name: "Scout",
     instructions: "Look around.",
@@ -1142,7 +1142,7 @@ test("parseAssignSquadMemberInput parses optional runtime overrides and validate
 
   assert.throws(
     () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "unsupported" }),
-    /runtimeId must be opencode, codex, pi, omp, or dsh/,
+    /runtimeId must be opencode, codex, pi, omp, dsh, or agy/,
   );
   assert.throws(
     () => parseAssignSquadMemberInput({ agentId: "agent_builder", goal: "Build", runtimeId: "omp", profileId: "not-supported" }),

@@ -67,9 +67,17 @@ export interface ToolDefinition {
   };
 }
 
+export interface AgentToolSpec {
+  name: string;
+  description: string;
+  inputSchema: ToolInputSchema;
+}
+
 export interface AgentToolSession {
   readonly context: ToolContext;
   readonly adapters: AgentToolAdapterFiles;
+  /** Serializable tool specs for runtimes that host their own tool transport. */
+  readonly toolSpecs: AgentToolSpec[];
   readonly loopback: { port: number; token: string };
   ownsTool(name: string): boolean;
   invoke(name: string, args?: unknown, toolCallId?: string): Promise<string>;
@@ -148,6 +156,7 @@ export async function openAgentToolSession(options: {
     return {
       context: options.context,
       adapters,
+      toolSpecs: tools.map((tool) => ({ name: tool.name, description: tool.description, inputSchema: tool.inputSchema })),
       loopback: { port: address.port, token },
       ownsTool: (name) => host.ownsTool(name),
       invoke: (name, args, toolCallId) => host.invoke(name, args ?? {}, toolCallId),
