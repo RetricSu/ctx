@@ -55,9 +55,10 @@ test("Antigravity spawn args gate --dangerously-skip-permissions behind full rea
   const base = { cwd: "/tmp", target: { runtimeId: "agy" as const, profileId: null, model: null, reasoningEffort: null } };
   assert.deepEqual(acpSpawnArgs({ ...base, accessMode: "full", workspaceMode: "read_write" }, null), ["acp", "--dangerously-skip-permissions"]);
   assert.deepEqual(acpSpawnArgs({ ...base, accessMode: "ask", workspaceMode: "read_write" }, null), ["acp"]);
-  assert.deepEqual(acpSpawnArgs({ ...base, accessMode: "full", workspaceMode: "read_only" }, null), ["acp"]);
-  assert.deepEqual(acpSpawnArgs({ ...base, candidate: true, accessMode: "full", workspaceMode: "read_write" }, null), ["acp"]);
+  assert.deepEqual(acpSpawnArgs({ ...base, accessMode: "full", workspaceMode: "read_only" }, null), ["acp", "--sandbox"]);
+  assert.deepEqual(acpSpawnArgs({ ...base, candidate: true, accessMode: "full", workspaceMode: "read_write" }, null), ["acp", "--sandbox"]);
   assert.deepEqual(acpSpawnArgs({ ...base, accessMode: "ask", workspaceMode: "read_write" }, 51234), ["acp", "--ide-mcp-port", "51234"]);
+  assert.deepEqual(acpSpawnArgs({ ...base, accessMode: "ask", workspaceMode: "read_only" }, 51234), ["acp", "--ide-mcp-port", "51234", "--sandbox"]);
 });
 
 test("Antigravity starts, applies model and effort, and streams a prompt turn", async () => {
@@ -197,6 +198,82 @@ test("Antigravity bridges permission requests to the host and resumes sessions",
     const permissionResponse = requests.find((request) => request.id === "perm-1" && request.result);
     assert.deepEqual(permissionResponse?.result, { outcome: { outcome: "selected", optionId: "allow" } });
   } finally {
+    await service.stop().catch(() => undefined);
+    restoreEnv("FAKE_AGY_LOG", previousLog);
+  }
+});
+
+test("Antigravity never escalates a one-time approval to allow_always", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-agy-escalation-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-agy");
+  writeFileSync(binaryPath, fakeAgyBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_AGY_LOG;
+  process.env.FAKE_AGY_LOG = logPath;
+
+  const service = new AgyAcpService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 4_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "agy", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Escalation session");
+
+    const turn = service.promptText(sessionId, "needs-permanent-permission: clean the build dir");
+    const permission = await waitForEvent(events, "permission");
+    const requestId = permission.kind === "permission" ? permission.request.requestId : "";
+    assert.equal(await service.respondPermission(sessionId, requestId, "once"), true);
+    await turn;
+
+    const requests = readLog(logPath);
+    const permissionResponse = requests.find((request) => request.id === "perm-2" && request.result);
+    // The only offered option was allow_always; "once" must cancel, not select it.
+    assert.deepEqual(permissionResponse?.result, { outcome: { outcome: "cancelled" } });
+  } finally {
+    await service.stop().catch(() => undefined);
+    restoreEnv("FAKE_AGY_LOG", previousLog);
+  }
+});
+
+test("Antigravity prompt surfaces config failures without unhandled rejections", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-agy-config-fail-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-agy");
+  writeFileSync(binaryPath, fakeAgyBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_AGY_LOG;
+  process.env.FAKE_AGY_LOG = logPath;
+
+  const unhandled: unknown[] = [];
+  const onUnhandled = (reason: unknown) => unhandled.push(reason);
+  process.on("unhandledRejection", onUnhandled);
+  const service = new AgyAcpService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 2_000 });
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "agy", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Config failure session");
+
+    await assert.rejects(
+      service.prompt(sessionId, "hello", undefined, { providerId: "google", modelId: "nonexistent-model" }),
+      /Unknown model/,
+    );
+    await assert.rejects(
+      service.promptText(sessionId, "hello", undefined, { providerId: "google", modelId: "nonexistent-model" }),
+      /Unknown model/,
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    assert.deepEqual(unhandled, []);
+  } finally {
+    process.removeListener("unhandledRejection", onUnhandled);
     await service.stop().catch(() => undefined);
     restoreEnv("FAKE_AGY_LOG", previousLog);
   }
@@ -427,6 +504,20 @@ process.stdin.on("data", (chunk) => {
       const text = (message.params.prompt || []).map((block) => block.text || "").join("\\n");
       if (text.includes("boom-quota")) {
         fail(message.id, "429 quota exceeded for this model");
+        continue;
+      }
+      if (text.includes("needs-permanent-permission")) {
+        heldPrompt = message.id;
+        send({
+          jsonrpc: "2.0",
+          id: "perm-2",
+          method: "session/request_permission",
+          params: {
+            sessionId,
+            toolCall: { toolCallId: "call_2", name: "run_command", title: "rm -rf build", kind: "execute", status: "pending" },
+            options: [{ optionId: "always", name: "Always allow", kind: "allow_always" }],
+          },
+        });
         continue;
       }
       if (text.includes("needs-permission")) {

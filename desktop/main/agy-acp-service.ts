@@ -273,13 +273,16 @@ export class AgyAcpService implements AgentRuntimeService {
     attachments: ImageAttachmentInput[] = [],
   ): Promise<void> {
     const turn = this.beginTurn(sessionId, prompt, system, model, attachments);
+    // Attach before awaiting ready: when applyTarget fails, ready and done
+    // reject together and done would otherwise go unhandled.
+    turn.done.catch(() => undefined);
     await turn.ready;
     // Turn completion and failure are delivered as idle/error events.
-    turn.done.catch(() => undefined);
   }
 
   async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
     const turn = this.beginTurn(sessionId, prompt, system, model, []);
+    turn.done.catch(() => undefined);
     await turn.ready;
     return turn.done;
   }
@@ -360,6 +363,8 @@ export class AgyAcpService implements AgentRuntimeService {
     this.wireSessionId = null;
     this.streaming = false;
     this.turnText = "";
+    this.stdoutBuffer = "";
+    this.stderrTail = "";
     this.stopping = false;
     this.setStatus("stopped");
   }
@@ -725,6 +730,11 @@ export function agySessionMode(options: Pick<AgentRuntimeStartOptions, "candidat
 export function acpSpawnArgs(options: AgentRuntimeStartOptions, bridgePort: number | null): string[] {
   const args = ["acp"];
   if (bridgePort !== null) args.push("--ide-mcp-port", String(bridgePort));
+  if (options.candidate || options.workspaceMode === "read_only") {
+    // Plan mode alone is a behavioral hint; --sandbox adds terminal
+    // restrictions so a read-only agent cannot write through the shell.
+    args.push("--sandbox");
+  }
   if (!options.candidate && options.workspaceMode !== "read_only" && options.accessMode === "full") {
     args.push("--dangerously-skip-permissions");
   }
@@ -765,11 +775,16 @@ function toolCallDetail(update: Record<string, unknown>): string | undefined {
 }
 
 function pickPermissionOption(options: AcpPermissionOption[], reply: AgentRuntimePermissionReply): AcpPermissionOption | null {
-  const wanted = reply === "once" ? "allow" : "reject";
-  const exact = options.find((option) => option.kind === `${wanted}_once`);
-  if (exact) return exact;
-  const loose = options.find((option) => option.kind.includes(wanted) || option.optionId.toLowerCase().includes(wanted === "reject" ? "deny" : "allow"));
-  return loose ?? null;
+  if (reply === "once") {
+    // A one-time approval must never escalate to a permanent allowance.
+    return options.find((option) => option.kind === "allow_once")
+      ?? options.find((option) => option.optionId.toLowerCase() === "allow")
+      ?? null;
+  }
+  return options.find((option) => option.kind === "reject_once")
+    ?? options.find((option) => option.kind === "reject_always")
+    ?? options.find((option) => option.kind.includes("reject") || option.optionId.toLowerCase().includes("deny"))
+    ?? null;
 }
 
 function acpImage(attachment: ImageAttachmentInput): Record<string, unknown> {
@@ -803,8 +818,17 @@ function agyRuntimeError(message: string): RuntimeError {
  * tool session. agy speaks newline-delimited JSON-RPC here, opening with a
  * `server/discover` handshake before classic MCP `initialize`; tool calls
  * may arrive on fresh connections, so every connection is served until close.
+ *
+ * Threat model: the channel has no credential field, so the ephemeral
+ * loopback port is the only capability. Exposure is limited by binding to
+ * 127.0.0.1, a handshake deadline, a connection cap, and frame limits; every
+ * tool call still passes through the ctx ToolHost policy/approval checks.
  */
 class AgyToolBridge {
+  private static readonly MAX_FRAME_BYTES = 64_000;
+  private static readonly MAX_CONNECTIONS = 8;
+  private static readonly HANDSHAKE_TIMEOUT_MS = 10_000;
+
   private readonly sockets = new Set<Socket>();
 
   private constructor(
@@ -834,19 +858,32 @@ class AgyToolBridge {
   }
 
   private handleConnection(socket: Socket): void {
+    if (this.sockets.size >= AgyToolBridge.MAX_CONNECTIONS) {
+      socket.destroy();
+      return;
+    }
     this.sockets.add(socket);
     socket.once("close", () => this.sockets.delete(socket));
     socket.setEncoding("utf8");
+    // The deadline only guards the handshake; established connections may
+    // idle for minutes while a human answers a tool approval.
+    socket.setTimeout(AgyToolBridge.HANDSHAKE_TIMEOUT_MS);
+    socket.on("timeout", () => socket.destroy());
     socket.on("error", () => socket.destroy());
     let buffer = "";
     socket.on("data", (chunk: string) => {
       buffer += chunk;
+      if (buffer.length > AgyToolBridge.MAX_FRAME_BYTES) {
+        socket.destroy();
+        return;
+      }
       for (;;) {
         const newline = buffer.indexOf("\n");
         if (newline < 0) return;
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
         if (!line) continue;
+        socket.setTimeout(0);
         let message: unknown;
         try {
           message = JSON.parse(line);
