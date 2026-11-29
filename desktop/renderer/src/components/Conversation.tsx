@@ -40,6 +40,7 @@ import {
   parseMarkdownInline,
   type MarkdownBlock,
   type MarkdownInline,
+  type MarkdownListItem,
   type MarkdownTableAlign,
 } from "./conversation-markdown.js";
 import {
@@ -61,7 +62,7 @@ import {
   shouldShowReconnectNotice,
 } from "./conversation-reconnect.js";
 
-export type { MarkdownBlock, MarkdownInline, MarkdownTableAlign } from "./conversation-markdown.js";
+export type { MarkdownBlock, MarkdownInline, MarkdownListItem, MarkdownTableAlign } from "./conversation-markdown.js";
 export { parseMarkdownBlocks, parseMarkdownInline } from "./conversation-markdown.js";
 export type { ParsedToolSection } from "./conversation-tool-detail.js";
 export { parseToolSections, toolEventSubject } from "./conversation-tool-detail.js";
@@ -827,6 +828,22 @@ export function SquadAssignmentResult(props: {
   );
 }
 
+function MarkdownListView(props: { items: MarkdownListItem[]; ordered: boolean }): ReactElement {
+  const Tag = props.ordered ? "ol" : "ul";
+  return (
+    <Tag>
+      {props.items.map((item, index) => (
+        <li key={index}>
+          {renderInline(item.text)}
+          {item.children.length > 0 ? (
+            <MarkdownListView items={item.children} ordered={item.children[0]?.ordered ?? false} />
+          ) : null}
+        </li>
+      ))}
+    </Tag>
+  );
+}
+
 const MarkdownBlockView = memo(function MarkdownBlockView(props: { block: MarkdownBlock }): ReactElement {
   const block = props.block;
   if (block.type === "heading") {
@@ -834,12 +851,7 @@ const MarkdownBlockView = memo(function MarkdownBlockView(props: { block: Markdo
     return <Tag>{renderInline(block.text)}</Tag>;
   }
   if (block.type === "list") {
-    const Tag = block.ordered ? "ol" : "ul";
-    return (
-      <Tag>
-        {block.items.map((item, index) => <li key={index}>{renderInline(item)}</li>)}
-      </Tag>
-    );
+    return <MarkdownListView items={block.items} ordered={block.ordered} />;
   }
   if (block.type === "code") {
     return <MarkdownCodeBlock language={block.language} value={block.value} />;

@@ -80,6 +80,26 @@ function TodoMessageFixture(props: { editing?: boolean; dark?: boolean; failSave
   );
 }
 
+const markdownNestedListCopy = [
+  "已完成 Vim 模式切换卡顿/卡死优化与 `Esc` 快捷切换支持：",
+  "",
+  "**优化内容**",
+  "",
+  "1. **保持 Neovim 进程常驻，避免每次切换都杀进程/重启**",
+  "   - 之前每次关闭 Vim 模式都会在 UI 线程调用 `vim.shutdown()`，同步执行 kill + 阻塞 `waitpid`。",
+  "   - 现在新增 `vim.resetForToggle()`：关闭时仅清空绑定状态，Neovim 保持热启动。",
+  "   - 修复 `nvim.Rpc.kill()` 与 `readerMain()`：关闭时先清空 activity 回调。",
+  "",
+  "2. **支持 Esc 切换 Vim 模式**",
+  "   - 普通编辑模式 → Vim 模式：编辑器聚焦时按 `Esc` 直接开启。",
+  "   - Vim 模式 → 普通编辑模式：纯 Normal 模式下按 `Esc` 退出。",
+  "",
+  "**修改文件**",
+  "",
+  "- `src/nvim.zig`",
+  "- `src/vim_view.zig`",
+].join("\n");
+
 const markdownCodeCopy = [
   "供用户阅读的 Release Changelog",
   "",
@@ -528,6 +548,19 @@ export const section: FixtureSection = {
           </div>
           <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownTableCopy}>
             <MarkdownMessage text={markdownTableCopy} />
+          </ThreadMessage>
+        </section>
+      ),
+    },
+    {
+      id: "markdown-list-nested",
+      title: "Markdown nested list",
+      note: "ordered items with indented sub-bullets stay nested; blank lines between items do not restart numbering",
+      width: 720,
+      render: () => (
+        <section className="thread" aria-label="Markdown nested list">
+          <ThreadMessage role="assistant" model="gpt-5.2" copyText={markdownNestedListCopy}>
+            <MarkdownMessage text={markdownNestedListCopy} />
           </ThreadMessage>
         </section>
       ),

@@ -6287,6 +6287,11 @@ button.composer-diff {
   color: var(--text-icon-muted);
 }
 
+.markdown-body li > ul,
+.markdown-body li > ol {
+  margin: 0.35em 0 0.15em;
+}
+
 .markdown-body code {
   border-radius: var(--radius-xs);
   padding: 0.1em 0.32em;
