@@ -50,7 +50,7 @@ const EFFORT_ORDER = ["low", "medium", "high", "xhigh"] as const;
 interface PendingRequest {
   resolve(value: Record<string, unknown>): void;
   reject(error: Error): void;
-  timeout: NodeJS.Timeout;
+  timeout: NodeJS.Timeout | null;
 }
 
 interface PendingPermission {
@@ -273,7 +273,7 @@ export class AgyAcpService implements AgentRuntimeService {
     model?: RuntimeModelRef,
     attachments: ImageAttachmentInput[] = [],
   ): Promise<void> {
-    const turn = this.beginTurn(sessionId, prompt, system, model, attachments);
+    const turn = this.beginTurn(sessionId, prompt, system, model, attachments, null);
     // Attach before awaiting ready: when applyTarget fails, ready and done
     // reject together and done would otherwise go unhandled.
     turn.done.catch(() => undefined);
@@ -282,7 +282,7 @@ export class AgyAcpService implements AgentRuntimeService {
   }
 
   async promptText(sessionId: string, prompt: string, system?: string, model?: RuntimeModelRef): Promise<string> {
-    const turn = this.beginTurn(sessionId, prompt, system, model, []);
+    const turn = this.beginTurn(sessionId, prompt, system, model, [], this.turnTimeoutMs);
     turn.done.catch(() => undefined);
     await turn.ready;
     return turn.done;
@@ -340,7 +340,7 @@ export class AgyAcpService implements AgentRuntimeService {
     const child = this.child;
     this.child = null;
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timeout);
+      if (pending.timeout) clearTimeout(pending.timeout);
       pending.reject(new Error("Antigravity ACP stopped before the request completed."));
     }
     this.pending.clear();
@@ -381,6 +381,7 @@ export class AgyAcpService implements AgentRuntimeService {
     system: string | undefined,
     model: RuntimeModelRef | undefined,
     attachments: ImageAttachmentInput[],
+    timeoutMs: number | null,
   ): { ready: Promise<void>; done: Promise<string> } {
     this.assertSession(sessionId);
     let markReady!: () => void;
@@ -407,7 +408,7 @@ export class AgyAcpService implements AgentRuntimeService {
       const response = this.request("session/prompt", {
         sessionId: this.wireSessionId ?? sessionId,
         prompt: blocks,
-      }, this.turnTimeoutMs);
+      }, timeoutMs);
       markReady();
       try {
         const result = await response;
@@ -537,15 +538,18 @@ export class AgyAcpService implements AgentRuntimeService {
     }
   }
 
-  private request(type: string, params: Record<string, unknown>, timeoutMs?: number): Promise<Record<string, unknown>> {
+  private request(type: string, params: Record<string, unknown>, timeoutMs: number | null = this.requestTimeoutMs): Promise<Record<string, unknown>> {
     this.requireChild();
     const id = `${this.runtimeId}-${++this.requestId}`;
     return new Promise((resolve, reject) => {
-      const timeout = setTimeout(() => {
-        this.pending.delete(id);
-        reject(new Error(`Antigravity ${type} request timed out.`));
-      }, timeoutMs ?? this.requestTimeoutMs);
-      timeout.unref();
+      let timeout: NodeJS.Timeout | null = null;
+      if (timeoutMs !== null) {
+        timeout = setTimeout(() => {
+          this.pending.delete(id);
+          reject(new Error(`Antigravity ${type} request timed out.`));
+        }, timeoutMs);
+        timeout.unref();
+      }
       this.pending.set(id, { resolve, reject, timeout });
       this.write({ jsonrpc: "2.0", id, method: type, params });
     });
@@ -594,7 +598,7 @@ export class AgyAcpService implements AgentRuntimeService {
     const pending = this.pending.get(id);
     if (!pending) return;
     this.pending.delete(id);
-    clearTimeout(pending.timeout);
+    if (pending.timeout) clearTimeout(pending.timeout);
     if (isRecord(value.error)) {
       pending.reject(new Error(stringValue(value.error.message) ?? "Antigravity request failed."));
       return;
@@ -696,7 +700,7 @@ export class AgyAcpService implements AgentRuntimeService {
     const detail = this.stderrTail.trim();
     const full = detail ? `${message} ${detail.slice(-1_500)}` : message;
     for (const pending of this.pending.values()) {
-      clearTimeout(pending.timeout);
+      if (pending.timeout) clearTimeout(pending.timeout);
       pending.reject(new Error(full));
     }
     this.pending.clear();

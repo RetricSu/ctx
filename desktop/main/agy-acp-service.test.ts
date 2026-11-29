@@ -479,6 +479,37 @@ test("Antigravity normalizes provider quota failures and promptStructured parses
   }
 });
 
+test("AgyAcpService does not time out interactive prompt turns while keeping turnTimeoutMs for promptText", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-agy-timeout-"));
+  const binaryPath = path.join(root, "fake-agy");
+  writeFileSync(binaryPath, fakeAgyBinary());
+  chmodSync(binaryPath, 0o755);
+
+  const service = new AgyAcpService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 60 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "agy", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Long turn session");
+
+    await service.prompt(sessionId, "slow-turn");
+    await waitForEvent(events, "idle");
+    assert.equal(events.some((event) => event.kind === "error"), false);
+
+    await assert.rejects(
+      service.promptText(sessionId, "slow-turn"),
+      /Antigravity session\/prompt request timed out\./,
+    );
+  } finally {
+    await service.stop().catch(() => undefined);
+  }
+});
+
 function versionOnlyAgyBinary(version: string): string {
   return `#!/usr/bin/env node
 process.stdout.write(${JSON.stringify(`${version}\n`)});
@@ -613,6 +644,17 @@ process.stdin.on("data", (chunk) => {
       const text = (message.params.prompt || []).map((block) => block.text || "").join("\\n");
       if (text.includes("boom-quota")) {
         fail(message.id, "429 quota exceeded for this model");
+        continue;
+      }
+      if (text.includes("slow-turn")) {
+        setTimeout(() => {
+          send({
+            jsonrpc: "2.0",
+            method: "session/update",
+            params: { sessionId, update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "finished slowly" } } },
+          });
+          result(message.id, { stopReason: "end_turn" });
+        }, 160);
         continue;
       }
       if (text.includes("needs-conflicting-permission")) {
