@@ -1587,14 +1587,14 @@ function assertRuntimeTarget(value: unknown): RuntimeTarget {
   }
   if (typeof value !== "object" || Array.isArray(value)) throw new Error("runtimeTarget must be an object.");
   const target = value as Record<string, unknown>;
-  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "omp" && target.runtimeId !== "dsh") {
-    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, omp, or dsh.");
+  if (target.runtimeId !== "opencode" && target.runtimeId !== "codex" && target.runtimeId !== "pi" && target.runtimeId !== "omp" && target.runtimeId !== "dsh" && target.runtimeId !== "agy") {
+    throw new Error("runtimeTarget.runtimeId must be opencode, codex, pi, omp, dsh, or agy.");
   }
   if (target.profileId !== null && target.profileId !== undefined && typeof target.profileId !== "string") {
     throw new Error("runtimeTarget.profileId must be a string or null.");
   }
-  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp" || target.runtimeId === "dsh") && target.profileId) {
-    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : "OpenCode";
+  if ((target.runtimeId === "opencode" || target.runtimeId === "pi" || target.runtimeId === "omp" || target.runtimeId === "dsh" || target.runtimeId === "agy") && target.profileId) {
+    const label = target.runtimeId === "pi" ? "Pi" : target.runtimeId === "omp" ? "Oh My Pi" : target.runtimeId === "dsh" ? "DeepSeek Harness" : target.runtimeId === "agy" ? "Antigravity" : "OpenCode";
     throw new Error(`${label} does not support custom profiles.`);
   }
   let model: RuntimeTarget["model"] = null;

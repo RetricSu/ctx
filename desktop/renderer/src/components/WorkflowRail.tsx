@@ -44,6 +44,7 @@ import type {
   TaskRecord,
 } from "../../../shared/ipc.js";
 import { canDeleteTask, hasLiveRun, hasLiveSideSession, isAgentRunInProgress, SIDE_CHAT_DEFAULT_OPENING } from "../../../shared/ipc.js";
+import { runtimeDisplayName } from "../../../shared/runtime-labels.js";
 import { deliveryCheckFailed, deliveryCheckFeedback, isAcceptanceCheckIssue } from "../delivery-check.js";
 import { splitAcceptanceCommand } from "../acceptance-check-preset.js";
 import { useDismissibleDetails } from "../hooks/useDismissibleDetails.js";
@@ -1419,15 +1420,7 @@ function RunContextMeter(props: { insight: AgentRunConversationInsight | null; l
 }
 
 function runTargetLabel(run: AgentRun): string {
-  const runtime = run.runtimeTarget.runtimeId === "codex"
-    ? "Codex"
-    : run.runtimeTarget.runtimeId === "pi"
-      ? "Pi"
-      : run.runtimeTarget.runtimeId === "omp"
-        ? "Oh My Pi"
-        : run.runtimeTarget.runtimeId === "dsh"
-          ? "DeepSeek Harness"
-          : "OpenCode";
+  const runtime = runtimeDisplayName(run.runtimeTarget.runtimeId);
   const model = run.runtimeTarget.model?.modelId;
   const reasoning = run.runtimeTarget.reasoningEffort ? `${run.runtimeTarget.reasoningEffort} reasoning` : null;
   return [runtime, model, reasoning].filter(Boolean).join(" · ");

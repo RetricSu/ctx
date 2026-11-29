@@ -221,7 +221,7 @@ export interface RuntimeInspection {
   issue: string | null;
 }
 
-export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh";
+export type RuntimeId = "opencode" | "codex" | "pi" | "omp" | "dsh" | "agy";
 
 /**
  * Runtime-native failures normalized at the runtime boundary. The runtime

@@ -61,7 +61,7 @@ export function routingFactorForTarget(target: RuntimeTarget | null): ModelRouti
   const modelId = target?.model?.modelId.trim().toLowerCase();
   if (!modelId) return null;
   const providerId = normalizedProviderId(target?.model?.providerId ?? null)
-    ?? (target?.runtimeId === "codex" ? "openai" : target?.runtimeId === "dsh" ? "deepseek" : null);
+    ?? (target?.runtimeId === "codex" ? "openai" : target?.runtimeId === "dsh" ? "deepseek" : target?.runtimeId === "agy" ? "google" : null);
   if (!providerId) return null;
   return MODEL_ROUTING_FACTORS.find((item) => item.providerId === providerId && item.modelId === modelId) ?? null;
 }
@@ -70,6 +70,8 @@ export function usageProviderIdForTarget(target: RuntimeTarget | null): UsagePro
   if (!target) return null;
   if (target.runtimeId === "codex") return "codex";
   if (target.runtimeId === "dsh") return "deepseek";
+  // Antigravity serves every model through the Gemini subscription quota.
+  if (target.runtimeId === "agy") return "gemini";
   const factor = routingFactorForTarget(target);
   if (factor) return factor.usageProviderId;
   const providerId = normalizedProviderId(target.model?.providerId ?? null);

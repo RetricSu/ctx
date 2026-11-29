@@ -820,7 +820,7 @@ function isTaskDiffLedger(value: unknown): value is TaskDiffLedger {
 }
 
 function isRuntimeTarget(value: unknown): value is RuntimeTarget {
-  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex" && value.runtimeId !== "pi" && value.runtimeId !== "omp" && value.runtimeId !== "dsh")) return false;
+  if (!isRecord(value) || (value.runtimeId !== "opencode" && value.runtimeId !== "codex" && value.runtimeId !== "pi" && value.runtimeId !== "omp" && value.runtimeId !== "dsh" && value.runtimeId !== "agy")) return false;
   if (value.profileId !== null && typeof value.profileId !== "string") return false;
   if (value.reasoningEffort !== null && typeof value.reasoningEffort !== "string") return false;
   return value.model === null || (isRecord(value.model)

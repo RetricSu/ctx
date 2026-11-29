@@ -364,7 +364,7 @@ export const sidebarProject: SavedProject = {
 export const sidebarProjects: SavedProject[] = [sidebarProject];
 
 export function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
-  const descriptor = (id: "opencode" | "codex" | "pi" | "omp" | "dsh", label: string) => ({
+  const descriptor = (id: "opencode" | "codex" | "pi" | "omp" | "dsh" | "agy", label: string) => ({
     id,
     label,
     profiles: [],
@@ -376,7 +376,7 @@ export function makeRuntimeInventory(compatible: boolean): RuntimeInventory {
     issue: compatible ? null : `${label} needs an update.`,
   });
   return {
-    runtimes: [descriptor("opencode", "opencode"), descriptor("codex", "codex"), descriptor("pi", "pi"), descriptor("omp", "Oh My Pi"), descriptor("dsh", "dsh")],
+    runtimes: [descriptor("opencode", "opencode"), descriptor("codex", "codex"), descriptor("pi", "pi"), descriptor("omp", "Oh My Pi"), descriptor("dsh", "dsh"), descriptor("agy", "Antigravity")],
   };
 }
 

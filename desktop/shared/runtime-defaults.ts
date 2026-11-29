@@ -1,6 +1,6 @@
 import type { RuntimeId, RuntimeTarget } from "./ipc.js";
 
-export const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "omp", "dsh"];
+export const RUNTIME_IDS: RuntimeId[] = ["opencode", "codex", "pi", "omp", "dsh", "agy"];
 
 export function omittedRuntimeField(value: unknown): boolean {
   return value === undefined || value === null || (typeof value === "string" && !value.trim());
@@ -22,7 +22,7 @@ export function parseRuntimeDefaults(record: Record<string, unknown>): RuntimeTa
     && omittedRuntimeField(record.reasoningEffort)
   ) return null;
   if (typeof record.runtimeId !== "string" || !RUNTIME_IDS.includes(record.runtimeId.toLowerCase() as RuntimeId)) {
-    throw new Error("runtimeId must be opencode, codex, pi, omp, or dsh");
+    throw new Error("runtimeId must be opencode, codex, pi, omp, dsh, or agy");
   }
   const runtimeId = record.runtimeId.toLowerCase() as RuntimeId;
   const profileId = optionalNullableText(record.profileId, "profileId");
