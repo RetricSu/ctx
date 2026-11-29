@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import test from "node:test";
 import type { AgentRuntimeEvent } from "./agent-runtime.js";
-import { acpSpawnArgs, AgyAcpService, agySessionMode, inspectAgyInstallation } from "./agy-acp-service.js";
+import { acpSpawnArgs, AgyAcpService, AgyToolBridge, agySessionMode, inspectAgyInstallation } from "./agy-acp-service.js";
 import { openAgentToolSession } from "./agent-tools.js";
 import { renameTaskTool } from "./agent-tool-commands.js";
 
@@ -279,6 +279,115 @@ test("Antigravity prompt surfaces config failures without unhandled rejections",
   }
 });
 
+test("Antigravity never lets an allow_once reply select a conflicting allow_always option", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-agy-conflict-"));
+  const logPath = path.join(root, "requests.jsonl");
+  const binaryPath = path.join(root, "fake-agy");
+  writeFileSync(binaryPath, fakeAgyBinary());
+  chmodSync(binaryPath, 0o755);
+  const previousLog = process.env.FAKE_AGY_LOG;
+  process.env.FAKE_AGY_LOG = logPath;
+
+  const service = new AgyAcpService({ binaryPath, requestTimeoutMs: 2_000, turnTimeoutMs: 4_000 });
+  const events: AgentRuntimeEvent[] = [];
+  service.subscribe((event) => events.push(event));
+  try {
+    await service.start({
+      cwd: root,
+      accessMode: "ask",
+      workspaceMode: "read_write",
+      target: { runtimeId: "agy", profileId: null, model: null, reasoningEffort: null },
+    });
+    const sessionId = await service.createSession("Conflict session");
+
+    const turn = service.promptText(sessionId, "needs-conflicting-permission: deploy");
+    const permission = await waitForEvent(events, "permission");
+    const requestId = permission.kind === "permission" ? permission.request.requestId : "";
+    assert.equal(await service.respondPermission(sessionId, requestId, "once"), true);
+    await turn;
+
+    const requests = readLog(logPath);
+    const permissionResponse = requests.find((request) => request.id === "perm-3" && request.result);
+    // optionId "allow" with kind "allow_always" must not satisfy a once reply.
+    assert.deepEqual(permissionResponse?.result, { outcome: { outcome: "cancelled" } });
+  } finally {
+    await service.stop().catch(() => undefined);
+    restoreEnv("FAKE_AGY_LOG", previousLog);
+  }
+});
+
+test("Antigravity tool bridge lifts the handshake deadline only for valid messages", async () => {
+  const toolSession = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
+    runtimeId: "agy",
+  });
+  const bridge = await AgyToolBridge.start(toolSession, { handshakeTimeoutMs: 150 });
+  try {
+    // Garbage frames do not lift the deadline: the socket is destroyed.
+    const garbage = createConnection({ host: "127.0.0.1", port: bridge.port });
+    await new Promise<void>((resolve) => garbage.once("connect", resolve));
+    garbage.write("not json\n");
+    garbage.write("{}\n");
+    await new Promise<void>((resolve) => garbage.once("close", resolve));
+
+    // A valid handshake lifts the deadline: the connection outlives it.
+    const good = createConnection({ host: "127.0.0.1", port: bridge.port });
+    await new Promise<void>((resolve) => good.once("connect", resolve));
+    const response = await new Promise<Record<string, any>>((resolve, reject) => {
+      let buffer = "";
+      good.setEncoding("utf8");
+      good.on("data", (chunk: string) => {
+        buffer += chunk;
+        const newline = buffer.indexOf("\n");
+        if (newline < 0) return;
+        try {
+          resolve(JSON.parse(buffer.slice(0, newline)) as Record<string, any>);
+        } catch (error) {
+          reject(error);
+        }
+      });
+      good.on("error", reject);
+      good.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} })}\n`);
+    });
+    assert.equal(response.result?.serverInfo?.name, "ctx-tools");
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    assert.equal(good.destroyed, false);
+    good.destroy();
+  } finally {
+    await bridge.close();
+    await toolSession.close().catch(() => undefined);
+  }
+});
+
+test("Antigravity tool bridge caps concurrent connections", async () => {
+  const toolSession = await openAgentToolSession({
+    context: { taskId: "task_test", runId: "run_test", agentId: "agent_test", lane: "main" },
+    tools: [renameTaskTool(async (input) => `Renamed to ${input.title.trim()}`)],
+    runtimeId: "agy",
+  });
+  const bridge = await AgyToolBridge.start(toolSession, { handshakeTimeoutMs: 60_000 });
+  const held: import("node:net").Socket[] = [];
+  try {
+    for (let index = 0; index < 8; index += 1) {
+      const socket = createConnection({ host: "127.0.0.1", port: bridge.port });
+      await new Promise<void>((resolve) => socket.once("connect", resolve));
+      socket.write(`${JSON.stringify({ jsonrpc: "2.0", id: index + 1, method: "initialize", params: {} })}\n`);
+      held.push(socket);
+    }
+    // Let the accepted connections register before probing the cap.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const ninth = createConnection({ host: "127.0.0.1", port: bridge.port });
+    await new Promise<void>((resolve) => ninth.once("connect", resolve));
+    await new Promise<void>((resolve) => ninth.once("close", resolve));
+    assert.equal(ninth.destroyed, true);
+  } finally {
+    for (const socket of held) socket.destroy();
+    await bridge.close();
+    await toolSession.close().catch(() => undefined);
+  }
+});
+
 test("Antigravity serves ctx tools over the IDE bridge channel", async () => {
   const root = mkdtempSync(path.join(os.tmpdir(), "ctx-agy-bridge-"));
   const logPath = path.join(root, "requests.jsonl");
@@ -504,6 +613,20 @@ process.stdin.on("data", (chunk) => {
       const text = (message.params.prompt || []).map((block) => block.text || "").join("\\n");
       if (text.includes("boom-quota")) {
         fail(message.id, "429 quota exceeded for this model");
+        continue;
+      }
+      if (text.includes("needs-conflicting-permission")) {
+        heldPrompt = message.id;
+        send({
+          jsonrpc: "2.0",
+          id: "perm-3",
+          method: "session/request_permission",
+          params: {
+            sessionId,
+            toolCall: { toolCallId: "call_3", name: "run_command", title: "deploy", kind: "execute", status: "pending" },
+            options: [{ optionId: "allow", name: "Allow", kind: "allow_always" }],
+          },
+        });
         continue;
       }
       if (text.includes("needs-permanent-permission")) {

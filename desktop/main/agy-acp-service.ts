@@ -167,6 +167,7 @@ export class AgyAcpService implements AgentRuntimeService {
         stdio: ["pipe", "pipe", "pipe"],
       });
       this.child = child;
+      child.stdin.on("error", () => undefined);
       child.stdout.setEncoding("utf8");
       child.stderr.setEncoding("utf8");
       child.stdout.on("data", (chunk: string) => this.consumeStdout(chunk));
@@ -776,9 +777,10 @@ function toolCallDetail(update: Record<string, unknown>): string | undefined {
 
 function pickPermissionOption(options: AcpPermissionOption[], reply: AgentRuntimePermissionReply): AcpPermissionOption | null {
   if (reply === "once") {
-    // A one-time approval must never escalate to a permanent allowance.
+    // A one-time approval must never escalate to a permanent allowance. The
+    // optionId fallback only applies when the server sent no kind at all.
     return options.find((option) => option.kind === "allow_once")
-      ?? options.find((option) => option.optionId.toLowerCase() === "allow")
+      ?? options.find((option) => option.kind === "" && option.optionId.toLowerCase() === "allow")
       ?? null;
   }
   return options.find((option) => option.kind === "reject_once")
@@ -824,10 +826,10 @@ function agyRuntimeError(message: string): RuntimeError {
  * 127.0.0.1, a handshake deadline, a connection cap, and frame limits; every
  * tool call still passes through the ctx ToolHost policy/approval checks.
  */
-class AgyToolBridge {
+export class AgyToolBridge {
   private static readonly MAX_FRAME_BYTES = 64_000;
   private static readonly MAX_CONNECTIONS = 8;
-  private static readonly HANDSHAKE_TIMEOUT_MS = 10_000;
+  private static readonly DEFAULT_HANDSHAKE_TIMEOUT_MS = 10_000;
 
   private readonly sockets = new Set<Socket>();
 
@@ -835,9 +837,10 @@ class AgyToolBridge {
     private readonly session: AgentToolSession,
     private readonly server: TcpServer,
     readonly port: number,
+    private readonly handshakeTimeoutMs: number,
   ) {}
 
-  static async start(session: AgentToolSession): Promise<AgyToolBridge> {
+  static async start(session: AgentToolSession, options: { handshakeTimeoutMs?: number } = {}): Promise<AgyToolBridge> {
     const server = createServer();
     await new Promise<void>((resolve, reject) => {
       server.once("error", reject);
@@ -846,7 +849,7 @@ class AgyToolBridge {
     server.unref();
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Antigravity tool bridge failed to bind.");
-    const bridge = new AgyToolBridge(session, server, address.port);
+    const bridge = new AgyToolBridge(session, server, address.port, options.handshakeTimeoutMs ?? AgyToolBridge.DEFAULT_HANDSHAKE_TIMEOUT_MS);
     server.on("connection", (socket) => bridge.handleConnection(socket));
     return bridge;
   }
@@ -865,15 +868,16 @@ class AgyToolBridge {
     this.sockets.add(socket);
     socket.once("close", () => this.sockets.delete(socket));
     socket.setEncoding("utf8");
-    // The deadline only guards the handshake; established connections may
-    // idle for minutes while a human answers a tool approval.
-    socket.setTimeout(AgyToolBridge.HANDSHAKE_TIMEOUT_MS);
+    // The deadline only guards the handshake; it is lifted once a valid
+    // JSON-RPC message arrives, because established connections may idle for
+    // minutes while a human answers a tool approval.
+    socket.setTimeout(this.handshakeTimeoutMs);
     socket.on("timeout", () => socket.destroy());
     socket.on("error", () => socket.destroy());
     let buffer = "";
     socket.on("data", (chunk: string) => {
       buffer += chunk;
-      if (buffer.length > AgyToolBridge.MAX_FRAME_BYTES) {
+      if (Buffer.byteLength(buffer, "utf8") > AgyToolBridge.MAX_FRAME_BYTES) {
         socket.destroy();
         return;
       }
@@ -883,7 +887,6 @@ class AgyToolBridge {
         const line = buffer.slice(0, newline).trim();
         buffer = buffer.slice(newline + 1);
         if (!line) continue;
-        socket.setTimeout(0);
         let message: unknown;
         try {
           message = JSON.parse(line);
@@ -899,6 +902,8 @@ class AgyToolBridge {
     if (!isRecord(value)) return;
     const method = stringValue(value.method);
     if (!method) return;
+    // A valid JSON-RPC message lifts the handshake deadline.
+    socket.setTimeout(0);
     const id = typeof value.id === "string" || typeof value.id === "number" ? value.id : null;
     if (method.startsWith("notifications/")) return;
     if (method === "server/discover" || method === "initialize") {
