@@ -131,7 +131,7 @@ function takeListItems(
   let lastItem: MarkdownListItem | null = null;
   let index = start;
 
-  const append = (match: ListItemMatch): boolean => {
+  const append = (match: ListItemMatch): MarkdownListItem | null => {
     const indent = indentWidth(match.indent);
     while (levels.length > 1 && indent < levels[levels.length - 1]!.indent) levels.pop();
     let level = levels[levels.length - 1]!;
@@ -142,14 +142,13 @@ function takeListItems(
       levels.push(level);
     }
     // Keep bullet/numbered runs at the top level as separate lists.
-    if (level.items === root && match.ordered !== first.ordered) return false;
+    if (level.items === root && match.ordered !== first.ordered) return null;
     const item: MarkdownListItem = { text: match.text, ordered: match.ordered, children: [] };
     level.items.push(item);
-    lastItem = item;
-    return true;
+    return item;
   };
 
-  append(first);
+  lastItem = append(first);
   index += 1;
 
   while (index < lines.length) {
@@ -167,7 +166,9 @@ function takeListItems(
     }
     const match = matchListItem(currentLine);
     if (match) {
-      if (!append(match)) break;
+      const item = append(match);
+      if (!item) break;
+      lastItem = item;
       index += 1;
       continue;
     }
