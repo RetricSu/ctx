@@ -967,6 +967,111 @@ function deskSwitchFactory(previous: FakeOpenCodeRun, next: FakeOpenCodeRun): Ag
   };
 }
 
+test("task-level user @Manager routes to the project Manager Desk instead of a direct run", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-mention-user-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun();
+    services.push(fake);
+    return fake;
+  }));
+
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Ship mention routing", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[0]!;
+  owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "Done.", delta: "Done." });
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+  await waitFor(async () => (await projectService.getTask(task.id)).status === "delivery_review");
+
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Please review and accept this delivery.",
+    mentions: [{ agentId: MANAGER_AGENT_ID, name: "Manager" }],
+  });
+
+  // No read-only direct run should be created on the task.
+  const taskRuns = await runService.listTaskAgentRuns(task.id);
+  assert.equal(taskRuns.some((run) => run.lane === "direct"), false);
+
+  // Manager Desk received the routed mention with task context.
+  const deskRuns = await runService.listTaskAgentRuns(deskId);
+  assert.equal(deskRuns.length, 1);
+  const manager = services[1]!;
+  assert.ok(manager);
+  assert.match(manager.prompts[0]!.prompt, /\[Task @Manager from user\]/);
+  assert.match(manager.prompts[0]!.prompt, new RegExp(task.id));
+  assert.match(manager.prompts[0]!.prompt, /Please review and accept this delivery\./);
+
+  // A second @Manager reuses the existing live Manager Desk conversation.
+  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Also check the tests.",
+    mentions: [{ agentId: MANAGER_AGENT_ID, name: "Manager" }],
+  });
+  assert.equal((await runService.listTaskAgentRuns(deskId)).length, 1);
+  assert.equal(manager.prompts.length, 2);
+  assert.match(manager.prompts[1]!.prompt, /Also check the tests\./);
+
+  // After stopping the Desk, @Manager starts a fresh Desk run instead of reviving the stopped one.
+  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  await runService.stopManagerDesk(preflight.repoId);
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Fresh review after stop.",
+    mentions: [{ agentId: MANAGER_AGENT_ID, name: "Manager" }],
+  });
+  assert.equal((await runService.listTaskAgentRuns(deskId)).length, 2);
+  await runService.shutdown();
+});
+
+test("task-level agent reply @Manager notifies the project Manager Desk with non-human boundary", async () => {
+  const repo = makeRepo();
+  const stateRoot = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-mention-agent-"));
+  const projectService = new ProjectService({ stateRoot, idGenerator: deterministicIds() });
+  const preflight = await projectService.selectRepository(repo);
+  const deskId = deskTaskId(preflight.repoId);
+  const services: FakeOpenCodeRun[] = [];
+  const runService = new TaskRunService(projectService, fakeRuntimeFactory(() => {
+    const fake = new FakeOpenCodeRun();
+    services.push(fake);
+    return fake;
+  }));
+
+  const task = await projectService.createTask({ repoId: preflight.repoId, title: "Agent handoff to manager", checkCommand: "" });
+  await runService.runTask(task.id);
+  const owner = services[0]!;
+  owner.emit({ kind: "text", sessionId: owner.sessions[0]!, text: "All checks passed. @Manager ready for review.", delta: "All checks passed. @Manager ready for review." });
+  owner.emit({ kind: "idle", sessionId: owner.sessions[0]! });
+
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).length === 1);
+  const taskRuns = await runService.listTaskAgentRuns(task.id);
+  assert.equal(taskRuns.some((run) => run.lane === "direct"), false);
+
+  const manager = services[1]!;
+  assert.ok(manager);
+  assert.match(manager.prompts[0]!.prompt, /\[Task @Manager from agent /);
+  assert.match(manager.prompts[0]!.prompt, new RegExp(task.id));
+  assert.match(manager.prompts[0]!.prompt, /Do not call accept_task without explicit human approval/);
+
+  // Tool authorization must allow inspection but reject human-only acceptance.
+  const managerTools = manager.starts[0]?.toolSession;
+  assert.ok(managerTools);
+  const inspected = await managerTools.invoke("inspect_task", { taskId: task.id });
+  assert.match(inspected, new RegExp(task.id));
+  await assert.rejects(
+    managerTools.invoke("accept_task", { taskId: task.id }),
+    /requires an explicit human instruction/,
+  );
+  await runService.shutdown();
+});
+
 function makeRepo(): string {
   const repo = mkdtempSync(path.join(os.tmpdir(), "ctx-desk-repo-"));
   git(repo, "init");
