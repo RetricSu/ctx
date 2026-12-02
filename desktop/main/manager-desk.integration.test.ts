@@ -84,10 +84,10 @@ test("floor desk talks to Manager without creating a brick or worktree", async (
   const deskId = deskTaskId(preflight.repoId);
   assert.equal(first.taskId, deskId);
   assert.equal(first.agent.agentId, MANAGER_AGENT_ID);
-  assert.equal(first.agent.workspaceMode, "read_only");
+  assert.equal(first.agent.workspaceMode, "read_write");
   assert.equal(fake.starts.length, 1);
   assert.equal(fake.starts[0]?.cwd, preflight.repoRoot);
-  assert.equal(fake.starts[0]?.workspaceMode, "read_only");
+  assert.equal(fake.starts[0]?.workspaceMode, "read_write");
   assert.equal(fake.starts[0]?.cwd === (await projectService.listTasks())[0]?.worktreePath, false);
   assert.equal((await projectService.listTasks()).length, 0);
   assert.deepEqual((await runService.listTaskFloorRuns(preflight.repoId)).map((run) => run.id), []);

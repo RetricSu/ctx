@@ -464,7 +464,7 @@ export class AgentService {
       agent: structuredClone(agent),
       snapshot,
       runtimeTarget,
-      effectiveAccessMode: intersectAccessModes("auto", snapshot.accessCeiling),
+      effectiveAccessMode: snapshot.accessCeiling,
     };
   }
 
