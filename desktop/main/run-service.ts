@@ -2282,7 +2282,14 @@ export class TaskRunService {
     }
     const live = this.liveMain(deskId);
     if (input.source === "manager-supervisor" && live && (live.runId !== input.runId || this.isDeskBusy(repoId))) throw new Error("Manager conversation is busy or a different conversation is selected.");
-    const targetRunId = input.runId ?? (live ? live.runId : null);
+    const startFresh = input.newSession === true;
+    if (startFresh && live) {
+      if (!live.sessionIdle) {
+        throw new Error("Wait for the Manager to finish this turn before starting a new session.");
+      }
+      await this.releaseDeskLive(live);
+    }
+    const targetRunId = startFresh ? null : (input.runId ?? (live ? live.runId : null));
     // A follow-up targets the selected conversation. When a different run is
     // selected, or when switching Agent runtimes, the live one is released
     // first — only one live desk at a time.
