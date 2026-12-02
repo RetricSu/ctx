@@ -22,7 +22,7 @@ export interface FollowupPolicy {
   revision: number;
   actionId: string;
   taskRevision: string;
-  kind: "start" | "attention";
+  kind: "start" | "attention" | "delivery";
 }
 export interface FollowupAction extends FollowupPolicy {
   status: "prepared" | "dispatched" | "succeeded" | "failed" | "uncertain";
@@ -141,7 +141,7 @@ export function assertManagerFollowup(value: unknown): asserts value is ManagerF
       throw new Error("Invalid Manager follow-up task.");
     const a = t.action;
     if (a && (a.followupId !== r.id || a.taskId !== t.taskId || !a.actionId || !Number.isSafeInteger(a.revision)
-      || !["start", "attention"].includes(a.kind) || !["prepared", "dispatched", "succeeded", "failed", "uncertain"].includes(a.status)
+      || !["start", "attention", "delivery"].includes(a.kind) || !["prepared", "dispatched", "succeeded", "failed", "uncertain"].includes(a.status)
       || typeof a.taskRevision !== "string" || typeof a.result !== "string" || (a.runId !== null && typeof a.runId !== "string")))
       throw new Error("Invalid Manager follow-up action.");
   }

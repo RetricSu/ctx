@@ -21,7 +21,7 @@ async function setup(tasks = [task("a"), task("b")]) {
   let clock = Date.parse(now);
   const runner: BoardSupervisorRunner = { isDeskBusy: () => busy, sendSupervisorDesk: async (input) => { calls.push(input.policy); return { id: "desk-run" } as AgentRun; } };
   const supervisor = new BoardSupervisor({ store, runner, nowMs: () => clock });
-  const create = (ids = tasks.map((t) => t.id).join(",")) => supervisor.create("repo", { goal: "Track the work", taskIds: ids, constraints: "same session only", stopCondition: "delivery or human boundary", startTasks: true, repairTasks: true }, { runId: "desk-run", messageId: "human-message", text: "推进已授权的 A/B，卡住先排查" }, target);
+  const create = (ids = tasks.map((t) => t.id).join(","), overrides?: Partial<Parameters<BoardSupervisor["create"]>[1]>) => supervisor.create("repo", { goal: "Track the work", taskIds: ids, constraints: "same session only", stopCondition: "delivery or human boundary", startTasks: true, repairTasks: true, ...overrides }, { runId: "desk-run", messageId: "human-message", text: "推进已授权的 A/B，卡住先排查" }, target);
   return { supervisor, store, stateRoot, calls, runner, create, setBusy(v: boolean) { busy = v; }, advance(ms: number) { clock += ms; } };
 }
 test("entrustment persists exact scope; busy desk doesn't dispatch, same due events dispatch once", async () => {
@@ -108,12 +108,12 @@ test("Gemini wait persists checks without LLM calls and leaves a slot for B", as
     x.supervisor.stop();
   }
 });
-test("permission, input, delivery and Context review always reach human; other work still advances", async () => {
+test("permission, input, Context review, and delivery_review without repairTasks reach human; other work still advances", async () => {
   for (const status of ["needs_permission", "needs_input", "delivery_review", "context_review"] as const) {
     const x = await setup([task("a", { status }), task("b")]);
     try {
       await x.store.update((s) => { s.repos.repo!.managerSupervisorMaxConcurrent = 2; });
-      await x.create();
+      await x.create(undefined, { repairTasks: status === "delivery_review" ? false : true });
       x.setBusy(false);
       await x.supervisor.reconcile("repo");
       assert.equal((await x.supervisor.list())[0]!.tasks[0]!.state, "needs_human");
@@ -122,6 +122,37 @@ test("permission, input, delivery and Context review always reach human; other w
     finally {
       x.supervisor.stop();
     }
+  }
+});
+test("delivery_review with repairTasks dispatches Manager LLM follow-up without allowing accept_task", async () => {
+  const x = await setup([task("a", { status: "delivery_review" })]);
+  try {
+    await x.create(undefined, { repairTasks: true, goal: "跟踪 PR CI 与 review 评论直到全绿", stopCondition: "远端 CI 全绿且无未解决评论" });
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    assert.equal(x.calls[0]!.kind, "delivery");
+    await assert.rejects(x.supervisor.assertAuthorized(x.calls[0]!, "a", "accept_task"));
+    await x.supervisor.assertAuthorized(x.calls[0]!, "a", "inspect_task");
+    await x.supervisor.assertAuthorized(x.calls[0]!, "a", "message_task_owner");
+    await x.store.update((s) => { s.tasks.a!.status = "running"; s.tasks.a!.updatedAt = "2026-11-11T00:01:00.000Z"; });
+    await x.supervisor.assertAuthorized(x.calls[0]!, "a", "message_task_owner", true);
+    await x.supervisor.result(x.calls[0]!, "已通知负责人补提 PR");
+    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.state, "waiting");
+
+    await x.store.update((s) => { s.tasks.a!.status = "delivery_review"; s.tasks.a!.updatedAt = "2026-11-11T00:02:00.000Z"; });
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 2);
+    assert.equal(x.calls[1]!.kind, "delivery");
+    await x.supervisor.finishTurn(x.calls[1]!, "Manager 未执行自动动作，给出的说明：PR CI 已全绿且无未解决评论，可以验收。");
+    const entry = (await x.supervisor.list())[0]!.tasks[0]!;
+    assert.equal(entry.state, "needs_human");
+    assert.match(entry.lastAction, /PR CI 已全绿/);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 2);
+  }
+  finally {
+    x.supervisor.stop();
   }
 });
 test("restart reconciles an already-started action and never replays uncertain side effects", async () => {

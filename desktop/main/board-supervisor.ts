@@ -3,7 +3,7 @@ import type { AgentRun, SupervisorActionClass, TaskRecord, RuntimeTarget } from 
 import { followupTaskBoundary, followupTaskRevision, parseFollowupTaskIds, parseFollowupUpdate, type CreateManagerFollowupInput, type FollowupPolicy, type ManagerFollowup, type UpdateManagerFollowupInput } from "../shared/manager-followups.js";
 import type { DesktopStateStore } from "./desktop-state-store.js";
 export const SUPERVISOR_ACTION_ALLOWED_TOOLS: Record<SupervisorActionClass, readonly string[]> = {
-  delivery: [], // Delivery acceptance belongs to the human.
+  delivery: ["inspect_task", "read_task_transcript", "message_task_owner"], // Delivery acceptance still belongs to the human; never allow accept_task.
   attention: ["inspect_task", "read_task_transcript", "message_task_owner"],
   start: ["inspect_task", "start_task"],
 };
@@ -210,7 +210,8 @@ export class BoardSupervisor {
       || entry?.boundaryKey !== followupTaskBoundary(task) || !entry?.action || entry.action.actionId !== policy.actionId || !["prepared", "dispatched"].includes(entry.action.status)
       || !taskMatches || !allowed.includes(tool)
       || (policy.kind === "start" && (!r.startTasks || !(preparing ? ["ready_to_run", "running"] : ["ready_to_run"]).includes(task.status) || task.startMode === "scheduled"))
-      || (policy.kind === "attention" && (!r.repairTasks || !(preparing ? ["needs_attention", "running"] : ["needs_attention"]).includes(task.status))))
+      || (policy.kind === "attention" && (!r.repairTasks || !(preparing ? ["needs_attention", "running"] : ["needs_attention"]).includes(task.status)))
+      || (policy.kind === "delivery" && (!r.repairTasks || !(preparing ? ["delivery_review", "running"] : ["delivery_review"]).includes(task.status))))
       throw new Error("Follow-up action is no longer authorized for this task and revision.");
   }
   async result(policy: FollowupPolicy, result: string): Promise<void> {
@@ -223,10 +224,11 @@ export class BoardSupervisor {
       t.action.result = result;
       t.lastAction = result;
       const task = s.tasks[policy.taskId];
-      const humanBoundary = task && ["needs_permission", "needs_input", "context_review", "delivery_review"].includes(task.status);
+      const humanBoundary = task && (["needs_permission", "needs_input", "context_review"].includes(task.status)
+        || (task.status === "delivery_review" && !r?.repairTasks));
       t.state = humanBoundary ? "needs_human" : "waiting";
       t.nextCheckAt = null;
-      t.nextStep = humanBoundary ? `需要你的决定：${task.issue ?? task.status}` : "等待任务状态变化";
+      t.nextStep = humanBoundary ? (task.status === "delivery_review" ? "交付已就绪，请验收。" : `需要你的决定：${task.issue ?? task.status}`) : "等待任务状态变化";
     });
   }
   async finishTurn(policy: FollowupPolicy, error?: string): Promise<void> {
@@ -238,7 +240,7 @@ export class BoardSupervisor {
       t.action.result = error ?? "Manager 未执行可核验动作。";
       t.state = "needs_human";
       t.lastAction = t.action.result;
-      t.nextStep = "查看 Manager 记录，决定修正或取消。";
+      t.nextStep = policy.kind === "delivery" ? "交付已核对，请验收或决定下一步。" : "查看 Manager 记录，决定修正或取消。";
       t.nextCheckAt = null;
     });
   }
@@ -304,7 +306,8 @@ export class BoardSupervisor {
             t.nextStep = "任务需求、权限或运行配置已变化。请核对新边界后恢复跟进。";
             continue;
           }
-          if (["needs_permission", "needs_input", "context_review", "delivery_review"].includes(task.status)) {
+          if (["needs_permission", "needs_input", "context_review"].includes(task.status)
+            || (task.status === "delivery_review" && !r.repairTasks)) {
             if (awaitingAction) {
               awaitingAction.status = "uncertain";
               awaitingAction.result = "任务已到人工边界，旧自动动作失效；等待核对回执。";
@@ -384,7 +387,13 @@ export class BoardSupervisor {
             continue;
           if (picked || busy || Object.values(s.managerFollowups).some((other) => other.repoId === repoId && other.state === "active" && other.tasks.some((x) => x.action && ["prepared", "dispatched"].includes(x.action.status))))
             continue;
-          const kind = task.status === "ready_to_run" && task.startMode !== "scheduled" && r.startTasks && activeCount < (s.repos[repoId]?.managerSupervisorMaxConcurrent ?? 1) ? "start" : task.status === "needs_attention" && r.repairTasks ? "attention" : null;
+          const kind = task.status === "ready_to_run" && task.startMode !== "scheduled" && r.startTasks && activeCount < (s.repos[repoId]?.managerSupervisorMaxConcurrent ?? 1)
+            ? "start"
+            : task.status === "needs_attention" && r.repairTasks
+              ? "attention"
+              : task.status === "delivery_review" && r.repairTasks
+                ? "delivery"
+                : null;
           if (!kind) {
             t.state = task.status === "needs_attention" ? "needs_human" : "waiting";
             t.lastRevision = rev;
@@ -403,7 +412,11 @@ export class BoardSupervisor {
           t.state = "acting";
           t.lastRevision = rev;
           t.nextCheckAt = new Date(Math.min(now + CHECK_MS, Date.parse(t.expiresAt))).toISOString();
-          t.nextStep = kind === "start" ? "检查并启动已授权任务" : "检查失败证据，最多发送一次有界修正";
+          t.nextStep = kind === "start"
+            ? "检查并启动已授权任务"
+            : kind === "delivery"
+              ? "检查交付是否满足托付目标，未达标时通知负责人继续处理"
+              : "检查失败证据，最多发送一次有界修正";
           t.action = { ...policy, status: "prepared", runId: null, result: "动作已持久预留，等待派发。" };
           picked = { r: structuredClone(r), policy, task: structuredClone(task) };
         }
@@ -432,7 +445,7 @@ export class BoardSupervisor {
   private async dispatch(repoId: string, r: ManagerFollowup, policy: FollowupPolicy, task: TaskRecord): Promise<void> {
     try {
       const run = await this.runner.sendSupervisorDesk({ repoId, actionClass: policy.kind, targetRunId: r.targetRunId, policy,
-        message: ["[Manager Follow-up]", `Goal: ${r.goal}`, `Constraints: ${r.constraints}`, `Stop: ${r.stopCondition}`, `Human instruction: ${r.source.text}`, ...(r.latestInstruction ? [`Latest human boundary: ${r.latestInstruction.text}`] : []), `Target: ${task.id} (${task.title}). Action: ${policy.kind}.`, "Recheck this task. Only take the named authorized action, then stop. Never accept delivery, verify Context, change permissions/models/accounts, create sessions, or inspect another task.", policy.kind === "start" ? "Use inspect_task then start_task if still authorized." : "Read the task evidence. If a clear correction is authorized, send one message_task_owner to the existing idle session; otherwise explain the decision needed."].join("\n") });
+        message: ["[Manager Follow-up]", `Goal: ${r.goal}`, `Constraints: ${r.constraints}`, `Stop: ${r.stopCondition}`, `Human instruction: ${r.source.text}`, ...(r.latestInstruction ? [`Latest human boundary: ${r.latestInstruction.text}`] : []), `Target: ${task.id} (${task.title}). Action: ${policy.kind}.`, "Recheck this task. Only take the named authorized action, then stop. Never accept delivery, verify Context, change permissions/models/accounts, create sessions, or inspect another task.", policy.kind === "start" ? "Use inspect_task then start_task if still authorized." : policy.kind === "delivery" ? "Read the task status and transcript against the Goal and Stop condition. If required work (such as opening a PR, fixing CI, or addressing review comments) is still incomplete and authorized, send one message_task_owner to the existing idle session to continue; otherwise explain why it is ready for human delivery acceptance or needs a human decision (never call accept_task)." : "Read the task evidence. If a clear correction is authorized, send one message_task_owner to the existing idle session; otherwise explain the decision needed."].join("\n") });
       await this.store.update((s) => {
         const t = s.managerFollowups[r.id]?.tasks.find((t) => t.taskId === task.id);
         if (t?.action?.actionId === policy.actionId) {
