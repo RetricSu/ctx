@@ -1795,6 +1795,8 @@ export interface ManagerDeskSendInput {
   runtimeTarget?: RuntimeTarget;
   /** Continue a specific desk conversation (run id) instead of the live one; a fresh run is created when omitted. */
   runId?: string;
+  /** Release any idle live desk session and start a fresh Manager run with the current roster profile. */
+  newSession?: boolean;
   /** Send an already queued desk follow-up as an interruption of the active turn. */
   messageId?: string;
   interrupt?: boolean;

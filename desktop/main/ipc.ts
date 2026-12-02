@@ -1738,6 +1738,9 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
   const discard = input.discard === true;
   if (input.discard !== undefined && typeof input.discard !== "boolean") throw new Error("discard must be a boolean.");
   const runId = input.runId === undefined ? null : (assertString(input.runId, "runId"), input.runId);
+  const newSession = input.newSession === true;
+  if (input.newSession !== undefined && typeof input.newSession !== "boolean") throw new Error("newSession must be a boolean.");
+  if (newSession && runId) throw new Error("newSession cannot be combined with runId.");
   if (interrupt && discard) throw new Error("A follow-up cannot be both interrupted and discarded.");
   if (!input.message.trim() && attachments.length === 0 && !((interrupt || discard) && messageId)) {
     throw new Error("A follow-up message or image attachment is required.");
@@ -1749,6 +1752,7 @@ function assertManagerDeskSendInput(value: unknown): ManagerDeskSendInput {
     ...(attachments.length ? { attachments } : {}),
     ...(input.runtimeTarget !== undefined ? { runtimeTarget: assertRuntimeTarget(input.runtimeTarget) } : {}),
     ...(runId ? { runId } : {}),
+    ...(newSession ? { newSession: true } : {}),
     ...(messageId ? { messageId } : {}),
     ...(interrupt ? { interrupt: true } : {}),
     ...(discard ? { discard: true } : {}),

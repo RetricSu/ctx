@@ -298,6 +298,7 @@ export function App(): ReactElement {
   const [floorNowMs, setFloorNowMs] = useState(() => Date.now());
   const [floorRuns, setFloorRuns] = useState<FloorRun[]>([]);
   const [deskRuns, setDeskRuns] = useState<AgentRun[]>([]);
+  const [deskNewSessionArmed, setDeskNewSessionArmed] = useState(false);
   const [projectContext, setProjectContext] = useState<ProjectContextSnapshot | null>(null);
   const [contextLoading, setContextLoading] = useState(false);
   const [composerValue, setComposerValue] = useState("");
@@ -662,8 +663,11 @@ export function App(): ReactElement {
     : [], [deskId, taskTimeline]);
   const floorDeskTimelineLength = floorOpen ? deskTimeline.length : 0;
   const floorDeskTimelineTail = floorOpen ? deskTimeline.at(-1) ?? null : null;
-  // Every instruction continues the same project assistant.
-  const deskTargetRunId = deskRuns.at(-1)?.id ?? null;
+  useEffect(() => {
+    setDeskNewSessionArmed(false);
+  }, [activeRepoId]);
+  // Every instruction continues the same project assistant unless a fresh session is armed.
+  const deskTargetRunId = deskNewSessionArmed ? null : (deskRuns.at(-1)?.id ?? null);
   const deskConversationRuntimeId = deskTargetRunId
     ? deskRuns.find((run) => run.id === deskTargetRunId)?.runtimeTarget.runtimeId
     : undefined;
@@ -686,7 +690,10 @@ export function App(): ReactElement {
   const deskRepliedQuestionIds = useMemo(() => new Set(deskTimeline.flatMap((item) => (
     item.kind === "run" && item.event.kind === "question-replied" ? [item.event.requestId] : []
   ))), [deskTimeline]);
-  const deskExchange = useMemo(() => latestDeskExchange(deskTimeline, deskRuns), [deskTimeline, deskRuns]);
+  const deskExchange = useMemo(
+    () => (deskNewSessionArmed ? null : latestDeskExchange(deskTimeline, deskRuns)),
+    [deskNewSessionArmed, deskTimeline, deskRuns],
+  );
   // "Manager is working" only while a turn is in flight or a desk message is
   // being sent — an idle live desk is waiting for the next message, not working.
   const deskWorking = Boolean(deskLiveRun && isAgentRunInProgress(deskLiveRun.status))
@@ -1868,9 +1875,10 @@ export function App(): ReactElement {
         repoId: activeRepoId,
         message: text,
         runtimeTarget: effectiveRuntimeTarget,
-        ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
+        ...(deskNewSessionArmed ? { newSession: true } : deskTargetRunId ? { runId: deskTargetRunId } : {}),
         ...(attachments.length ? { attachments } : {}),
       });
+      setDeskNewSessionArmed(false);
       setDeskRuns((current) => upsertAgentRun(current, run));
       // The real event stream owns the message from here: drop the optimistic
       // copy so it cannot resurface as a stale local message later.
@@ -1886,7 +1894,7 @@ export function App(): ReactElement {
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
+  }, [activeRepoId, beginTaskAction, composerFileAttachments, composerImageAttachments, composerValue, deskNewSessionArmed, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
   const managerRepoRef = useRef(activeRepoId);
   managerRepoRef.current = activeRepoId;
@@ -1901,16 +1909,17 @@ export function App(): ReactElement {
         message,
         entrustment,
         runtimeTarget: effectiveRuntimeTarget,
-        ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
+        ...(deskNewSessionArmed ? { newSession: true } : deskTargetRunId ? { runId: deskTargetRunId } : {}),
       });
       if (managerRepoRef.current === activeRepoId) {
+        setDeskNewSessionArmed(false);
         setDeskRuns((current) => upsertAgentRun(current, run));
       }
       return run.id;
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
+  }, [activeRepoId, beginTaskAction, deskNewSessionArmed, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
   const sendDeskVoiceMessage = useCallback(async (text: string): Promise<string> => {
     const api = window.ctxDesktop;
@@ -1922,16 +1931,17 @@ export function App(): ReactElement {
         repoId: activeRepoId,
         message: managerVoiceMessage(text),
         runtimeTarget: effectiveRuntimeTarget,
-        ...(deskTargetRunId ? { runId: deskTargetRunId } : {}),
+        ...(deskNewSessionArmed ? { newSession: true } : deskTargetRunId ? { runId: deskTargetRunId } : {}),
       });
       if (managerRepoRef.current === activeRepoId) {
+        setDeskNewSessionArmed(false);
         setDeskRuns((current) => upsertAgentRun(current, run));
       }
       return run.id;
     } finally {
       endTaskAction(taskId, "desk-send");
     }
-  }, [activeRepoId, beginTaskAction, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
+  }, [activeRepoId, beginTaskAction, deskNewSessionArmed, deskTargetRunId, effectiveRuntimeTarget, endTaskAction]);
 
   const stopDesk = useCallback(async () => {
     const api = window.ctxDesktop;
@@ -3947,6 +3957,8 @@ export function App(): ReactElement {
               onQuoteMessage={quoteMessage}
               onOpenAgentDetails={openAgentDetails}
               onAbortToolCall={abortToolCall}
+              newSessionArmed={deskNewSessionArmed}
+              onNewSession={() => setDeskNewSessionArmed(true)}
               exchange={deskExchange}
               working={deskWorking}
               value={composerValue}

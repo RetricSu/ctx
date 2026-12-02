@@ -923,7 +923,7 @@ test("the floor keeps Manager sessions and composer preferences scoped to the pr
   assert.match(appSource, /const deskLiveRun = useMemo\(\(\) => \{[\s\S]*?liveSessions\.find\(\([\s\S]*?deskRuns\.find\(\([\s\S]*?\}, \[deskId, deskRuns, liveSessions\]\);/);
   assert.match(appSource, /const deskWorking = Boolean\(deskLiveRun && isAgentRunInProgress\(deskLiveRun\.status\)\)\s*\|\| taskBusyAction\(taskBusyActions, deskId\) === "desk-send"/);
   // Instructions continue the latest project assistant run.
-  assert.match(appSource, /const deskTargetRunId = deskRuns\.at\(-1\)\?\.id \?\? null/);
+  assert.match(appSource, /const deskTargetRunId = deskNewSessionArmed \? null : \(deskRuns\.at\(-1\)\?\.id \?\? null\)/);
   assert.match(appSource, /floorOpen \? deskTimeline\.length : 0/);
   // Floor writes desk prefs, not project composer prefs.
   assert.match(appSource, /persistProjectDeskPrefs\(activeRepoId, \{ runtimeOverride: true, runtimeTarget: target \}\)/);

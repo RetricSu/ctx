@@ -97,6 +97,8 @@ interface DeskComposerProps {
   supervisorMode?: ManagerSupervisorMode | undefined;
   supervisorTargetRunId?: string | null | undefined;
   onToggleSupervisor?: ((targetRunId?: string | null) => void) | undefined;
+  newSessionArmed?: boolean;
+  onNewSession?: (() => void) | undefined;
   // Assistant overview
   exchange: DeskExchangeSummary | null;
   working: boolean;
@@ -244,7 +246,9 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                   ? "Stopped · ready to continue"
                   : props.exchange?.failed
                     ? "Needs attention"
-                    : followupAttention ? `${followupAttention} 项跟进需要你处理` : "Ready when you are";
+                    : props.newSessionArmed
+                      ? "New session ready"
+                      : followupAttention ? `${followupAttention} 项跟进需要你处理` : "Ready when you are";
   const tone =
     recording || voiceBusy || props.working
       ? "is-live"
@@ -477,6 +481,20 @@ export function DeskComposer(props: DeskComposerProps): ReactElement {
                   }
                   onChange={props.onRuntimeTargetChange}
                 />
+                {props.onNewSession ? (
+                  <button
+                    className="menu-item"
+                    type="button"
+                    disabled={props.working || voiceConversation || props.newSessionArmed || props.runs.length === 0}
+                    onClick={() => {
+                      props.onNewSession?.();
+                      if (settingsRef.current) settingsRef.current.open = false;
+                    }}
+                  >
+                    <MessageSquarePlus size={14} />
+                    New session
+                  </button>
+                ) : null}
                 {props.onToggleSupervisor ? (
                   <button
                     className="menu-item"
