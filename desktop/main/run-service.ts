@@ -1180,10 +1180,9 @@ export class TaskRunService {
   ): Promise<void> {
     const deskId = deskTaskId(task.repoId);
     const liveDesk = this.liveMain(deskId);
-    const deskRuns = liveDesk ? [] : await this.workflowService.listTaskAgentRuns(deskId);
-    const targetRunId = liveDesk?.runId ?? deskRuns.at(-1)?.id;
     const trimmed = message.trim();
-    const deskMessage = invitedBy === null
+    const isAgentMention = invitedBy !== null;
+    const deskMessage = !isAgentMention
       ? [
           "[Task @Manager from user]",
           `Task: ${task.id} (${task.title})`,
@@ -1202,8 +1201,9 @@ export class TaskRunService {
     await this.sendManagerDesk({
       repoId: task.repoId,
       message: deskMessage,
-      ...(targetRunId ? { runId: targetRunId } : {}),
-      ...(runtimeOverride ? { runtimeTarget: runtimeOverride } : {}),
+      ...(liveDesk ? { runId: liveDesk.runId } : {}),
+      ...(isAgentMention ? { source: "direct-mention" as const } : {}),
+      ...(!isAgentMention && runtimeOverride ? { runtimeTarget: runtimeOverride } : {}),
     });
   }
 
@@ -1433,7 +1433,7 @@ export class TaskRunService {
       try {
         if (mention.agentId === MANAGER_AGENT_ID && !isDeskTaskId(active.taskId)) {
           const task = await this.projectService.getTask(active.taskId);
-          await this.routeMentionToManagerDesk(task, text.trim().slice(0, 4000), ownerName, mention.runtimeOverride ?? null);
+          await this.routeMentionToManagerDesk(task, text.trim().slice(0, 4000), ownerName, null);
           await this.recordAndEmit(active, {
             taskId: active.taskId,
             kind: "status",
@@ -2339,14 +2339,14 @@ export class TaskRunService {
       throw new Error("The queued follow-up could not be discarded.");
     }
     if (!message && attachments.length === 0) throw new Error("A follow-up message or image attachment is required.");
-    if (input.source !== "manager-supervisor") {
+    const isHumanDeskMessage = !input.source || input.source === "followup";
+    if (isHumanDeskMessage) {
       const current = this.liveMain(deskId);
       if (current) current.currentHumanMessage = undefined;
       // A form submission can only create a new arrangement. Free-form messages
       // can revise any existing instruction and still suspend the whole project.
       if (!input.entrustment) await this.supervisor.suspend(repoId);
-    }
-    else {
+    } else if (input.source === "manager-supervisor") {
       if (!input.followupPolicy || !input.runId) throw new Error("A persisted follow-up and bound Manager session are required.");
       await this.supervisor.assertAuthorized(input.followupPolicy, input.followupPolicy.taskId, "inspect_task");
     }
@@ -4946,6 +4946,29 @@ ${message}`;
   }
 
   private async authorizeToolCall(active: ActiveRun, toolName: string, args: unknown): Promise<{ allowed: boolean; reason?: string }> {
+    if (isDeskTaskId(active.taskId) && active.currentTurnSource === "direct-mention") {
+      const AGENT_MENTION_DESK_TOOLS = [
+        "inspect_task",
+        "read_task_transcript",
+        "inspect_floor",
+        "list_tasks",
+        "list_context",
+        "list_candidates",
+        "list_agents",
+        "list_squads",
+        "inspect_agent",
+        "list_manager_followups",
+        "message_task_owner",
+        "mention_task_agent",
+      ];
+      if (!AGENT_MENTION_DESK_TOOLS.includes(toolName)) {
+        return {
+          allowed: false,
+          reason: `Tool "${toolName}" requires an explicit human instruction and cannot be invoked from an Agent @Manager mention.`,
+        };
+      }
+      return { allowed: true };
+    }
     if (isDeskTaskId(active.taskId) && !active.currentHumanMessage && !active.currentFollowupPolicy) return { allowed: false, reason: "The Manager turn has ended; wait for a new human message or authorized follow-up." };
     const scope = active.currentHumanMessage?.entrustment;
     if (scope) {

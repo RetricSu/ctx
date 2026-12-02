@@ -1006,7 +1006,7 @@ test("task-level user @Manager routes to the project Manager Desk instead of a d
   assert.match(manager.prompts[0]!.prompt, new RegExp(task.id));
   assert.match(manager.prompts[0]!.prompt, /Please review and accept this delivery\./);
 
-  // A second @Manager reuses the existing Manager Desk conversation.
+  // A second @Manager reuses the existing live Manager Desk conversation.
   manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
   await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
   await runService.sendFollowup({
@@ -1017,6 +1017,17 @@ test("task-level user @Manager routes to the project Manager Desk instead of a d
   assert.equal((await runService.listTaskAgentRuns(deskId)).length, 1);
   assert.equal(manager.prompts.length, 2);
   assert.match(manager.prompts[1]!.prompt, /Also check the tests\./);
+
+  // After stopping the Desk, @Manager starts a fresh Desk run instead of reviving the stopped one.
+  manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
+  await waitFor(async () => (await runService.listTaskAgentRuns(deskId)).at(-1)?.status === "idle");
+  await runService.stopManagerDesk(preflight.repoId);
+  await runService.sendFollowup({
+    taskId: task.id,
+    message: "Fresh review after stop.",
+    mentions: [{ agentId: MANAGER_AGENT_ID, name: "Manager" }],
+  });
+  assert.equal((await runService.listTaskAgentRuns(deskId)).length, 2);
   await runService.shutdown();
 });
 
@@ -1048,6 +1059,16 @@ test("task-level agent reply @Manager notifies the project Manager Desk with non
   assert.match(manager.prompts[0]!.prompt, /\[Task @Manager from agent /);
   assert.match(manager.prompts[0]!.prompt, new RegExp(task.id));
   assert.match(manager.prompts[0]!.prompt, /Do not call accept_task without explicit human approval/);
+
+  // Tool authorization must allow inspection but reject human-only acceptance.
+  const managerTools = manager.starts[0]?.toolSession;
+  assert.ok(managerTools);
+  const inspected = await managerTools.invoke("inspect_task", { taskId: task.id });
+  assert.match(inspected, new RegExp(task.id));
+  await assert.rejects(
+    managerTools.invoke("accept_task", { taskId: task.id }),
+    /requires an explicit human instruction/,
+  );
   await runService.shutdown();
 });
 
