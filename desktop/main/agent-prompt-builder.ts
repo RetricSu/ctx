@@ -75,7 +75,7 @@ export class AgentPromptBuilder {
       ] : []),
       ...(!input.lane || input.lane === "main" ? [
         "",
-        "To bring another Agent into a direct conversation from your reply, @-mention them by name (e.g. @Builder). You can optionally override their runtime as @Name:runtimeId, @Name:runtimeId/modelId, or @Name:runtimeId/providerId/modelId (e.g. @Builder:pi/openai/gpt-5).",
+        "To bring another Agent into a direct conversation from your reply, @-mention them by name (e.g. @Builder). You can optionally override their runtime as @Name:runtimeId, @Name:runtimeId/modelId, or @Name:runtimeId/providerId/modelId (e.g. @Builder:pi/openai/gpt-5). Mentioning @Manager notifies the project's Manager Desk about this task (for review or escalation) instead of opening a local read-only chat.",
       ] : []),
       ...(input.lane === "member" ? [
         "",

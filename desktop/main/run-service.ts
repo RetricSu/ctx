@@ -1107,6 +1107,16 @@ export class TaskRunService {
     const inventory = await this.runtimeFactory.inspectAll();
     for (const mention of resolved) {
       const agent = roster.find((candidate) => candidate.id === mention.agentId)!;
+      if (agent.id === MANAGER_AGENT_ID) {
+        if (mention.runtimeOverride) {
+          const liveDesk = this.liveMain(deskTaskId(task.repoId));
+          const resolvedTarget = resolveInventoryRuntimeTarget(mention.runtimeOverride, inventory);
+          if (liveDesk && !this.canReuseConversation(liveDesk.target, resolvedTarget) && !liveDesk.sessionIdle) {
+            throw new Error("Wait for the Manager to finish this turn before switching runtimes.");
+          }
+        }
+        continue;
+      }
       const runtimeOverride = mention.runtimeOverride ?? agent.runtimeDefaults;
       const prepared = await this.agentService.prepareAgentRun({ taskId, agentId: agent.id, inventory, ...(runtimeOverride ? { runtimeOverride } : {}) });
       const live = this.liveDirects(taskId).find((active) => active.agentId === agent.id);
@@ -1144,8 +1154,57 @@ export class TaskRunService {
       occurredAt: record.createdAt,
     });
     for (const mention of resolved) {
+      if (mention.agentId === MANAGER_AGENT_ID) {
+        await this.routeMentionToManagerDesk(task, message, null, mention.runtimeOverride ?? null);
+        const activeMain = this.liveMain(taskId);
+        if (activeMain) {
+          await this.recordAndEmit(activeMain, {
+            taskId,
+            kind: "status",
+            status: task.status,
+            message: "Notified Manager Desk.",
+          }).catch(() => undefined);
+        }
+        continue;
+      }
       await this.mentionDirectRun(taskId, mention, message, null);
     }
+  }
+
+  /** Route a task-level @Manager mention to the project's Manager Desk. */
+  private async routeMentionToManagerDesk(
+    task: TaskRecord,
+    message: string,
+    invitedBy: string | null,
+    runtimeOverride?: RuntimeTarget | null,
+  ): Promise<void> {
+    const deskId = deskTaskId(task.repoId);
+    const liveDesk = this.liveMain(deskId);
+    const deskRuns = liveDesk ? [] : await this.workflowService.listTaskAgentRuns(deskId);
+    const targetRunId = liveDesk?.runId ?? deskRuns.at(-1)?.id;
+    const trimmed = message.trim();
+    const deskMessage = invitedBy === null
+      ? [
+          "[Task @Manager from user]",
+          `Task: ${task.id} (${task.title})`,
+          `Status: ${task.status}`,
+          "",
+          trimmed,
+        ].join("\n")
+      : [
+          `[Task @Manager from agent ${invitedBy}]`,
+          `Task: ${task.id} (${task.title})`,
+          `Status: ${task.status}`,
+          "Note: This mention came from the task's Agent, not a human acceptance order. Inspect the task and report to the user (or use message_task_owner to request fixes). Do not call accept_task without explicit human approval.",
+          "",
+          trimmed,
+        ].join("\n");
+    await this.sendManagerDesk({
+      repoId: task.repoId,
+      message: deskMessage,
+      ...(targetRunId ? { runId: targetRunId } : {}),
+      ...(runtimeOverride ? { runtimeTarget: runtimeOverride } : {}),
+    });
   }
 
   /** Start or resume the single direct run between this Agent and the task. */
@@ -1372,6 +1431,17 @@ export class TaskRunService {
         continue;
       }
       try {
+        if (mention.agentId === MANAGER_AGENT_ID && !isDeskTaskId(active.taskId)) {
+          const task = await this.projectService.getTask(active.taskId);
+          await this.routeMentionToManagerDesk(task, text.trim().slice(0, 4000), ownerName, mention.runtimeOverride ?? null);
+          await this.recordAndEmit(active, {
+            taskId: active.taskId,
+            kind: "status",
+            status: "running",
+            message: "Notified Manager Desk.",
+          }).catch(() => undefined);
+          continue;
+        }
         await this.mentionDirectRun(active.taskId, mention, text.trim().slice(0, 4000), ownerName);
       } catch (error) {
         await this.recordAndEmit(active, {
