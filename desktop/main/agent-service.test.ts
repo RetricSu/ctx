@@ -118,8 +118,8 @@ test("prepareDeskRun always uses Manager on the repo root without a TaskRecord",
   assert.equal(prepared.snapshot.agentId, MANAGER_AGENT_ID);
   assert.equal(prepared.cwd, "/tmp/repo-desk");
   assert.equal(prepared.baseHead, "abc");
-  assert.equal(prepared.effectiveAccessMode, "auto");
-  assert.equal(prepared.snapshot.workspaceMode, "read_only");
+  assert.equal(prepared.effectiveAccessMode, "full");
+  assert.equal(prepared.snapshot.workspaceMode, "read_write");
   assert.equal((await store.read()).tasks["desk:repo_desk"], undefined);
 });
 

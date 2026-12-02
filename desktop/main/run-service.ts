@@ -3081,7 +3081,7 @@ export class TaskRunService {
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
-      workspaceMode: "read_only",
+      workspaceMode: run.agent.workspaceMode,
       pendingSquadAssignmentIds: [],
       reconnect: null,
       lastReconnectKey: null,
@@ -3096,7 +3096,7 @@ export class TaskRunService {
       await service.start({
         cwd: prepared.cwd,
         accessMode: run.effectiveAccessMode,
-        workspaceMode: "read_only",
+        workspaceMode: run.agent.workspaceMode,
         target: run.runtimeTarget,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });
@@ -3195,7 +3195,7 @@ export class TaskRunService {
       handoffSummary: null,
       suppressTextCapture: false,
       toolSession: null,
-      workspaceMode: "read_only",
+      workspaceMode: run.agent.workspaceMode,
       pendingSquadAssignmentIds: [],
       reconnect: null,
       lastReconnectKey: null,
@@ -3208,7 +3208,7 @@ export class TaskRunService {
       await service.start({
         cwd: await this.workspaceRootFor(deskId),
         accessMode: run.effectiveAccessMode,
-        workspaceMode: "read_only",
+        workspaceMode: run.agent.workspaceMode,
         target,
         ...(active.toolSession ? { toolSession: active.toolSession } : {}),
       });

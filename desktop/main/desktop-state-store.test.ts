@@ -163,8 +163,8 @@ test("DesktopStateStore migrates schema v1 to v7 once without losing records", a
   assert.equal((first.repos.repo_one as unknown as { custom: string }).custom, "preserved");
   assert.equal(Object.keys(first.agents).length, 5);
   assert.equal(first.agents[MANAGER_AGENT_ID]?.name, "Manager");
-  assert.equal(first.agents[MANAGER_AGENT_ID]?.workspaceMode, "read_only");
-  assert.equal(first.agents[MANAGER_AGENT_ID]?.accessCeiling, "auto");
+  assert.equal(first.agents[MANAGER_AGENT_ID]?.workspaceMode, "read_write");
+  assert.equal(first.agents[MANAGER_AGENT_ID]?.accessCeiling, "full");
   assert.equal(first.preferences.defaultAgentId, GENERALIST_AGENT_ID);
   assert.deepEqual(second.agents, first.agents);
   assert.equal(persisted.schemaVersion, 9);
@@ -225,8 +225,8 @@ test("DesktopStateStore adds a missing Manager without overwriting a custom one 
   writeFileSync(statePath, `${JSON.stringify(missing)}\n`);
   const restored = await new DesktopStateStore({ stateRoot, now: () => new Date(NOW) }).read();
   assert.equal(restored.agents[MANAGER_AGENT_ID]?.name, "Manager");
-  assert.equal(restored.agents[MANAGER_AGENT_ID]?.workspaceMode, "read_only");
-  assert.equal(restored.agents[MANAGER_AGENT_ID]?.accessCeiling, "auto");
+  assert.equal(restored.agents[MANAGER_AGENT_ID]?.workspaceMode, "read_write");
+  assert.equal(restored.agents[MANAGER_AGENT_ID]?.accessCeiling, "full");
   assert.equal(restored.preferences.defaultAgentId, GENERALIST_AGENT_ID);
   assert.deepEqual(restored.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
 
