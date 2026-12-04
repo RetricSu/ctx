@@ -59,16 +59,16 @@ BoardSupervisor 的 reconcile、single-flight、actionId 预留、回执对账�
 
 数据基础已存在：每 run 实际 token（`run-conversation.ts` 解析 `totalTokens`）、provider 窗口（`UsageWindow.usedPercent / resetsAt / windowDurationMinutes`）、可信度（`confidence: reported | estimated | unavailable`）。
 
-**成本账本**：每个自动动作落盘时记录实际 token，滚动平均得出各类动作成本（Manager 回合 / construction run 按项目与 Agent 分桶）。这是"学会调节"的全部含义——滚动统计，不是模型智能。
+**成本账本**：不采集逐 run 原始 token（各 runtime 会话文件口径不一、配额窗口本身以百分比计），而是直接以 provider 窗口百分比的观测增量归因：每次观测比较 usedPercent 变化与期间派发的动作数，滚动平均得出"每个动作大约多少个百分点"。这是"学会调节"的全部含义——滚动统计，不是模型智能。
 
-**配速**：派发任何动作前，预估成本（滚动均值），对目标 provider 窗口计算可持续速率 = 剩余量 / 距 resetsAt 时间。注意 construction run 才是消耗大头（一次启动可能数十万 token，Manager 回合仅数千），闸门必须卡在**动作派发**上，不只是检查频率。
+**配速**：派发任何动作前，预估成本（滚动均值，无数据时按 1 个百分点保守估计），对目标 provider 窗口计算配速线 = 基线 + (上限 − 基线) × 窗口经过比例（起步至少留一个动作余量）。注意 construction run 才是消耗大头（一次启动可能数十万 token，Manager 回合仅数千），闸门必须卡在**动作派发**上，不只是检查频率。
 
 **三档**：
 
 | 档位 | 条件 | 行为 |
 | --- | --- | --- |
 | 正常 | 预估成本在配速内 | 15 分钟基准检查间隔，正常派发 |
-| 节流 | 按当前速率将在 reset 前耗尽 | 检查间隔指数拉长（15→30→60 分钟封顶）；先砍贵的：暂停 start/createTasks，保留便宜的验收与观察回合；转 digest-only |
+| 节流 | 按当前速率将在 reset 前耗尽 | 检查间隔拉长到 60 分钟；先砍贵的：暂停 start 与修正派发（create_task 已被强制 autostart=false，建任务本身不产生运行，不另禁）；验收等便宜回合保留；转 digest-only |
 | 停摆 | 窗口剩余低于硬底线（默认 10%）或内侧预算耗尽 | 零自动动作，纯观察与记录，显示"额度保护中 · {resetsAt} 重置后恢复" |
 
 窗口重置（resetsAt 经过或 usedPercent 回落）自动回补恢复正常档。`budgetShare` 是账户级 usedPercent 之内更内侧的一层：托管永远给用户手动使用留余量。
@@ -85,13 +85,13 @@ BoardSupervisor 的 reconcile、single-flight、actionId 预留、回执对账�
 
 ## 8. 自动验收（opt-in）
 
-- `autoAccept` 开关开启时，托付内任务进入 delivery_review 且**项目验收 check 通过、无 blocking Context** → Manager 可直接 `accept_task`，来源标记为托管动作，进 digest（"已自动验收 X，check 通过"）。
+- `autoAccept` 开关开启时，托付内任务进入 delivery_review 且**项目验收 check 通过、无 blocking Context** → Manager 可直接 `accept_task`，来源标记为托管动作，记录进逐任务时间线（"已自动验收，check 通过"）。仅开 autoAccept 未开 repair 时，交付回合不能 message_task_owner——每个开关只扩自己的权。
 - 不可协商的硬门禁：check 不可用或失败**永远**不自动验收（等于没有验收）；blocking Context 照旧拒绝。这两条无开关。
 - `accept_task` 现有确定性门禁（不可 skipCheck、fingerprint、Context blocker）原样保留；本设计只新增来源授权。
 
 ## 9. Digest 与心跳
 
-- **攒批不敲门**：交付待审、权限请求、停滞上报、自动验收记录、新建任务记录都进"等你处理"digest，用户打开面板批量处理；托管期间不主动打断，除非整个队列被堵死且只有人能解。
+- **攒批不敲门**：交付待审、权限请求、停滞上报、新建任务记录都进"等你处理"digest，用户打开面板批量处理；托管期间不主动打断，除非整个队列被堵死且只有人能解。自动验收记录保留在逐任务时间线（"已自动验收（项目检查通过）"+ 回执），不进 digest——digest 只聚合待人工事项。
 - **心跳行**：面板常驻一行——"值守中/节流中/停摆 · 下次检查 {time} · 窗口 {resetsAt} 重置 · 今日托管消耗 ~N tokens（预算 X%）· M 件等你"。loop 可感知但不打扰。
 - sleep 时长成为节流器算出的自适应变量，不再是写死的 15 分钟。
 

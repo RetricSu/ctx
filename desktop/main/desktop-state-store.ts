@@ -255,7 +255,8 @@ export class DesktopStateStore {
           if (repoId) repoIds.add(repoId);
         }
       }
-      const followupsChanged = !isDeepStrictEqual(before?.managerFollowups, persisted.managerFollowups);
+      const followupsChanged = !isDeepStrictEqual(before?.managerFollowups, persisted.managerFollowups)
+        || !isDeepStrictEqual(before?.entrustmentGovernor, persisted.entrustmentGovernor);
       if (repoIds.size || followupsChanged) queueMicrotask(() => {
         for (const listener of this.changeListeners) listener([...repoIds], followupsChanged);
       });

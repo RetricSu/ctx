@@ -371,3 +371,26 @@ test("a newer Desktop pause revokes the old human turn's ability to resume or re
     assert.equal((await x.runs.listManagerFollowups())[0]!.state,"cancelled");
   }finally{await x.runs.shutdown();}
 });
+test("a triage turn with createTasks queues tasks without starting runs or schedules", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.tools.invoke("create_manager_followup", { goal: "盯住整个项目", taskIds: "", constraints: "权限找我", stopCondition: "需要决定时停下", startTasks: true, repairTasks: false, createTasks: true });
+    x.idle();
+    // The standing entrustment dispatches a triage turn for the uncovered tasks.
+    await waitFor(() => x.manager.prompts.length === 2);
+    assert.match(x.manager.prompts[1]!.prompt, /Manager Triage/);
+    const before = x.services.length;
+    const output = await x.tools.invoke("create_task", { title: "spawned-by-triage", autostart: true });
+    assert.match(String(output), /without starting|does not change this task/i);
+    const spawned = (await x.project.listTasks()).find((t) => t.title === "spawned-by-triage")!;
+    // autostart was forced off: the dispatcher owns starts, with metering.
+    assert.equal(spawned.status, "ready_to_run");
+    assert.equal(x.services.length, before);
+    await assert.rejects(x.tools.invoke("create_task", { title: "scheduled", startMode: "scheduled", scheduledAt: new Date(Date.now() + 60000).toISOString() }), /cannot schedule/);
+    // Starting it directly is outside the triage allowlist.
+    await assert.rejects(x.tools.invoke("start_task", { taskId: spawned.id }));
+  }
+  finally {
+    await x.runs.shutdown();
+  }
+});

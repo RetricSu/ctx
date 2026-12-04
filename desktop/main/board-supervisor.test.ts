@@ -587,3 +587,57 @@ test("governor throttling blocks expensive starts but keeps cheap turns; paused 
     p.supervisor.stop();
   }
 });
+test("partial triage success backs off instead of looping; fresh tasks still re-triage promptly", async () => {
+  const x = await setup();
+  try {
+    await x.create("", { startTasks: false, repairTasks: false });
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    // Classify only A; B is neither added nor declined.
+    await x.supervisor.triageUpdate(x.calls[0]!, { id: (await x.supervisor.list())[0]!.id, operation: "update", addTaskIds: "a" });
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    assert.equal((await x.supervisor.list())[0]!.needsTriage, true);
+    // After the backoff the remaining task is re-triaged.
+    x.advance(61 * 60_000);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 2);
+    assert.equal(x.calls[1]!.kind, "triage");
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("actions on runtimes with no known usage provider are metered under the unknown key", async () => {
+  const x = await setup([task("a")]);
+  try {
+    await x.create();
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    const governors = await x.supervisor.governorStates("repo");
+    assert.equal(governors.unknown?.dayActions, 1);
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("a late receipt cannot resurrect an action invalidated by pause", async () => {
+  const x = await setup();
+  try {
+    const r = await x.create();
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    const policy = x.calls[0]!;
+    await x.supervisor.update({ id: r.id, operation: "pause" });
+    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.action!.status, "uncertain");
+    await x.supervisor.result(policy, "late receipt after pause");
+    const entry = (await x.supervisor.list())[0]!.tasks[0]!;
+    assert.equal(entry.action!.status, "uncertain");
+    assert.notEqual(entry.lastAction, "late receipt after pause");
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});

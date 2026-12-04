@@ -394,8 +394,10 @@ export class TaskRunService {
           if (!provider) return null;
           const limiting = provider.windows.filter((w) => w.usedPercent !== null).reduce<(typeof provider.windows)[number] | null>((current, candidate) =>
             !current || (candidate.usedPercent ?? -1) > (current.usedPercent ?? -1) ? candidate : current, null);
-          if (!limiting) return { usedPercent: null, resetsAt: null, windowDurationMinutes: null, confidence: provider.confidence };
-          return { usedPercent: limiting.usedPercent, resetsAt: limiting.resetsAt, windowDurationMinutes: limiting.windowDurationMinutes, confidence: provider.confidence };
+          if (!limiting) return { usedPercent: null, resetsAt: null, windowDurationMinutes: null, confidence: provider.stale ? "unavailable" : provider.confidence };
+          // A stale snapshot must not pace entrustments as if it were fresh
+          // quota evidence; degrade it to the conservative count fallback.
+          return { usedPercent: limiting.usedPercent, resetsAt: limiting.resetsAt, windowDurationMinutes: limiting.windowDurationMinutes, confidence: provider.stale ? "unavailable" : provider.confidence };
         },
         lastTaskActivity: async (taskId) => {
           const main = (await this.workflowService.listTaskAgentRuns(taskId)).filter((r) => r.lane === "main").at(-1);
@@ -5369,6 +5371,14 @@ ${message}`;
   private async executeCreateTask(context: ToolContext, input: CreateTaskToolInput): Promise<string> {
     const active = this.activeForTool(context);
     const repoId = await this.repoIdForRun(context.taskId);
+    // A supervisor turn may only queue work: starting runs is owned by the
+    // persisted dispatcher (start authorization + governor metering), never
+    // by a background create_task side effect.
+    if (active.currentFollowupPolicy) {
+      if (input.startMode === "scheduled")
+        throw new Error("A follow-up turn cannot schedule tasks; create the task and let the dispatcher start it.");
+      input = { ...input, autostart: false };
+    }
     let owner = input.owner ?? { type: "agent" as const, id: context.agentId };
     let ownerNote = "";
     if (isDeskTaskId(active.taskId)) {
@@ -5614,6 +5624,7 @@ ${message}`;
     if (task.status !== "delivery_review") {
       throw new Error(`Task must be in delivery_review before accepting delivery; found ${task.status}.`);
     }
+    if (active.currentFollowupPolicy) await this.supervisor.assertAuthorized(active.currentFollowupPolicy, task.id, "accept_task");
     const receipt = await this.acceptDelivery(task.id, { skipCheck: false });
     if (active.currentFollowupPolicy?.kind === "delivery")
       await this.supervisor.result(active.currentFollowupPolicy, `已自动验收 ${task.title}（项目检查通过）`);

@@ -10,18 +10,21 @@ import type { DesktopStateStore } from "./desktop-state-store.js";
  * Switches only widen within their own action class; nothing here can change
  * permissions, Context, models/accounts, or expand the entrustment itself.
  */
-export function supervisorAllowedTools(kind: SupervisorActionClass, followup: Pick<ManagerFollowup, "autoAccept" | "createTasks"> | null): readonly string[] {
+export function supervisorAllowedTools(kind: SupervisorActionClass, followup: Pick<ManagerFollowup, "autoAccept" | "createTasks" | "repairTasks"> | null): readonly string[] {
   switch (kind) {
     case "start":
       return ["inspect_task", "start_task"];
     case "attention":
       return ["inspect_task", "read_task_transcript", "message_task_owner"];
-    case "delivery":
-      // accept_task requires the explicit autoAccept switch; the project check
-      // and blocking Context still gate acceptance deterministically.
-      return followup?.autoAccept
-        ? ["inspect_task", "read_task_transcript", "message_task_owner", "accept_task"]
-        : ["inspect_task", "read_task_transcript", "message_task_owner"];
+    case "delivery": {
+      // Each switch widens only its own capability: accept_task requires
+      // autoAccept, messaging the owner requires repairTasks. The project
+      // check and blocking Context still gate acceptance deterministically.
+      const tools = ["inspect_task", "read_task_transcript"];
+      if (followup?.repairTasks) tools.push("message_task_owner");
+      if (followup?.autoAccept) tools.push("accept_task");
+      return tools;
+    }
     case "triage":
       return followup?.createTasks
         ? ["list_tasks", "inspect_task", "read_task_transcript", "list_manager_followups", "update_manager_followup", "create_task"]
@@ -214,6 +217,10 @@ export class BoardSupervisor {
       r.updatedAt = new Date(this.now()).toISOString();
       r.triage.status = "succeeded";
       r.triage.result = "Manager 已更新托管清单。";
+      // Backoff even on success: tasks the Manager left unclassified must not
+      // re-trigger back-to-back LLM turns. Genuinely new tasks still bypass
+      // this via the fresh-task check in the dispatcher.
+      r.triage.retryAt = new Date(this.now() + THROTTLED_CHECK_MS).toISOString();
       return structuredClone(r);
     });
     this.notifyRepoChanged(record.repoId);
@@ -326,15 +333,17 @@ export class BoardSupervisor {
         r.triage.status = "succeeded";
         r.triage.result = result;
         r.triage.checkAt = null;
+        r.triage.retryAt = new Date(this.now() + THROTTLED_CHECK_MS).toISOString();
         return;
       }
       const t = r.tasks.find((t) => t.taskId === policy.taskId);
-      if (!t?.action || t.action.actionId !== policy.actionId)
+      // An uncertain action was invalidated by a pause/boundary change while
+      // the tool was in flight; its late receipt must not resurrect it.
+      if (!t?.action || t.action.actionId !== policy.actionId || t.action.status === "uncertain")
         return;
       t.action.status = "succeeded";
       t.action.result = result;
-      t.lastAction = result;
-      const task = s.tasks[policy.taskId];
+      t.lastAction = result;      const task = s.tasks[policy.taskId];
       const humanBoundary = task && (["needs_permission", "needs_input", "context_review"].includes(task.status)
         || (task.status === "delivery_review" && !r.repairTasks && !r.autoAccept));
       t.state = humanBoundary ? "needs_human" : "waiting";
@@ -684,7 +693,7 @@ export class BoardSupervisor {
             ? "Use inspect_task then start_task if still authorized."
             : policy.kind === "delivery"
               ? r.autoAccept
-                ? "Read the task status and transcript against the Goal and Stop condition. If the delivery satisfies them, call accept_task (the project check and Context gates still apply; a failed or unavailable check will refuse). If required work is still incomplete and authorized, send one message_task_owner to the existing idle session instead; otherwise explain the human decision needed."
+                ? `Read the task status and transcript against the Goal and Stop condition. If the delivery satisfies them, call accept_task (the project check and Context gates still apply; a failed or unavailable check will refuse).${r.repairTasks ? " If required work is still incomplete and authorized, send one message_task_owner to the existing idle session instead;" : ""} Otherwise explain the human decision needed.`
                 : "Read the task status and transcript against the Goal and Stop condition. If required work (such as opening a PR, fixing CI, or addressing review comments) is still incomplete and authorized, send one message_task_owner to the existing idle session to continue; otherwise explain why it is ready for human delivery acceptance or needs a human decision (never call accept_task)."
               : "Read the task evidence. If a clear correction is authorized, send one message_task_owner to the existing idle session; otherwise explain the decision needed."].join("\n");
       const run = await this.runner.sendSupervisorDesk({ repoId, actionClass: policy.kind, targetRunId: r.targetRunId, policy, message });
