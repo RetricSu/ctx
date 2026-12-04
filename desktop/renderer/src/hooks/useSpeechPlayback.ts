@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SpeechSynthesis } from "../../../shared/ipc.js";
-import { playVoiceReply, type PreparedVoiceLead } from "../voice-reply-playback.js";
+import { playVoiceReply } from "../voice-reply-playback.js";
 
 export type SpeechPlaybackStatus = "idle" | "preparing" | "speaking" | "unavailable";
 
@@ -12,7 +12,7 @@ export function synthesizeLocalSpeech(text: string, language = preferredLocale(t
 
 export function useSpeechPlayback(onError: (message: string) => void): {
   status: SpeechPlaybackStatus;
-  speak(text: string, prepared?: PreparedVoiceLead | null): void;
+  speak(text: string): void;
   stop(): void;
 } {
   const [status, setStatus] = useState<SpeechPlaybackStatus>(() => window.ctxDesktop ? "idle" : "unavailable");
@@ -24,7 +24,7 @@ export function useSpeechPlayback(onError: (message: string) => void): {
     setStatus(window.ctxDesktop ? "idle" : "unavailable");
   }, []);
 
-  const speak = useCallback((text: string, prepared?: PreparedVoiceLead | null) => {
+  const speak = useCallback((text: string) => {
     if (!window.ctxDesktop) {
       setStatus("unavailable");
       onError("Local speech playback is unavailable in this app session.");
@@ -40,9 +40,7 @@ export function useSpeechPlayback(onError: (message: string) => void): {
     const play = (result: SpeechSynthesis) => playWav(result, signal, () => setStatus("speaking"));
     const language = preferredLocale(content);
     const synthesize = (segment: string) => synthesizeLocalSpeech(segment, language);
-    const playback = prepared === undefined
-      ? synthesize(content).then(play)
-      : playVoiceReply(content, prepared && preferredLocale(prepared.text) === language ? prepared : null, synthesize, play, signal);
+    const playback = playVoiceReply(content, synthesize, play, signal);
     void playback.then(() => {
       if (!signal.aborted) setStatus("idle");
     }, (error: unknown) => {
