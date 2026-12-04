@@ -530,6 +530,8 @@ test("auto-accept switch widens the delivery turn to accept_task; default refuse
     assert.equal(y.calls[0]!.kind, "delivery");
     await y.supervisor.assertAuthorized(y.calls[0]!, "a", "accept_task");
     await assert.rejects(y.supervisor.assertAuthorized(y.calls[0]!, "a", "verify_claim"));
+    // autoAccept alone does not grant owner messaging; that needs repairTasks.
+    await assert.rejects(y.supervisor.assertAuthorized(y.calls[0]!, "a", "message_task_owner"));
   }
   finally {
     y.supervisor.stop();
