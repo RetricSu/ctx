@@ -71,10 +71,10 @@ export function ManagerFollowups(props: ManagerFollowupsProps & { visible?: bool
   const [taskIds, setTaskIds] = useState<string[]>([]);
   const [sending, setSending] = useState(false);
   const [receipt, setReceipt] = useState<{ runId: string; message: string; priorIds: string[] } | null>(null);
-  const [startTasks, setStartTasks] = useState(false);
-  const [repairTasks, setRepairTasks] = useState(false);
-  const [autoAccept, setAutoAccept] = useState(false);
-  const [createTasks, setCreateTasks] = useState(false);
+  const [startTasks, setStartTasks] = useState(true);
+  const [repairTasks, setRepairTasks] = useState(true);
+  const [autoAccept, setAutoAccept] = useState(true);
+  const [createTasks, setCreateTasks] = useState(true);
   const voice = useVoiceInput({
     onTranscript: (text) => setInstruction((current) => [current, text.trim()].filter(Boolean).join("\n")),
     onError: setError,
@@ -93,10 +93,10 @@ export function ManagerFollowups(props: ManagerFollowupsProps & { visible?: bool
     if (!saved) return;
     setInstruction("");
     setTaskIds([]);
-    setStartTasks(false);
-    setRepairTasks(false);
-    setAutoAccept(false);
-    setCreateTasks(false);
+    setStartTasks(true);
+    setRepairTasks(true);
+    setAutoAccept(true);
+    setCreateTasks(true);
   }, [saved?.id]);
   const entrust = async () => {
     if (sending || recording || unavailableIds.length || props.entrustDisabled) return;
@@ -179,7 +179,7 @@ export function ManagerFollowups(props: ManagerFollowupsProps & { visible?: bool
       {unavailableIds.map((id) => <label key={id}><input type="checkbox" checked onChange={() => setTaskIds((ids) => ids.filter((item) => item !== id))} />{props.tasks.find((task) => task.id === id)?.title ?? id}（已结束或已托付，请取消勾选）</label>)}
     </fieldset>
     <fieldset className="manager-entrustment-actions" disabled={sending}>
-      <legend>允许的动作（默认只观察）</legend>
+      <legend>允许的动作（默认全部允许，取消勾选可收窄）</legend>
       <label><input type="checkbox" checked={startTasks} onChange={(event) => setStartTasks(event.target.checked)} />启动任务</label>
       <label><input type="checkbox" checked={repairTasks} onChange={(event) => setRepairTasks(event.target.checked)} />在原任务会话内修正</label>
       <label><input type="checkbox" checked={autoAccept} onChange={(event) => setAutoAccept(event.target.checked)} />自动验收（项目检查通过时）</label>
