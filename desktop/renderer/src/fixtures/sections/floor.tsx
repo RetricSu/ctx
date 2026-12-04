@@ -323,9 +323,10 @@ function ManagerVoiceFixture(props: { phase: ManagerVoicePhase; status?: VoiceIn
         <ManagerVoiceView phase={props.phase}
           voice={{ status: props.status ?? "idle", partialText: props.status === "recording" ? "帮我看看哪些任务需要处理，其他的继续推进。" : "", elapsedSeconds: 12 }}
           playbackStatus={props.phase === "speaking" ? "speaking" : "idle"}
-          transcript={props.phase === "speaking" ? "文档整理已经完成。输入框改动需要你确认范围，我会继续跟进其余任务。" : ""}
+          transcript={props.phase === "reviewing" ? "帮我检查 managerVoiceMessage 的提示词，并更新 voice-reply-playback.ts。" : props.phase === "speaking" ? "文档整理已经完成。输入框改动需要你确认范围，我会继续跟进其余任务。" : ""}
           notice="Manager needs your response in Activity. Voice conversation is paused."
-          managerBusy={props.phase === "paused"} onAction={noop} onEnd={noop} />
+          managerBusy={props.phase === "paused"} onAction={noop} onEnd={noop}
+          onTranscriptChange={noop} onRecordAgain={noop} />
       </div>
     </div>
   </section>;
@@ -988,6 +989,8 @@ export const section: FixtureSection = {
     },
     { id: "voice-listening", title: "Voice conversation · listening", width: 820, render: () => <ManagerVoiceFixture phase="listening" status="recording" /> },
     { id: "voice-listening-dark", title: "Voice conversation · listening dark", width: 414, theme: "dark", render: () => <ManagerVoiceFixture phase="listening" status="recording" /> },
+    { id: "voice-review", title: "Voice conversation · review refined transcript", width: 820, render: () => <ManagerVoiceFixture phase="reviewing" /> },
+    { id: "voice-review-dark", title: "Voice conversation · review refined transcript dark", width: 414, theme: "dark", render: () => <ManagerVoiceFixture phase="reviewing" /> },
     { id: "voice-waiting", title: "Voice conversation · waiting", width: 820, render: () => <ManagerVoiceFixture phase="waiting" /> },
     { id: "voice-speaking", title: "Voice conversation · speaking", width: 820, render: () => <ManagerVoiceFixture phase="speaking" /> },
     { id: "voice-speaking-dark", title: "Voice conversation · speaking dark", width: 414, theme: "dark", render: () => <ManagerVoiceFixture phase="speaking" /> },

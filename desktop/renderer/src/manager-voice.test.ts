@@ -20,7 +20,7 @@ test("voice waits for its own sent instruction and completion, ignoring history 
   assert.deepEqual(reply(old, baseline), { kind: "waiting" });
   assert.deepEqual(reply([text("Late history"), idle(), sent("different"), text("Wrong turn"), idle()]), { kind: "waiting" });
   const start = [...old, sent(), text("Other session", "other"), idle("other"), text("文档已更新。")];
-  assert.deepEqual(reply(start, baseline), { kind: "waiting", lead: "文档已更新。" });
+  assert.deepEqual(reply(start, baseline), { kind: "waiting" });
   assert.deepEqual(reply([...start, text("还需要确认范围。"), idle()], baseline), { kind: "answer", text: "文档已更新。还需要确认范围。" });
 });
 
@@ -50,11 +50,13 @@ test("a second send cannot be mistaken for the voice response; empty answers do 
 test("spoken output preserves readable content while removing code and machine contracts", () => {
   assert.equal(spokenManagerText("## Done\n- **Tests** passed. [Details](https://example.com)\n```sh\nrm -rf /\n```\nAGENT_CONTINUITY_CANDIDATES: []"), "Done Tests passed. Details");
   assert.equal(spokenManagerText("![private diagram](data:image/png;base64,123) `Hello`，可以继续。"), "Hello，可以继续。");
+  assert.equal(spokenManagerText("ManagerVoiceConversation 使用 voice-reply-playback.ts，STT/TTS 已就绪。"), "Manager Voice Conversation 使用 voice reply playback Type Script file，S T T, T T S 已就绪。");
+  assert.equal(spokenManagerText("runId 与 kokoro-int8-multi-lang-v1_1 不再需要逐字读符号。"), "run I D 与 kokoro int 8 multi lang v 1.1 不再需要逐字读符号。");
 });
 
-test("a complete lead can be prepared during generation but a tool boundary discards narration", () => {
+test("incomplete replies stay pending without synthesizing narration leads", () => {
   const beginning = [sent(), text("文档已更新。"), text("我还")];
-  assert.deepEqual(reply(beginning), { kind: "waiting", lead: "文档已更新。" });
+  assert.deepEqual(reply(beginning), { kind: "waiting" });
   const tool = item({ kind: "tool", taskId: "desk:repo", runId: run.id, sessionId: "session", tool: "inspect_floor", status: "running", title: null });
   assert.deepEqual(reply([...beginning, tool]), { kind: "waiting" });
   assert.deepEqual(reply([...beginning, tool, text("需要你确认。"), idle()]), { kind: "answer", text: "需要你确认。" });
