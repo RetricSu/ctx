@@ -1,19 +1,44 @@
 import { randomUUID } from "node:crypto";
-import type { AgentRun, SupervisorActionClass, TaskRecord, RuntimeTarget } from "../shared/ipc.js";
-import { followupTaskBoundary, followupTaskRevision, parseFollowupTaskIds, parseFollowupUpdate, type CreateManagerFollowupInput, type FollowupPolicy, type ManagerFollowup, type UpdateManagerFollowupInput } from "../shared/manager-followups.js";
+import type { AgentRun, SupervisorActionClass, TaskRecord, RuntimeTarget, UsageProviderId } from "../shared/ipc.js";
+import { followupProgressKey, followupTaskBoundary, followupTaskRevision, parseCreateFollowup, parseFollowupTaskIds, parseFollowupTaskIdsAllowEmpty, parseFollowupUpdate, DEFAULT_STALL_LIMIT, type CreateManagerFollowupInput, type FollowupPolicy, type ManagerFollowup, type UpdateManagerFollowupInput } from "../shared/manager-followups.js";
+import { evaluateGovernor, governorDayKey, recordGovernorAction, GOVERNOR_CHECK_MS, THROTTLED_CHECK_MS, DEFAULT_BUDGET_SHARE, type GovernorDecision, type GovernorWindow } from "./entrustment-governor.js";
+import { usageProviderIdForTarget } from "./model-routing-factors.js";
 import type { DesktopStateStore } from "./desktop-state-store.js";
-export const SUPERVISOR_ACTION_ALLOWED_TOOLS: Record<SupervisorActionClass, readonly string[]> = {
-  delivery: ["inspect_task", "read_task_transcript", "message_task_owner"], // Delivery acceptance still belongs to the human; never allow accept_task.
-  attention: ["inspect_task", "read_task_transcript", "message_task_owner"],
-  start: ["inspect_task", "start_task"],
-};
-const CHECK_MS = 15 * 60000;
+
+/**
+ * Tools an automatic turn may call, given the entrustment's human-set switches.
+ * Switches only widen within their own action class; nothing here can change
+ * permissions, Context, models/accounts, or expand the entrustment itself.
+ */
+export function supervisorAllowedTools(kind: SupervisorActionClass, followup: Pick<ManagerFollowup, "autoAccept" | "createTasks"> | null): readonly string[] {
+  switch (kind) {
+    case "start":
+      return ["inspect_task", "start_task"];
+    case "attention":
+      return ["inspect_task", "read_task_transcript", "message_task_owner"];
+    case "delivery":
+      // accept_task requires the explicit autoAccept switch; the project check
+      // and blocking Context still gate acceptance deterministically.
+      return followup?.autoAccept
+        ? ["inspect_task", "read_task_transcript", "message_task_owner", "accept_task"]
+        : ["inspect_task", "read_task_transcript", "message_task_owner"];
+    case "triage":
+      return followup?.createTasks
+        ? ["list_tasks", "inspect_task", "read_task_transcript", "list_manager_followups", "update_manager_followup", "create_task"]
+        : ["list_tasks", "inspect_task", "read_task_transcript", "list_manager_followups", "update_manager_followup"];
+  }
+}
+
+const CHECK_MS = GOVERNOR_CHECK_MS;
 const MAX_WAIT_MS = 24 * 60 * 60000;
-const MAX_ATTEMPTS = 2;
+const MAX_TRIAGE_BATCH = 12;
+
 export interface BoardSupervisorRunner {
   isDeskBusy(repoId: string): boolean;
   checkGeminiUsage?(): Promise<{ summary: string; maybeAvailable: boolean }>;
   lastTaskActivity?(taskId: string): Promise<string | null>;
+  /** Cached provider usage window for governor pacing; null when unknown. */
+  usageWindow?(providerId: UsageProviderId): GovernorWindow | null;
   sendSupervisorDesk(input: {
     repoId: string;
     message: string;
@@ -22,6 +47,7 @@ export interface BoardSupervisorRunner {
     policy: FollowupPolicy;
   }): Promise<AgentRun>;
 }
+
 export class BoardSupervisor {
   private readonly store: DesktopStateStore;
   private readonly runner: BoardSupervisorRunner;
@@ -55,13 +81,14 @@ export class BoardSupervisor {
   async list(repoId?: string): Promise<ManagerFollowup[]> {
     return Object.values(await this.store.readSection("managerFollowups")).filter((r) => !repoId || r.repoId === repoId);
   }
+  /** Governor states for one project, keyed by usage provider id. */
+  async governorStates(repoId: string): Promise<Record<string, import("./entrustment-governor.js").GovernorState>> {
+    const all = await this.store.readSection("entrustmentGovernor");
+    return Object.fromEntries(Object.entries(all).filter(([key]) => key.startsWith(`${repoId}:`)).map(([key, value]) => [key.slice(repoId.length + 1), value]));
+  }
   async create(repoId: string, input: CreateManagerFollowupInput, source: ManagerFollowup["source"], target: RuntimeTarget, isCurrent: () => boolean = () => true): Promise<ManagerFollowup> {
-    const ids = parseFollowupTaskIds(input.taskIds);
-    for (const key of ["goal", "constraints", "stopCondition"] as const)
-      if (typeof input[key] !== "string" || !input[key].trim() || input[key].length > 8000)
-        throw new Error(`Invalid ${key}.`);
-    if (typeof input.startTasks !== "boolean" || typeof input.repairTasks !== "boolean" || !source.text.trim() || !source.messageId || !source.runId)
-      throw new Error("A current human instruction is required.");
+    const parsed = parseCreateFollowup(input);
+    const ids = parseFollowupTaskIdsAllowEmpty(parsed.taskIds);
     const now = new Date(this.now()).toISOString();
     const record = await this.store.update((state) => {
       if (!isCurrent())
@@ -75,11 +102,17 @@ export class BoardSupervisor {
         if (Object.values(state.managerFollowups).some((r) => !["cancelled", "completed"].includes(r.state) && r.tasks.some((t) => t.taskId === id)))
           throw new Error(`Task ${id} already has a follow-up; update that arrangement instead.`);
       }
+      const standing = ids.length === 0;
       const r: ManagerFollowup = {
-        id: `followup_${randomUUID()}`, repoId, goal: input.goal.trim(), constraints: input.constraints.trim(), stopCondition: input.stopCondition.trim(),
-        startTasks: input.startTasks, repairTasks: input.repairTasks, state: "active", revision: 1, source: structuredClone(source), targetRunId: source.runId, target: structuredClone(target),
-        tasks: ids.map((taskId) => ({ taskId, boundaryKey: followupTaskBoundary(state.tasks[taskId]!), state: "pending", incidentId: randomUUID(), attempts: 0, checks: 0, expiresAt: new Date(this.now() + MAX_WAIT_MS).toISOString(), nextCheckAt: null, lastRevision: null, lastAction: "托付已保存", nextStep: "检查当前任务事实", action: null })),
-        createdAt: now, updatedAt: now, notice: "按当前授权跟进；Gemini 自动续跑尚未验证；交付由你验收。",
+        id: `followup_${randomUUID()}`, repoId, goal: parsed.goal.trim(), constraints: parsed.constraints.trim(), stopCondition: parsed.stopCondition.trim(),
+        startTasks: parsed.startTasks, repairTasks: parsed.repairTasks,
+        autoAccept: parsed.autoAccept === true, createTasks: parsed.createTasks === true,
+        budgetShare: parsed.budgetShare ?? null, stallLimit: parsed.stallLimit ?? DEFAULT_STALL_LIMIT,
+        declinedTaskIds: [], needsTriage: standing, triage: null, standing,
+        state: "active", revision: 1, source: structuredClone(source), targetRunId: source.runId, target: structuredClone(target),
+        tasks: ids.map((taskId) => newFollowupTask(taskId, state.tasks[taskId]!, this.now())),
+        createdAt: now, updatedAt: now,
+        notice: parsed.autoAccept ? "按当前授权跟进；交付在项目检查通过时自动验收。" : "按当前授权跟进；Gemini 自动续跑尚未验证；交付由你验收。",
       };
       state.managerFollowups[r.id] = r;
       return structuredClone(r);
@@ -89,6 +122,7 @@ export class BoardSupervisor {
   }
   async update(input: UpdateManagerFollowupInput, repoId?: string, source?: ManagerFollowup["source"], target?: RuntimeTarget, isCurrent: () => boolean = () => true): Promise<ManagerFollowup> {
     const p = parseFollowupUpdate(input);
+    const expandsAuthority = p.startTasks === true || p.repairTasks === true || p.autoAccept === true || p.createTasks === true;
     const record = await this.store.update((state) => {
       if (!isCurrent())
         throw new Error("Human instruction changed before follow-up could be updated.");
@@ -97,17 +131,27 @@ export class BoardSupervisor {
         throw new Error("Follow-up not found in this project.");
       if (["cancelled", "completed"].includes(r.state))
         throw new Error("This follow-up has ended.");
-      if (p.startTasks === true && !r.startTasks || p.repairTasks === true && !r.repairTasks)
-        throw new Error("Create a new explicitly authorized arrangement to expand actions.");
+      // Widening authority switches requires a current human instruction (tool path)
+      // or the human IPC surface; background turns never reach this method.
+      if (expandsAuthority && !source && repoId)
+        throw new Error("Expanding authorized actions requires a current human instruction.");
       if (p.taskIds !== undefined) {
-        const ids = parseFollowupTaskIds(p.taskIds);
+        const ids = parseFollowupTaskIdsAllowEmpty(p.taskIds);
         if (ids.some((id) => !r.tasks.some((t) => t.taskId === id)))
-          throw new Error("An update cannot expand the task scope.");
+          throw new Error("taskIds only reorders or narrows; use addTaskIds to expand.");
+        const removed = r.tasks.filter((t) => !ids.includes(t.taskId));
+        for (const t of removed)
+          if (!r.declinedTaskIds.includes(t.taskId))
+            r.declinedTaskIds.push(t.taskId);
         r.tasks = ids.map((id) => r.tasks.find((t) => t.taskId === id)!);
       }
+      if (p.addTaskIds !== undefined)
+        appendFollowupTasks(state, r, parseFollowupTaskIds(p.addTaskIds), this.now());
+      if (p.declineTaskIds !== undefined)
+        declineFollowupTasks(r, parseFollowupTaskIds(p.declineTaskIds));
       r.revision++;
       r.updatedAt = new Date(this.now()).toISOString();
-      for (const key of ["constraints", "goal", "stopCondition", "startTasks", "repairTasks"] as const)
+      for (const key of ["constraints", "goal", "stopCondition", "startTasks", "repairTasks", "autoAccept", "createTasks", "budgetShare", "stallLimit"] as const)
         if (p[key] !== undefined)
           Object.assign(r, { [key]: p[key] });
       if (source) {
@@ -133,6 +177,43 @@ export class BoardSupervisor {
           t.nextCheckAt = null;
         }
       }
+      return structuredClone(r);
+    });
+    this.notifyRepoChanged(record.repoId);
+    return record;
+  }
+  /**
+   * List maintenance from an authorized triage turn: add/decline/reorder only.
+   * Never changes switches, budget, goal, or revision; never pauses the record.
+   */
+  async triageUpdate(policy: FollowupPolicy, input: UpdateManagerFollowupInput): Promise<ManagerFollowup> {
+    const p = parseFollowupUpdate(input);
+    if (p.id !== policy.followupId || p.operation !== "update")
+      throw new Error("A triage turn can only update its own entrustment list.");
+    if (p.goal !== undefined || p.constraints !== undefined || p.stopCondition !== undefined
+      || p.startTasks !== undefined || p.repairTasks !== undefined || p.autoAccept !== undefined
+      || p.createTasks !== undefined || p.budgetShare !== undefined || p.stallLimit !== undefined)
+      throw new Error("A triage turn cannot change goals, boundaries, switches, or budget.");
+    if (p.taskIds === undefined && p.addTaskIds === undefined && p.declineTaskIds === undefined)
+      throw new Error("A triage update must add, decline, or reorder tasks.");
+    const record = await this.store.update((state) => {
+      const r = state.managerFollowups[p.id];
+      if (!r || r.state !== "active" || r.revision !== policy.revision || !r.triage
+        || r.triage.actionId !== policy.actionId || !["prepared", "dispatched", "succeeded"].includes(r.triage.status))
+        throw new Error("This triage turn is no longer authorized.");
+      if (p.taskIds !== undefined) {
+        const ids = parseFollowupTaskIds(p.taskIds);
+        if (ids.length !== r.tasks.length || ids.some((id) => !r.tasks.some((t) => t.taskId === id)))
+          throw new Error("A triage turn can only reorder the current list; use addTaskIds or declineTaskIds to change it.");
+        r.tasks = ids.map((id) => r.tasks.find((t) => t.taskId === id)!);
+      }
+      if (p.addTaskIds !== undefined)
+        appendFollowupTasks(state, r, parseFollowupTaskIds(p.addTaskIds), this.now());
+      if (p.declineTaskIds !== undefined)
+        declineFollowupTasks(r, parseFollowupTaskIds(p.declineTaskIds));
+      r.updatedAt = new Date(this.now()).toISOString();
+      r.triage.status = "succeeded";
+      r.triage.result = "Manager 已更新托管清单。";
       return structuredClone(r);
     });
     this.notifyRepoChanged(record.repoId);
@@ -171,7 +252,7 @@ export class BoardSupervisor {
   async recover(): Promise<void> {
     // Ambiguous actions are not replayed. Task facts below can still prove a start succeeded.
     await this.store.update((state) => {
-      for (const r of Object.values(state.managerFollowups))
+      for (const r of Object.values(state.managerFollowups)) {
         for (const t of r.tasks) {
           if (t.action && ["prepared", "dispatched"].includes(t.action.status)) {
             const task = state.tasks[t.taskId];
@@ -187,6 +268,12 @@ export class BoardSupervisor {
             }
           }
         }
+        if (r.triage && ["prepared", "dispatched"].includes(r.triage.status)) {
+          r.triage.status = "uncertain";
+          r.triage.result = "应用重启，分诊回合结果无法确认；稍后再试。";
+          r.triage.retryAt = new Date(this.now() + THROTTLED_CHECK_MS).toISOString();
+        }
+      }
     });
     await this.wake();
   }
@@ -194,30 +281,54 @@ export class BoardSupervisor {
     await this.reconcile(repoId); }
   stop(): void { this.stopped = true; if (this.timer)
     clearTimeout(this.timer); this.unsubscribe(); }
+  async allowedToolsFor(policy: FollowupPolicy): Promise<readonly string[]> {
+    const r = (await this.list()).find((item) => item.id === policy.followupId);
+    return supervisorAllowedTools(policy.kind, r ?? null);
+  }
   async assertAuthorized(policy: FollowupPolicy, taskId: string, tool: string, preparing = false): Promise<void> {
     if (this.stopped)
       throw new Error("Follow-up supervisor is stopped.");
     const s = await this.store.read();
     const r = s.managerFollowups[policy.followupId];
-    const entry = r?.tasks.find((t) => t.taskId === policy.taskId);
-    const task = s.tasks[taskId];
-    const allowed = SUPERVISOR_ACTION_ALLOWED_TOOLS[policy.kind];
-    const desk = r ? s.agentRuns[r.targetRunId] : undefined;
-    if (desk && JSON.stringify(desk.runtimeTarget) !== JSON.stringify(r?.target))
+    if (!r || r.state !== "active" || r.revision !== policy.revision)
+      throw new Error("Follow-up action is no longer authorized for this task and revision.");
+    const desk = s.agentRuns[r.targetRunId];
+    if (desk && JSON.stringify(desk.runtimeTarget) !== JSON.stringify(r.target))
       throw new Error("Manager runtime changed; explicitly rebind this follow-up.");
+    if (!supervisorAllowedTools(policy.kind, r).includes(tool))
+      throw new Error("Follow-up action is no longer authorized for this task and revision.");
+    if (policy.kind === "triage") {
+      const task = taskId ? s.tasks[taskId] : undefined;
+      if (!r.triage || r.triage.actionId !== policy.actionId || !["prepared", "dispatched"].includes(r.triage.status)
+        || (taskId && (!task || task.repoId !== r.repoId)))
+        throw new Error("This triage turn is no longer authorized.");
+      return;
+    }
+    const entry = r.tasks.find((t) => t.taskId === policy.taskId);
+    const task = s.tasks[taskId];
     const taskMatches = task && (preparing ? JSON.stringify(JSON.parse(followupTaskRevision(task)).slice(2)) === JSON.stringify(JSON.parse(policy.taskRevision).slice(2)) : followupTaskRevision(task) === policy.taskRevision);
-    if (!r || r.state !== "active" || r.revision !== policy.revision || taskId !== policy.taskId || !task || task.repoId !== r.repoId
+    if (taskId !== policy.taskId || !task || task.repoId !== r.repoId
       || entry?.boundaryKey !== followupTaskBoundary(task) || !entry?.action || entry.action.actionId !== policy.actionId || !["prepared", "dispatched"].includes(entry.action.status)
-      || !taskMatches || !allowed.includes(tool)
+      || !taskMatches
       || (policy.kind === "start" && (!r.startTasks || !(preparing ? ["ready_to_run", "running"] : ["ready_to_run"]).includes(task.status) || task.startMode === "scheduled"))
       || (policy.kind === "attention" && (!r.repairTasks || !(preparing ? ["needs_attention", "running"] : ["needs_attention"]).includes(task.status)))
-      || (policy.kind === "delivery" && (!r.repairTasks || !(preparing ? ["delivery_review", "running"] : ["delivery_review"]).includes(task.status))))
+      || (policy.kind === "delivery" && (!(r.repairTasks || r.autoAccept) || !(preparing ? ["delivery_review", "running"] : ["delivery_review"]).includes(task.status))))
       throw new Error("Follow-up action is no longer authorized for this task and revision.");
   }
   async result(policy: FollowupPolicy, result: string): Promise<void> {
     await this.store.update((s) => {
       const r = s.managerFollowups[policy.followupId];
-      const t = r?.tasks.find((t) => t.taskId === policy.taskId);
+      if (!r)
+        return;
+      if (policy.kind === "triage") {
+        if (r.triage?.actionId !== policy.actionId)
+          return;
+        r.triage.status = "succeeded";
+        r.triage.result = result;
+        r.triage.checkAt = null;
+        return;
+      }
+      const t = r.tasks.find((t) => t.taskId === policy.taskId);
       if (!t?.action || t.action.actionId !== policy.actionId)
         return;
       t.action.status = "succeeded";
@@ -225,7 +336,7 @@ export class BoardSupervisor {
       t.lastAction = result;
       const task = s.tasks[policy.taskId];
       const humanBoundary = task && (["needs_permission", "needs_input", "context_review"].includes(task.status)
-        || (task.status === "delivery_review" && !r?.repairTasks));
+        || (task.status === "delivery_review" && !r.repairTasks && !r.autoAccept));
       t.state = humanBoundary ? "needs_human" : "waiting";
       t.nextCheckAt = null;
       t.nextStep = humanBoundary ? (task.status === "delivery_review" ? "交付已就绪，请验收。" : `需要你的决定：${task.issue ?? task.status}`) : "等待任务状态变化";
@@ -233,7 +344,19 @@ export class BoardSupervisor {
   }
   async finishTurn(policy: FollowupPolicy, error?: string): Promise<void> {
     await this.store.update((s) => {
-      const t = s.managerFollowups[policy.followupId]?.tasks.find((t) => t.taskId === policy.taskId);
+      const r = s.managerFollowups[policy.followupId];
+      if (!r)
+        return;
+      if (policy.kind === "triage") {
+        if (!r.triage || r.triage.actionId !== policy.actionId || r.triage.status === "succeeded" || r.triage.status === "uncertain")
+          return;
+        r.triage.status = "failed";
+        r.triage.result = error ?? "Manager 未更新托管清单。";
+        r.triage.checkAt = null;
+        r.triage.retryAt = new Date(this.now() + THROTTLED_CHECK_MS).toISOString();
+        return;
+      }
+      const t = r.tasks.find((t) => t.taskId === policy.taskId);
       if (!t?.action || t.action.actionId !== policy.actionId || t.action.status === "succeeded" || t.action.status === "uncertain")
         return;
       t.action.status = "failed";
@@ -248,13 +371,15 @@ export class BoardSupervisor {
     let picked: {
       r: ManagerFollowup;
       policy: FollowupPolicy;
-      task: TaskRecord;
+      task: TaskRecord | null;
+      triageTaskIds?: string[];
     } | null = null;
     const busy = this.runner.isDeskBusy(repoId);
     const snapshot = await this.store.read();
-    if (!Object.values(snapshot.managerFollowups).some((r) => r.repoId === repoId && r.state === "active"))
+    const activeFollowups = Object.values(snapshot.managerFollowups).filter((r) => r.repoId === repoId && r.state === "active");
+    if (!activeFollowups.length)
       return;
-    const dueTasks = Object.values(snapshot.managerFollowups).filter((r) => r.repoId === repoId && r.state === "active")
+    const dueTasks = activeFollowups
       .flatMap((r) => r.tasks.filter((t) => t.state === "waiting" && t.nextCheckAt && Date.parse(t.nextCheckAt) <= this.now()));
     const dueGemini = dueTasks.some((t) => snapshot.tasks[t.taskId]?.status === "needs_attention");
     const activity = new Map<string, string | null>();
@@ -279,9 +404,49 @@ export class BoardSupervisor {
         usageResult = "额度证据暂时不可读取；未尝试续跑。";
       }
     }
+    // Governor: one evaluation per provider per step. budgetShare is per
+    // entrustment; the shared provider window uses the most permissive active
+    // share (the common case is one standing entrustment per project).
+    const now0 = this.now();
+    const day = governorDayKey(now0);
+    const decisions = new Map<UsageProviderId, GovernorDecision>();
+    const providerShare = new Map<UsageProviderId, number>();
+    const noteProvider = (target: RuntimeTarget | null | undefined, share: number) => {
+      const providerId = usageProviderIdForTarget(target ?? null);
+      if (providerId)
+        providerShare.set(providerId, Math.max(providerShare.get(providerId) ?? 0, share));
+    };
+    for (const r of activeFollowups) {
+      const share = r.budgetShare ?? DEFAULT_BUDGET_SHARE;
+      noteProvider(r.target, share);
+      for (const t of r.tasks)
+        noteProvider(snapshot.tasks[t.taskId]?.runtimeSelection.target ?? r.target, share);
+    }
+    for (const [providerId, share] of providerShare) {
+      let window: GovernorWindow | null = null;
+      try {
+        window = this.runner.usageWindow?.(providerId) ?? null;
+      }
+      catch {
+        window = null;
+      }
+      decisions.set(providerId, evaluateGovernor({ state: snapshot.entrustmentGovernor[`${repoId}:${providerId}`] ?? null, window, budgetSharePercent: share, now: now0, day }));
+    }
+    const decisionFor = (target: RuntimeTarget | null | undefined): GovernorDecision | null => {
+      const providerId = usageProviderIdForTarget(target ?? null);
+      return providerId ? decisions.get(providerId) ?? null : null;
+    };
+    const repoHasInFlight = (s: typeof snapshot) => Object.values(s.managerFollowups).some((other) => other.repoId === repoId && other.state === "active"
+      && (other.tasks.some((x) => x.action && ["prepared", "dispatched"].includes(x.action.status))
+        || (other.triage && ["prepared", "dispatched"].includes(other.triage.status))));
     await this.store.update((s) => {
       const now = this.now();
+      for (const [providerId, decision] of decisions)
+        s.entrustmentGovernor[`${repoId}:${providerId}`] = decision.state;
       const activeCount = Object.values(s.tasks).filter((t) => t.repoId === repoId && ["running", "checking", "needs_permission", "needs_input"].includes(t.status)).length;
+      const coveredTaskIds = new Set(Object.values(s.managerFollowups)
+        .filter((r) => r.repoId === repoId && ["active", "paused"].includes(r.state))
+        .flatMap((r) => r.tasks.map((t) => t.taskId)));
       for (const r of Object.values(s.managerFollowups).filter((r) => r.repoId === repoId && r.state === "active").sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
         for (const t of r.tasks) {
           const task = s.tasks[t.taskId];
@@ -293,7 +458,7 @@ export class BoardSupervisor {
             }
             t.state = "done";
             t.nextCheckAt = null;
-            t.nextStep = task?.status === "accepted" ? "已由人验收" : "任务已结束";
+            t.nextStep = task?.status === "accepted" ? (r.autoAccept && t.action?.kind === "delivery" ? "已自动验收（项目检查通过）" : "已由人验收") : "任务已结束";
             continue;
           }
           if (t.boundaryKey !== followupTaskBoundary(task)) {
@@ -307,7 +472,7 @@ export class BoardSupervisor {
             continue;
           }
           if (["needs_permission", "needs_input", "context_review"].includes(task.status)
-            || (task.status === "delivery_review" && !r.repairTasks)) {
+            || (task.status === "delivery_review" && !r.repairTasks && !r.autoAccept)) {
             if (awaitingAction) {
               awaitingAction.status = "uncertain";
               awaitingAction.result = "任务已到人工边界，旧自动动作失效；等待核对回执。";
@@ -330,6 +495,14 @@ export class BoardSupervisor {
           }
           if (t.action?.status === "uncertain")
             continue;
+          // Stall bookkeeping: evaluate each finished action once. Observable
+          // progress (status, failure reason, latest main output) resets the counter.
+          if (t.action && ["succeeded", "failed"].includes(t.action.status) && t.stallEvaluatedActionId !== t.action.actionId) {
+            const key = progressKeyOf(task, s.agentRuns);
+            t.stallCount = t.action.progressKey !== null && t.action.progressKey === key ? t.stallCount + 1 : 0;
+            t.stallEvaluatedActionId = t.action.actionId;
+          }
+          const interval = decisionFor(task.runtimeSelection.target ?? r.target)?.intervalMs ?? CHECK_MS;
           if (["running", "checking"].includes(task.status)) {
             const rev = followupTaskRevision(task);
             if (t.state === "needs_human" && t.lastRevision === rev)
@@ -338,7 +511,7 @@ export class BoardSupervisor {
               const last = activity.get(task.id);
               t.checks++;
               t.lastAction = last ? `检查运行记录，最近活动：${last}` : "运行活动记录暂时无法读取。";
-              if (!last || this.now() - Date.parse(last) >= CHECK_MS || Date.parse(t.expiresAt) <= now) {
+              if (!last || this.now() - Date.parse(last) >= interval || Date.parse(t.expiresAt) <= now) {
                 t.state = "needs_human";
                 t.lastRevision = rev;
                 t.nextCheckAt = null;
@@ -347,9 +520,9 @@ export class BoardSupervisor {
               }
             }
             t.state = "waiting";
-            t.nextCheckAt ??= new Date(now + CHECK_MS).toISOString();
+            t.nextCheckAt ??= new Date(now + interval).toISOString();
             if (Date.parse(t.nextCheckAt) <= now)
-              t.nextCheckAt = new Date(now + CHECK_MS).toISOString();
+              t.nextCheckAt = new Date(now + interval).toISOString();
             t.nextStep = "任务运行中；状态变化或约定检查时间到达时检查，无需持续调用 Manager。";
             continue;
           }
@@ -357,9 +530,7 @@ export class BoardSupervisor {
           const due = t.nextCheckAt !== null && Date.parse(t.nextCheckAt) <= now;
           if (t.state === "needs_human" && t.lastRevision === rev)
             continue;
-          const latestMain = task.status === "needs_attention" ? Object.values(s.agentRuns)
-            .filter((run) => run.taskId === task.id && run.lane === "main")
-            .sort((a, b) => (a.startedAt ?? a.updatedAt).localeCompare(b.startedAt ?? b.updatedAt) || a.id.localeCompare(b.id)).at(-1) : undefined;
+          const latestMain = task.status === "needs_attention" ? latestMainRun(task.id, s.agentRuns) : undefined;
           if (task.status === "needs_attention" && isGeminiLimit(task, latestMain)) {
             if (t.nextCheckAt && !due && t.lastRevision === rev)
               continue;
@@ -380,18 +551,24 @@ export class BoardSupervisor {
               continue;
             }
             t.nextStep = "正在观察疑似 Gemini 限流；自动续跑尚未验证。可检查原会话后手动继续或取消。";
-            t.nextCheckAt = new Date(Math.min(now + CHECK_MS, Date.parse(t.expiresAt))).toISOString();
+            t.nextCheckAt = new Date(Math.min(now + interval, Date.parse(t.expiresAt))).toISOString();
             continue;
           }
           if (t.nextCheckAt && !due)
             continue;
-          if (picked || busy || Object.values(s.managerFollowups).some((other) => other.repoId === repoId && other.state === "active" && other.tasks.some((x) => x.action && ["prepared", "dispatched"].includes(x.action.status))))
+          if (picked || busy || repoHasInFlight(s))
             continue;
+          if (t.stallCount >= r.stallLimit) {
+            t.state = "needs_human";
+            t.nextCheckAt = null;
+            t.nextStep = `连续 ${t.stallCount} 次自动动作没有可观察进展（上限 ${r.stallLimit}）。请检查记录，决定下一步；恢复跟进不会重置停滞计数。`;
+            continue;
+          }
           const kind = task.status === "ready_to_run" && task.startMode !== "scheduled" && r.startTasks && activeCount < (s.repos[repoId]?.managerSupervisorMaxConcurrent ?? 1)
             ? "start"
             : task.status === "needs_attention" && r.repairTasks
               ? "attention"
-              : task.status === "delivery_review" && r.repairTasks
+              : task.status === "delivery_review" && (r.repairTasks || r.autoAccept)
                 ? "delivery"
                 : null;
           if (!kind) {
@@ -401,26 +578,77 @@ export class BoardSupervisor {
             t.nextStep = task.status === "needs_attention" ? `需要明确修正授权：${task.issue ?? "请检查失败记录"}` : "等待执行槽、计划时间或明确行动授权。";
             continue;
           }
-          if (t.attempts >= MAX_ATTEMPTS || Date.parse(t.expiresAt) <= now) {
+          const decision = decisionFor(task.runtimeSelection.target ?? r.target);
+          if (decision && !decision.allowAnyAction) {
+            t.state = "waiting";
+            t.nextCheckAt = new Date(now + decision.intervalMs).toISOString();
+            t.nextStep = decision.reason;
+            continue;
+          }
+          if ((kind === "start" || kind === "attention") && decision && !decision.allowExpensiveAction) {
+            t.state = "waiting";
+            t.nextCheckAt = new Date(now + decision.intervalMs).toISOString();
+            t.nextStep = `${decision.reason}（节流期间暂停启动新任务与修正）`;
+            continue;
+          }
+          if (Date.parse(t.expiresAt) <= now) {
             t.state = "needs_human";
             t.nextCheckAt = null;
-            t.nextStep = "同一事故已达到自动跟进上限，请决定下一步。";
+            t.nextStep = "同一事故已跟进超过约定期限，请决定下一步。";
             continue;
           }
           const policy: FollowupPolicy = { followupId: r.id, taskId: t.taskId, revision: r.revision, actionId: randomUUID(), taskRevision: rev, kind };
           t.attempts++;
           t.state = "acting";
           t.lastRevision = rev;
-          t.nextCheckAt = new Date(Math.min(now + CHECK_MS, Date.parse(t.expiresAt))).toISOString();
+          t.nextCheckAt = new Date(Math.min(now + interval, Date.parse(t.expiresAt))).toISOString();
           t.nextStep = kind === "start"
             ? "检查并启动已授权任务"
             : kind === "delivery"
-              ? "检查交付是否满足托付目标，未达标时通知负责人继续处理"
+              ? (r.autoAccept ? "检查交付；项目检查通过时自动验收" : "检查交付是否满足托付目标，未达标时通知负责人继续处理")
               : "检查失败证据，最多发送一次有界修正";
-          t.action = { ...policy, status: "prepared", runId: null, result: "动作已持久预留，等待派发。" };
+          t.action = { ...policy, status: "prepared", runId: null, result: "动作已持久预留，等待派发。", progressKey: progressKeyOf(task, s.agentRuns) };
+          const providerId = usageProviderIdForTarget(task.runtimeSelection.target ?? r.target);
+          if (providerId && decisions.has(providerId))
+            s.entrustmentGovernor[`${repoId}:${providerId}`] = recordGovernorAction(s.entrustmentGovernor[`${repoId}:${providerId}`]!, now, day);
           picked = { r: structuredClone(r), policy, task: structuredClone(task) };
         }
-        if (r.tasks.every((t) => t.state === "done")) {
+        // Triage: standing (project-wide) entrustments classify untriaged open
+        // tasks in a bounded Manager turn. Explicit-list entrustments never
+        // auto-triage; their list only changes through human instructions.
+        const untriaged = r.standing ? Object.values(s.tasks)
+          .filter((task) => task.repoId === repoId && !["accepted", "abandoned"].includes(task.status)
+            && !coveredTaskIds.has(task.id) && !r.declinedTaskIds.includes(task.id))
+          .sort((a, b) => a.createdAt.localeCompare(b.createdAt))
+          .map((task) => task.id) : [];
+        if (!untriaged.length) {
+          r.needsTriage = false;
+        }
+        else {
+          r.needsTriage = true;
+          const triageInFlight = r.triage && ["prepared", "dispatched"].includes(r.triage.status);
+          if (triageInFlight && r.triage!.checkAt && Date.parse(r.triage!.checkAt) <= now) {
+            r.triage!.status = "uncertain";
+            r.triage!.result = "约定检查时间已到，分诊回合仍无回执；未重发。";
+            r.triage!.checkAt = null;
+            r.triage!.retryAt = new Date(now + THROTTLED_CHECK_MS).toISOString();
+          }
+          else if (!triageInFlight && !picked && !busy && !repoHasInFlight(s)) {
+            const fresh = untriaged.some((id) => !(r.triage?.taskIds ?? []).includes(id));
+            const retryDue = !r.triage?.retryAt || Date.parse(r.triage.retryAt) <= now;
+            const decision = decisionFor(r.target);
+            if ((fresh || retryDue) && (!decision || decision.allowAnyAction)) {
+              const batch = untriaged.slice(0, MAX_TRIAGE_BATCH);
+              const policy: FollowupPolicy = { followupId: r.id, taskId: "", revision: r.revision, actionId: randomUUID(), taskRevision: "", kind: "triage" };
+              r.triage = { actionId: policy.actionId, revision: r.revision, status: "prepared", runId: null, result: "待分诊", taskIds: batch, checkAt: new Date(now + CHECK_MS).toISOString(), retryAt: null };
+              const providerId = usageProviderIdForTarget(r.target);
+              if (providerId && decisions.has(providerId))
+                s.entrustmentGovernor[`${repoId}:${providerId}`] = recordGovernorAction(s.entrustmentGovernor[`${repoId}:${providerId}`]!, now, day);
+              picked = { r: structuredClone(r), policy, task: null, triageTaskIds: batch };
+            }
+          }
+        }
+        if (!r.standing && r.tasks.length && r.tasks.every((t) => t.state === "done") && !r.needsTriage) {
           r.state = "completed";
           r.notice = "托付范围内的任务均已结束。";
         }
@@ -431,23 +659,45 @@ export class BoardSupervisor {
     const { r, policy, task } = picked as {
       r: ManagerFollowup;
       policy: FollowupPolicy;
-      task: TaskRecord;
+      task: TaskRecord | null;
+      triageTaskIds?: string[];
     };
     // The receipt can be delayed by the runtime. Keep reconciliation/timers
     // available; the persisted action already prevents duplicate dispatch.
     try {
-      await this.assertAuthorized(policy, task.id, "inspect_task");
-      void this.dispatch(repoId, r, policy, task).catch(() => undefined);
+      await this.assertAuthorized(policy, task?.id ?? "", "inspect_task");
+      void this.dispatch(repoId, r, policy, task, (picked as { triageTaskIds?: string[] }).triageTaskIds ?? []).catch(() => undefined);
     } catch (e) {
       await this.finishTurn(policy, e instanceof Error ? e.message : String(e));
     }
   }
-  private async dispatch(repoId: string, r: ManagerFollowup, policy: FollowupPolicy, task: TaskRecord): Promise<void> {
+  private async dispatch(repoId: string, r: ManagerFollowup, policy: FollowupPolicy, task: TaskRecord | null, triageTaskIds: string[]): Promise<void> {
     try {
-      const run = await this.runner.sendSupervisorDesk({ repoId, actionClass: policy.kind, targetRunId: r.targetRunId, policy,
-        message: ["[Manager Follow-up]", `Goal: ${r.goal}`, `Constraints: ${r.constraints}`, `Stop: ${r.stopCondition}`, `Human instruction: ${r.source.text}`, ...(r.latestInstruction ? [`Latest human boundary: ${r.latestInstruction.text}`] : []), `Target: ${task.id} (${task.title}). Action: ${policy.kind}.`, "Recheck this task. Only take the named authorized action, then stop. Never accept delivery, verify Context, change permissions/models/accounts, create sessions, or inspect another task.", policy.kind === "start" ? "Use inspect_task then start_task if still authorized." : policy.kind === "delivery" ? "Read the task status and transcript against the Goal and Stop condition. If required work (such as opening a PR, fixing CI, or addressing review comments) is still incomplete and authorized, send one message_task_owner to the existing idle session to continue; otherwise explain why it is ready for human delivery acceptance or needs a human decision (never call accept_task)." : "Read the task evidence. If a clear correction is authorized, send one message_task_owner to the existing idle session; otherwise explain the decision needed."].join("\n") });
+      const message = policy.kind === "triage"
+        ? ["[Manager Triage]", `Goal: ${r.goal}`, `Constraints: ${r.constraints}`, `Stop: ${r.stopCondition}`, `Human instruction: ${r.source.text}`, ...(r.latestInstruction ? [`Latest human boundary: ${r.latestInstruction.text}`] : []),
+          `New tasks awaiting classification: ${triageTaskIds.join(", ")}.`,
+          "Decide which of these tasks belong to this entrustment's goal. For each, either add it via update_manager_followup addTaskIds (in priority order) or exclude it via declineTaskIds. Use list_tasks or inspect_task to judge. Do not start tasks, accept deliveries, or change switches in this turn.",
+          r.createTasks ? "If the goal requires work no existing task captures, you may create_task for it and add it to the list." : "Do not create new tasks; this entrustment has not authorized it.",
+          "Stop after updating the list."].join("\n")
+        : ["[Manager Follow-up]", `Goal: ${r.goal}`, `Constraints: ${r.constraints}`, `Stop: ${r.stopCondition}`, `Human instruction: ${r.source.text}`, ...(r.latestInstruction ? [`Latest human boundary: ${r.latestInstruction.text}`] : []), `Target: ${task!.id} (${task!.title}). Action: ${policy.kind}.`, "Recheck this task. Only take the named authorized action, then stop. Never verify Context, change permissions/models/accounts, create sessions, or inspect another task.",
+          policy.kind === "start"
+            ? "Use inspect_task then start_task if still authorized."
+            : policy.kind === "delivery"
+              ? r.autoAccept
+                ? "Read the task status and transcript against the Goal and Stop condition. If the delivery satisfies them, call accept_task (the project check and Context gates still apply; a failed or unavailable check will refuse). If required work is still incomplete and authorized, send one message_task_owner to the existing idle session instead; otherwise explain the human decision needed."
+                : "Read the task status and transcript against the Goal and Stop condition. If required work (such as opening a PR, fixing CI, or addressing review comments) is still incomplete and authorized, send one message_task_owner to the existing idle session to continue; otherwise explain why it is ready for human delivery acceptance or needs a human decision (never call accept_task)."
+              : "Read the task evidence. If a clear correction is authorized, send one message_task_owner to the existing idle session; otherwise explain the decision needed."].join("\n");
+      const run = await this.runner.sendSupervisorDesk({ repoId, actionClass: policy.kind, targetRunId: r.targetRunId, policy, message });
       await this.store.update((s) => {
-        const t = s.managerFollowups[r.id]?.tasks.find((t) => t.taskId === task.id);
+        const record = s.managerFollowups[r.id];
+        if (policy.kind === "triage") {
+          if (record?.triage?.actionId === policy.actionId && record.triage.status === "prepared") {
+            record.triage.runId = run.id;
+            record.triage.status = "dispatched";
+          }
+          return;
+        }
+        const t = record?.tasks.find((t) => t.taskId === task!.id);
         if (t?.action?.actionId === policy.actionId) {
           t.action.runId = run.id;
           if (t.action.status === "prepared")
@@ -468,12 +718,57 @@ export class BoardSupervisor {
     this.timer = null;
     if (this.stopped)
       return;
-    const dates = (await this.list()).filter((r) => r.state === "active").flatMap((r) => r.tasks.filter((t) => ["waiting", "acting"].includes(t.state) && t.nextCheckAt).map((t) => Date.parse(t.nextCheckAt!)));
+    const dates = (await this.list()).filter((r) => r.state === "active").flatMap((r) => [
+      ...r.tasks.filter((t) => ["waiting", "acting"].includes(t.state) && t.nextCheckAt).map((t) => Date.parse(t.nextCheckAt!)),
+      ...(r.triage?.checkAt ? [Date.parse(r.triage.checkAt)] : []),
+      ...(r.needsTriage && r.triage?.retryAt ? [Date.parse(r.triage.retryAt)] : []),
+    ]);
     if (revision !== this.scheduleRevision || this.stopped || !dates.length)
       return;
     this.timer = setTimeout(() => { this.timer = null; void this.wake().catch(() => undefined); }, Math.max(100, Math.min(Math.min(...dates) - this.now(), 2147483647)));
     this.timer.unref();
   }
+}
+function newFollowupTask(taskId: string, task: TaskRecord, now: number) {
+  return { taskId, boundaryKey: followupTaskBoundary(task), state: "pending" as const, incidentId: randomUUID(), attempts: 0, stallCount: 0, stallEvaluatedActionId: null, checks: 0, expiresAt: new Date(now + MAX_WAIT_MS).toISOString(), nextCheckAt: null, lastRevision: null, lastAction: "托付已保存", nextStep: "检查当前任务事实", action: null };
+}
+function appendFollowupTasks(state: { tasks: Record<string, TaskRecord>; managerFollowups: Record<string, ManagerFollowup> }, r: ManagerFollowup, ids: string[], now: number): void {
+  for (const id of ids) {
+    if (r.tasks.some((t) => t.taskId === id))
+      continue;
+    const task = state.tasks[id];
+    if (!task || task.repoId !== r.repoId || ["accepted", "abandoned"].includes(task.status))
+      throw new Error(`Task ${id} is not an open task in this project.`);
+    if (Object.values(state.managerFollowups).some((other) => other.id !== r.id && !["cancelled", "completed"].includes(other.state) && other.tasks.some((t) => t.taskId === id)))
+      throw new Error(`Task ${id} already has a follow-up; update that arrangement instead.`);
+    r.tasks.push(newFollowupTask(id, task, now));
+    r.declinedTaskIds = r.declinedTaskIds.filter((declined) => declined !== id);
+  }
+  if (r.tasks.length > 32)
+    throw new Error("A follow-up tracks at most 32 tasks.");
+}
+function declineFollowupTasks(r: ManagerFollowup, ids: string[]): void {
+  for (const id of ids) {
+    const index = r.tasks.findIndex((t) => t.taskId === id);
+    if (index >= 0) {
+      const t = r.tasks[index]!;
+      if (t.action && ["prepared", "dispatched"].includes(t.action.status)) {
+        t.action.status = "uncertain";
+        t.action.result = "任务已被移出托管范围，旧动作不会重发。";
+      }
+      r.tasks.splice(index, 1);
+    }
+    if (!r.declinedTaskIds.includes(id))
+      r.declinedTaskIds.push(id);
+  }
+}
+function latestMainRun(taskId: string, runs: Record<string, AgentRun>): AgentRun | undefined {
+  return Object.values(runs)
+    .filter((run) => run.taskId === taskId && run.lane === "main")
+    .sort((a, b) => (a.startedAt ?? a.updatedAt).localeCompare(b.startedAt ?? b.updatedAt) || a.id.localeCompare(b.id)).at(-1);
+}
+function progressKeyOf(task: TaskRecord, runs: Record<string, AgentRun>): string {
+  return followupProgressKey(task, latestMainRun(task.id, runs)?.outputFingerprint ?? null);
 }
 function isGeminiLimit(task: TaskRecord, run?: AgentRun): boolean {
   const issue = task.issue ?? run?.issue ?? "";

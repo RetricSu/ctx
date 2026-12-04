@@ -105,6 +105,7 @@ export const DESKTOP_IPC = {
   removeProject: "ctx-desktop:project:remove",
   updateProjectAcceptCheck: "ctx-desktop:project:update-accept-check",
   listManagerFollowups: "ctx-desktop:manager-followups:list",
+  entrustmentStatus: "ctx-desktop:manager-followups:status",
   updateManagerFollowup: "ctx-desktop:manager-followups:update",
   managerFollowupsEvent: "ctx-desktop:manager-followups:event",
   updateProjectSupervisorMode: "ctx-desktop:project:update-supervisor-mode",
@@ -331,6 +332,22 @@ export interface UsageEventPayload {
   refreshing: boolean;
 }
 
+/** Heartbeat projection of the entrustment governor for one project. */
+export interface EntrustmentProviderStatus {
+  providerId: string;
+  tier: "normal" | "throttled" | "paused";
+  reason: string;
+  dayActions: number;
+  avgActionCostPercent: number | null;
+  updatedAt: string;
+}
+export interface EntrustmentStatus {
+  providers: EntrustmentProviderStatus[];
+  /** Earliest scheduled automatic check across active entrustments. */
+  nextCheckAt: string | null;
+  needsTriage: boolean;
+}
+
 export interface InspectUsageInput {
   includeExperimental: boolean;
 }
@@ -517,6 +534,7 @@ export interface DesktopApi {
   updateProjectAcceptCheck(input: UpdateProjectAcceptCheckInput): Promise<SavedProject>;
   updateProjectSupervisorMode(input: UpdateProjectSupervisorModeInput): Promise<SavedProject>;
   listManagerFollowups(repoId: string): Promise<ManagerFollowup[]>;
+  entrustmentStatus(repoId: string): Promise<EntrustmentStatus>;
   updateManagerFollowup(input: UpdateManagerFollowupInput): Promise<ManagerFollowup>;
   onManagerFollowupsEvent(listener: (items: ManagerFollowup[]) => void): () => void;
   listTasks(): Promise<TaskRecord[]>;
@@ -976,8 +994,8 @@ export function isManagerSupervisorMode(value: unknown): value is ManagerSupervi
   return typeof value === "string" && (MANAGER_SUPERVISOR_MODES as readonly string[]).includes(value);
 }
 
-export type SupervisorActionClass = "delivery" | "attention" | "start";
-export const SUPERVISOR_ACTION_CLASSES = ["delivery", "attention", "start"] as const;
+export type SupervisorActionClass = "delivery" | "attention" | "start" | "triage";
+export const SUPERVISOR_ACTION_CLASSES = ["delivery", "attention", "start", "triage"] as const;
 export function isSupervisorActionClass(value: unknown): value is SupervisorActionClass {
   return typeof value === "string" && (SUPERVISOR_ACTION_CLASSES as readonly string[]).includes(value);
 }

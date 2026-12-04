@@ -144,7 +144,7 @@ test("DesktopStateStore migrates schema v1 to v7 once without losing records", a
   const second = await store.read();
   const persisted = JSON.parse(readFileSync(statePath, "utf8")) as Record<string, unknown>;
 
-  assert.equal(first.schemaVersion, 9);
+  assert.equal(first.schemaVersion, 10);
   assert.deepEqual(first.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.deepEqual(first.agentSquads, {});
   assert.deepEqual(first.squadAssignments, {});
@@ -167,7 +167,7 @@ test("DesktopStateStore migrates schema v1 to v7 once without losing records", a
   assert.equal(first.agents[MANAGER_AGENT_ID]?.accessCeiling, "full");
   assert.equal(first.preferences.defaultAgentId, GENERALIST_AGENT_ID);
   assert.deepEqual(second.agents, first.agents);
-  assert.equal(persisted.schemaVersion, 9);
+  assert.equal(persisted.schemaVersion, 10);
   assert.equal("workflows" in persisted, false);
 });
 
@@ -184,7 +184,7 @@ test("DesktopStateStore migrates schema v3 by dropping playbook fields", async (
   })}\n`);
   const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const migrated = await next.read();
-  assert.equal(migrated.schemaVersion, 9);
+  assert.equal(migrated.schemaVersion, 10);
   assert.deepEqual(migrated.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.deepEqual(migrated.agentSquads, {});
   assert.equal("workflows" in migrated, false);
@@ -206,7 +206,7 @@ test("DesktopStateStore migrates schema v4 by adding empty squads and defaultOwn
   writeFileSync(path.join(stateRoot, "desktop-state.json"), `${JSON.stringify(v4)}\n`);
   const next = new DesktopStateStore({ stateRoot, now: () => new Date(NOW) });
   const migrated = await next.read();
-  assert.equal(migrated.schemaVersion, 9);
+  assert.equal(migrated.schemaVersion, 10);
   assert.deepEqual(migrated.preferences.defaultOwner, { type: "agent", id: GENERALIST_AGENT_ID });
   assert.equal(Object.keys(migrated.agentSquads).length, 0);
   assert.equal(Object.keys(migrated.squadAssignments).length, 0);
@@ -375,11 +375,11 @@ test("DesktopStateStore externalizes diffs, archives cold reviews, and lazy-load
     handoffs: Record<string, { exactDiff: string }>;
   };
 
-  assert.equal(migrated.schemaVersion, 9);
+  assert.equal(migrated.schemaVersion, 10);
   assert.equal(migrated.deliveryReviews.task_hot?.diffText, "");
   assert.equal(migrated.deliveryReviews.task_cold, undefined);
   assert.equal(migrated.handoffs.handoff_1?.exactDiff, "");
-  assert.equal(persisted.schemaVersion, 9);
+  assert.equal(persisted.schemaVersion, 10);
   assert.equal(persisted.deliveryReviews.task_hot?.diffText, "");
   assert.equal("task_cold" in persisted.deliveryReviews, false);
   assert.equal(persisted.handoffs.handoff_1?.exactDiff, "");

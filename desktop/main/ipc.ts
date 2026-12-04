@@ -171,6 +171,10 @@ export function registerDesktopIpc(
     assertTrustedSender(event); assertString(repoId, "repoId");
     return runService.listManagerFollowups(repoId);
   });
+  ipcMain.handle(DESKTOP_IPC.entrustmentStatus, async (event, repoId: unknown) => {
+    assertTrustedSender(event); assertString(repoId, "repoId");
+    return runService.entrustmentStatus(repoId);
+  });
   ipcMain.handle(DESKTOP_IPC.updateManagerFollowup, async (event, input: unknown) => {
     assertTrustedSender(event);
     return runService.updateManagerFollowup(parseFollowupUpdate(input));

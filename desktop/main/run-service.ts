@@ -1,5 +1,5 @@
 import { managerFollowupTools } from "./manager-followup-tools.js";
-import { parseFollowupTaskIds, type ManagerEntrustmentScope } from "../shared/manager-followups.js";
+import { parseFollowupTaskIds, parseFollowupTaskIdsAllowEmpty, type ManagerEntrustmentScope } from "../shared/manager-followups.js";
 import type { FollowupPolicy, ManagerFollowup, CreateManagerFollowupInput, UpdateManagerFollowupInput } from "../shared/manager-followups.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -24,7 +24,6 @@ import { RuntimeEventQueue } from "./runtime-event-queue.js";
 import { WorkflowService } from "./workflow-service.js";
 import {
   BoardSupervisor,
-  SUPERVISOR_ACTION_ALLOWED_TOOLS,
 } from "./board-supervisor.js";
 import type { UsageService } from "./usage-service.js";
 import { openAgentToolSession, selectTools, type AgentToolSession, type ToolApprovalRequest, type ToolContext } from "./agent-tools.js";
@@ -225,6 +224,7 @@ import type {
   TaskQuestionResponseInput,
   TaskAccessMode,
   TaskRecord,
+  EntrustmentStatus,
   TaskStatus,
   TaskRunEvent,
   TaskRunResult,
@@ -388,6 +388,15 @@ export class TaskRunService {
       store,
       nowMs: this.nowMs,
       runner: {
+        usageWindow: (providerId) => {
+          if (!this.usageService) return null;
+          const provider = this.usageService.snapshot({ includeExperimental: true }).providers.find((p) => p.id === providerId);
+          if (!provider) return null;
+          const limiting = provider.windows.filter((w) => w.usedPercent !== null).reduce<(typeof provider.windows)[number] | null>((current, candidate) =>
+            !current || (candidate.usedPercent ?? -1) > (current.usedPercent ?? -1) ? candidate : current, null);
+          if (!limiting) return { usedPercent: null, resetsAt: null, windowDurationMinutes: null, confidence: provider.confidence };
+          return { usedPercent: limiting.usedPercent, resetsAt: limiting.resetsAt, windowDurationMinutes: limiting.windowDurationMinutes, confidence: provider.confidence };
+        },
         lastTaskActivity: async (taskId) => {
           const main = (await this.workflowService.listTaskAgentRuns(taskId)).filter((r) => r.lane === "main").at(-1);
           if (!main) return null;
@@ -441,6 +450,26 @@ export class TaskRunService {
 
   listManagerFollowups(repoId?: string) { return this.supervisor.list(repoId); }
   subscribeManagerFollowups(listener: (items: ManagerFollowup[]) => void) { return this.supervisor.subscribe(listener); }
+  async entrustmentStatus(repoId: string): Promise<EntrustmentStatus> {
+    const [items, governors] = await Promise.all([this.supervisor.list(repoId), this.supervisor.governorStates(repoId)]);
+    const active = items.filter((r) => r.state === "active");
+    const dates = active.flatMap((r) => [
+      ...r.tasks.filter((t) => ["waiting", "acting"].includes(t.state) && t.nextCheckAt).map((t) => t.nextCheckAt!),
+      ...(r.triage?.checkAt ? [r.triage.checkAt] : []),
+    ]).sort();
+    return {
+      providers: Object.entries(governors).map(([providerId, state]) => ({
+        providerId,
+        tier: state.tier,
+        reason: state.reason,
+        dayActions: state.dayActions,
+        avgActionCostPercent: state.avgActionCostPercent,
+        updatedAt: state.updatedAt,
+      })),
+      nextCheckAt: dates[0] ?? null,
+      needsTriage: active.some((r) => r.needsTriage),
+    };
+  }
   async updateManagerFollowup(input: UpdateManagerFollowupInput) {
     const record = (await this.supervisor.list()).find((r) => r.id === input.id);
     if (record) this.invalidateManagerInstruction(record.repoId);
@@ -467,16 +496,21 @@ export class TaskRunService {
     const source = this.humanFollowupSource(active);
     const scope = active.currentHumanMessage?.entrustment;
     if (scope) {
-      const ids = parseFollowupTaskIds(input.taskIds);
+      const ids = parseFollowupTaskIdsAllowEmpty(input.taskIds);
       if (scope.taskIds.length !== ids.length || ids.some((id, index) => id !== scope.taskIds[index]))
         throw new Error("Save exactly the tasks selected by the human, in their original priority order.");
-      if ((input.startTasks && !scope.startTasks) || (input.repairTasks && !scope.repairTasks))
+      if ((input.startTasks && !scope.startTasks) || (input.repairTasks && !scope.repairTasks)
+        || (input.autoAccept && !scope.autoAccept) || (input.createTasks && !scope.createTasks))
         throw new Error("Requested actions exceed the human-selected entrustment scope.");
     }
     return JSON.stringify(await this.supervisor.create(await this.repoIdForRun(active.taskId), input, source, active.target, () => active.currentHumanMessage?.id === source.messageId));
   }
   private async updateManagerFollowupFromTool(context: ToolContext, input: UpdateManagerFollowupInput): Promise<string> {
     const active = this.activeForTool(context);
+    // An authorized triage turn maintains its own entrustment's task list only;
+    // switches, budget, goal and boundaries stay human-only.
+    if (active.currentFollowupPolicy?.kind === "triage")
+      return JSON.stringify(await this.supervisor.triageUpdate(active.currentFollowupPolicy, input));
     const source = this.humanFollowupSource(active);
     return JSON.stringify(await this.supervisor.update(input, await this.repoIdForRun(active.taskId), source, active.target, () => active.currentHumanMessage?.id === source.messageId));
   }
@@ -4987,7 +5021,7 @@ ${message}`;
       if (!actionClass) {
         return { allowed: false, reason: `Tool "${toolName}" is not permitted during a Manager Supervisor turn without an action class.` };
       }
-      const allowedTools = SUPERVISOR_ACTION_ALLOWED_TOOLS[actionClass];
+      const allowedTools = await this.supervisor.allowedToolsFor(p);
       if (!allowedTools || !allowedTools.includes(toolName)) {
         return {
           allowed: false,
@@ -5581,6 +5615,8 @@ ${message}`;
       throw new Error(`Task must be in delivery_review before accepting delivery; found ${task.status}.`);
     }
     const receipt = await this.acceptDelivery(task.id, { skipCheck: false });
+    if (active.currentFollowupPolicy?.kind === "delivery")
+      await this.supervisor.result(active.currentFollowupPolicy, `已自动验收 ${task.title}（项目检查通过）`);
     await this.recordAndEmit(active, {
       taskId: active.taskId,
       kind: "status",

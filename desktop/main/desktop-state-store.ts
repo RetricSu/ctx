@@ -1,4 +1,5 @@
-import { assertManagerFollowup, type ManagerFollowup } from "../shared/manager-followups.js";
+import { assertManagerFollowup, DEFAULT_STALL_LIMIT, type ManagerFollowup } from "../shared/manager-followups.js";
+import type { GovernorState } from "./entrustment-governor.js";
 import { randomBytes } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -29,7 +30,7 @@ import type {
 import { isDeskTaskId, isRosterOwner, MANAGER_AGENT_ID } from "../shared/ipc.js";
 import { defaultRuntimeTarget } from "./agent-runtime.js";
 
-export const DESKTOP_STATE_SCHEMA_VERSION = 9;
+export const DESKTOP_STATE_SCHEMA_VERSION = 10;
 export const GENERALIST_AGENT_ID = "agent_generalist";
 export { MANAGER_AGENT_ID };
 const COLD_TASK_STATUSES = new Set(["accepted", "abandoned"]);
@@ -54,9 +55,11 @@ export interface ProjectRecord {
   sidebarOrder?: number;
 }
 
-export interface DesktopStateV9 {
-  schemaVersion: 9;
+export interface DesktopStateV10 {
+  schemaVersion: 10;
   managerFollowups: Record<string, ManagerFollowup>;
+  /** Entrustment governor state, keyed `${repoId}:${usageProviderId}`. */
+  entrustmentGovernor: Record<string, GovernorState>;
   repos: Record<string, ProjectRecord>;
   tasks: Record<string, TaskRecord>;
   candidates: Record<string, CandidateRecord>;
@@ -72,11 +75,12 @@ export interface DesktopStateV9 {
   preferences: AgentPreferences;
 }
 
-/** @deprecated Use DesktopStateV9. Kept as aliases so existing service imports compile during the bump. */
-export type DesktopStateV7 = DesktopStateV9;
-export type DesktopStateV6 = DesktopStateV9;
-export type DesktopStateV5 = DesktopStateV9;
-export type DesktopStateV4 = DesktopStateV9;
+/** @deprecated Use DesktopStateV10. Kept as aliases so existing service imports compile during the bump. */
+export type DesktopStateV9 = DesktopStateV10;
+export type DesktopStateV7 = DesktopStateV10;
+export type DesktopStateV6 = DesktopStateV10;
+export type DesktopStateV5 = DesktopStateV10;
+export type DesktopStateV4 = DesktopStateV10;
 
 type DeepReadonly<T> = T extends object ? { readonly [K in keyof T]: DeepReadonly<T[K]> } : T;
 
@@ -422,6 +426,7 @@ export function emptyDesktopState(now: string): DesktopStateV4 {
   return {
     schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
     managerFollowups: {},
+    entrustmentGovernor: {},
     repos: {},
     tasks: {},
     candidates: {},
@@ -442,10 +447,35 @@ export function emptyDesktopState(now: string): DesktopStateV4 {
 }
 
 export function migrateDesktopState(value: unknown, now: string): DesktopStateV4 {
+  if (isRecord(value) && value.schemaVersion === 9) {
+    const cloned = structuredClone(value);
+    cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
+    cloned.entrustmentGovernor = {};
+    for (const record of Object.values(cloned.managerFollowups as Record<string, Record<string, unknown>>)) {
+      // v9 follow-ups predate standing entrustments: new switches default off,
+      // no inherited auto-accept or task-creation authority.
+      record.autoAccept ??= false;
+      record.createTasks ??= false;
+      record.budgetShare ??= null;
+      record.stallLimit ??= DEFAULT_STALL_LIMIT;
+      record.declinedTaskIds ??= [];
+      record.needsTriage ??= false;
+      record.triage ??= null;
+      record.standing ??= false;
+      for (const t of record.tasks as Record<string, unknown>[]) {
+        t.stallCount ??= 0;
+        t.stallEvaluatedActionId ??= null;
+        const action = t.action as Record<string, unknown> | null;
+        if (action) action.progressKey ??= null;
+      }
+    }
+    return cloned as unknown as DesktopStateV4;
+  }
   if (isRecord(value) && (value.schemaVersion === 7 || value.schemaVersion === 8)) {
     const cloned = structuredClone(value);
     cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
     cloned.managerFollowups = {};
+    cloned.entrustmentGovernor = {};
     // Keep historical capacity data readable, but never inherit its execution authority.
     cloned.legacyCapacityRecovery = value.capacityRecoveries ?? {};
     const recoveries = isRecord(value.capacityRecoveries) ? value.capacityRecoveries : {};
@@ -588,6 +618,7 @@ function migrateDesktopStateV5(value: Record<string, unknown>): DesktopStateV4 {
   const cloned = structuredClone(value);
   stripLegacyAgentFields(cloned);
   cloned.managerFollowups ??= {};
+  cloned.entrustmentGovernor ??= {};
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -596,6 +627,7 @@ function migrateDesktopStateV6(value: Record<string, unknown>): DesktopStateV4 {
   const cloned = structuredClone(value);
   stripLegacyAgentFields(cloned);
   cloned.managerFollowups ??= {};
+  cloned.entrustmentGovernor ??= {};
   cloned.schemaVersion = DESKTOP_STATE_SCHEMA_VERSION;
   return cloned as unknown as DesktopStateV4;
 }
@@ -606,6 +638,7 @@ export function assertDesktopStateV4(value: unknown): asserts value is DesktopSt
   }
   for (const key of [
     "managerFollowups",
+    "entrustmentGovernor",
     "repos",
     "tasks",
     "candidates",
@@ -720,6 +753,7 @@ function sortDesktopState(state: DesktopStateV4): DesktopStateV4 {
   return {
     schemaVersion: DESKTOP_STATE_SCHEMA_VERSION,
     managerFollowups: sort(state.managerFollowups),
+    entrustmentGovernor: sort(state.entrustmentGovernor),
     ...("legacyCapacityRecovery" in state ? { legacyCapacityRecovery: state.legacyCapacityRecovery } : {}),
     repos: sort(state.repos),
     tasks: sort(state.tasks),

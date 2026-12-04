@@ -45,7 +45,7 @@ try {
     ids.push(task.id);
   }
   console.log(JSON.stringify({ root, repoId: preflight.repoId, taskIds: ids, runtime: "codex", model: "existing configured default" }));
-  const entrustment = { taskIds: ids, startTasks: true, repairTasks: true };
+  const entrustment = { taskIds: ids, startTasks: true, repairTasks: true, autoAccept: false, createTasks: false };
   const message = buildManagerEntrustment(await project.listTasks(), ids, "按所选顺序启动这两个隔离测试任务，推进到交付待审。失败先排查，权限、产品决定或验收交给我。请保存跟进安排。", entrustment);
   await runs.sendManagerDesk({ repoId: preflight.repoId, runtimeTarget: target, message, entrustment });
   const deadline = Date.now() + 7 * 60000;
