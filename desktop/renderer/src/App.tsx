@@ -53,6 +53,7 @@ import type {
   TaskAccessMode,
   TaskStartMode,
   TaskRecord,
+  EntrustmentStatus,
   TaskRunEvent,
   AbortToolCallInput,
   AppSettings,
@@ -253,6 +254,7 @@ export function App(): ReactElement {
   const [usageSnapshot, setUsageSnapshot] = useState<UsageSnapshot | null>(null);
   const [usageLoading, setUsageLoading] = useState(false);
   const [managerFollowups, setManagerFollowups] = useState<ManagerFollowup[]>([]);
+  const [entrustmentStatus, setEntrustmentStatus] = useState<EntrustmentStatus | null>(null);
   const [followupsLoading, setFollowupsLoading] = useState(false);
   const [projects, setProjects] = useState<SavedProject[]>([]);
   const [createProjectOpen, setCreateProjectOpen] = useState(false);
@@ -1638,11 +1640,14 @@ export function App(): ReactElement {
     const api = window.ctxDesktop;
     const repoId = activeProject?.repoId;
     setManagerFollowups([]);
+    setEntrustmentStatus(null);
     if (!api || !repoId) return;
     let disposed = false;
     let received = false;
     setFollowupsLoading(true);
-    const unsubscribe = api.onManagerFollowupsEvent((items) => { received = true; setManagerFollowups(items.filter((r) => r.repoId === repoId)); setFollowupsLoading(false); });
+    const refreshStatus = () => { void api.entrustmentStatus(repoId).then((status) => { if (!disposed) setEntrustmentStatus(status); }).catch(() => undefined); };
+    const unsubscribe = api.onManagerFollowupsEvent((items) => { received = true; setManagerFollowups(items.filter((r) => r.repoId === repoId)); setFollowupsLoading(false); refreshStatus(); });
+    refreshStatus();
     void api.listManagerFollowups(repoId).then((items) => { if (!disposed && !received) setManagerFollowups(items); }).catch((e) => { if (!disposed) setNotice(errorMessage(e)); }).finally(() => { if (!disposed) setFollowupsLoading(false); });
     return () => { disposed = true; unsubscribe(); };
   }, [activeProject?.repoId]);
@@ -3930,6 +3935,7 @@ export function App(): ReactElement {
               followups={activeProject ? {
                 items: managerFollowups,
                 tasks: projectTasks,
+                status: entrustmentStatus,
                 loading: followupsLoading,
                 migrationNotice: activeProject.managerFollowupMigrationNotice,
                 onUpdate: (input) => window.ctxDesktop!.updateManagerFollowup(input),

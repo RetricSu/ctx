@@ -124,7 +124,7 @@ async function setupFollowup(scoped = false) {
   const runs = new TaskRunService(project, factory);
   const a = await project.createTask({ repoId: preflight.repoId, title: "A", checkCommand: "" });
   const b = await project.createTask({ repoId: preflight.repoId, title: "B", checkCommand: "" });
-  const desk = await runs.sendManagerDesk({ repoId: preflight.repoId, ...(scoped ? { entrustment: { taskIds: [a.id, b.id], startTasks: false, repairTasks: false } } : {}), message: "盯住 A/B，按优先级启动已授权任务；失败先排查，验收找我。", runtimeTarget: DEFAULT_TARGET });
+  const desk = await runs.sendManagerDesk({ repoId: preflight.repoId, ...(scoped ? { entrustment: { taskIds: [a.id, b.id], startTasks: false, repairTasks: false, autoAccept: false, createTasks: false } } : {}), message: "盯住 A/B，按优先级启动已授权任务；失败先排查，验收找我。", runtimeTarget: DEFAULT_TARGET });
   const manager = services[0]!;
   const tools = manager.starts[0]!.toolSession!;
   const create = async (taskIds = [a.id, b.id].join(",")) => JSON.parse(await tools.invoke("create_manager_followup", { goal: "推进 A/B", taskIds, constraints: "原会话内修正；不自动验收", stopCondition: "完成或需要授权与产品决定", startTasks: true, repairTasks: true })) as ManagerFollowup;
@@ -175,7 +175,7 @@ test("structured entrustment enforces the human selection and action ceiling bef
     const [record] = await x.runs.listManagerFollowups();
     assert.deepEqual(record?.tasks.map((task) => task.taskId), [x.a.id, x.b.id]);
     assert.equal(record?.startTasks, false);
-    await x.runs.sendManagerDesk({ repoId: x.preflight.repoId, message: "单独观察第三项", entrustment: { taskIds: [third.id], startTasks: false, repairTasks: false } });
+    await x.runs.sendManagerDesk({ repoId: x.preflight.repoId, message: "单独观察第三项", entrustment: { taskIds: [third.id], startTasks: false, repairTasks: false, autoAccept: false, createTasks: false } });
     await assert.rejects(x.tools.invoke("create_manager_followup", input), /human/);
     await x.tools.invoke("create_manager_followup", { ...input, taskIds: third.id });
     const records = await x.runs.listManagerFollowups();
@@ -370,4 +370,27 @@ test("a newer Desktop pause revokes the old human turn's ability to resume or re
     await assert.rejects(x.create(x.a.id),/turn has ended|current human/);
     assert.equal((await x.runs.listManagerFollowups())[0]!.state,"cancelled");
   }finally{await x.runs.shutdown();}
+});
+test("a triage turn with createTasks queues tasks without starting runs or schedules", async () => {
+  const x = await setupFollowup();
+  try {
+    await x.tools.invoke("create_manager_followup", { goal: "盯住整个项目", taskIds: "", constraints: "权限找我", stopCondition: "需要决定时停下", startTasks: true, repairTasks: false, createTasks: true });
+    x.idle();
+    // The standing entrustment dispatches a triage turn for the uncovered tasks.
+    await waitFor(() => x.manager.prompts.length === 2);
+    assert.match(x.manager.prompts[1]!.prompt, /Manager Triage/);
+    const before = x.services.length;
+    const output = await x.tools.invoke("create_task", { title: "spawned-by-triage", autostart: true });
+    assert.match(String(output), /without starting|does not change this task/i);
+    const spawned = (await x.project.listTasks()).find((t) => t.title === "spawned-by-triage")!;
+    // autostart was forced off: the dispatcher owns starts, with metering.
+    assert.equal(spawned.status, "ready_to_run");
+    assert.equal(x.services.length, before);
+    await assert.rejects(x.tools.invoke("create_task", { title: "scheduled", startMode: "scheduled", scheduledAt: new Date(Date.now() + 60000).toISOString() }), /cannot schedule/);
+    // Starting it directly is outside the triage allowlist.
+    await assert.rejects(x.tools.invoke("start_task", { taskId: spawned.id }));
+  }
+  finally {
+    await x.runs.shutdown();
+  }
 });

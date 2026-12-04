@@ -148,6 +148,7 @@ const api: DesktopApi = Object.freeze({
   removeProject: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.removeProject, repoId),
   updateProjectAcceptCheck: (input: UpdateProjectAcceptCheckInput) => ipcRenderer.invoke(DESKTOP_IPC.updateProjectAcceptCheck, input),
   listManagerFollowups: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.listManagerFollowups, repoId),
+  entrustmentStatus: (repoId: string) => ipcRenderer.invoke(DESKTOP_IPC.entrustmentStatus, repoId),
   updateManagerFollowup: (input: UpdateManagerFollowupInput) => ipcRenderer.invoke(DESKTOP_IPC.updateManagerFollowup, input),
   onManagerFollowupsEvent: (listener: (items: ManagerFollowup[]) => void) => {
     const wrapped = (_event: Electron.IpcRendererEvent, items: ManagerFollowup[]) => listener(items);

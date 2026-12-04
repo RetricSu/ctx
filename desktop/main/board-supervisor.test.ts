@@ -173,10 +173,10 @@ test("restart reconciles an already-started action and never replays uncertain s
     restarted.stop();
   }
 });
-test("failure budget survives run/revision changes, short output and restart", async () => {
+test("stall detection hands a no-progress task back after the configured limit", async () => {
   const x = await setup([task("a", { status: "needs_attention", issue: "build failed" })]);
   try {
-    await x.create();
+    await x.create(undefined, { stallLimit: 2 });
     x.setBusy(false);
     await x.supervisor.reconcile("repo");
     await x.supervisor.result(x.calls[0]!, "one correction");
@@ -186,10 +186,35 @@ test("failure budget survives run/revision changes, short output and restart", a
     await x.supervisor.result(x.calls[1]!, "second correction");
     await x.store.update((s) => { s.tasks.a!.updatedAt = "2026-11-11T10:02:00Z"; });
     await x.supervisor.reconcile("repo");
+    // Same status, issue and output: no observable progress, so the stall
+    // counter reaches the limit and the task stops without another dispatch.
     assert.equal(x.calls.length, 2);
-    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.state, "needs_human");
+    const entry = (await x.supervisor.list())[0]!.tasks[0]!;
+    assert.equal(entry.state, "needs_human");
+    assert.equal(entry.stallCount, 2);
     const persisted = await new DesktopStateStore({ stateRoot: x.stateRoot }).readSection("managerFollowups");
     assert.equal(Object.values(persisted)[0]!.tasks[0]!.attempts, 2);
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("observable progress resets the stall counter instead of consuming the limit", async () => {
+  const x = await setup([task("a", { status: "needs_attention", issue: "build failed" })]);
+  try {
+    await x.create(undefined, { stallLimit: 2 });
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    await x.supervisor.result(x.calls[0]!, "one correction");
+    await x.supervisor.reconcile("repo");
+    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.stallCount, 1);
+    // The failure reason changes: observable progress, counter resets.
+    await x.store.update((s) => { s.tasks.a!.issue = "different failure"; });
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 2);
+    await x.supervisor.result(x.calls[1]!, "second correction");
+    await x.supervisor.reconcile("repo");
+    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.stallCount, 0);
   }
   finally {
     x.supervisor.stop();
@@ -204,7 +229,11 @@ test("invalid/duplicate/cross-project scope and authorization expansion are reje
     await assert.rejects(x.create("a"));
     await assert.rejects(x.supervisor.update({ id: r.id, operation: "update", taskIds: "a,b" }));
     await x.supervisor.update({ id: r.id, operation: "update", startTasks: false });
-    await assert.rejects(x.supervisor.update({ id: r.id, operation: "update", startTasks: true }));
+    // Widening switches without a human instruction source is rejected...
+    await assert.rejects(x.supervisor.update({ id: r.id, operation: "update", startTasks: true }, "repo"));
+    // ...but the human surface (IPC, no repoId) may adjust switches.
+    await x.supervisor.update({ id: r.id, operation: "update", startTasks: true, autoAccept: true });
+    assert.equal((await x.supervisor.list())[0]!.autoAccept, true);
     await x.supervisor.suspend("repo");
     assert.equal((await x.supervisor.list())[0]!.state, "paused");
   }
@@ -220,7 +249,7 @@ test("v7/v8 migration disables legacy autonomy and preserves historical capacity
     delete (raw as Partial<typeof raw>).managerFollowups;
     await writeFile(path.join(dir, "desktop-state.json"), JSON.stringify(raw));
     const s = await new DesktopStateStore({ stateRoot: dir }).read();
-    assert.equal(s.schemaVersion, 9);
+    assert.equal(s.schemaVersion, 10);
     assert.deepEqual(s.managerFollowups, {});
     assert.equal(s.repos.repo?.managerSupervisorMode, "off");
     assert.ok(s.repos.repo?.managerFollowupMigrationNotice);
@@ -421,6 +450,196 @@ test("a delayed runtime acknowledgement cannot block reconciliation or cause a l
     await assert.rejects(x.supervisor.assertAuthorized(x.calls[0]!, "a", "start_task"));
   } finally {
     release();
+    x.supervisor.stop();
+  }
+});
+test("standing entrustment triages new tasks; declines persist; fresh tasks bypass backoff", async () => {
+  const x = await setup();
+  try {
+    const r = await x.create("", { startTasks: false, repairTasks: false });
+    assert.equal(r.standing, true);
+    assert.equal(r.needsTriage, true);
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    assert.equal(x.calls[0]!.kind, "triage");
+    assert.equal(x.calls[0]!.taskId, "");
+    // The triage turn maintains the list: add A, decline B.
+    await x.supervisor.triageUpdate(x.calls[0]!, { id: r.id, operation: "update", addTaskIds: "a" });
+    await x.supervisor.triageUpdate(x.calls[0]!, { id: r.id, operation: "update", declineTaskIds: "b" });
+    const after = (await x.supervisor.list())[0]!;
+    assert.deepEqual(after.tasks.map((t) => t.taskId), ["a"]);
+    assert.deepEqual(after.declinedTaskIds, ["b"]);
+    assert.equal(after.triage?.status, "succeeded");
+    assert.equal(after.state, "active");
+    assert.equal(after.revision, r.revision);
+    // Nothing untriaged remains: no new triage turn.
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    assert.equal((await x.supervisor.list())[0]!.needsTriage, false);
+    // A genuinely new task is triaged immediately despite the succeeded triage.
+    await x.store.update((s) => { s.tasks.c = task("c"); });
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 2);
+    assert.equal(x.calls[1]!.kind, "triage");
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("triage turns cannot change switches, budget, goal or boundaries", async () => {
+  const x = await setup();
+  try {
+    const r = await x.create("", {});
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    const policy = x.calls[0]!;
+    await assert.rejects(x.supervisor.triageUpdate(policy, { id: r.id, operation: "update", autoAccept: true }), /cannot change/);
+    await assert.rejects(x.supervisor.triageUpdate(policy, { id: r.id, operation: "update", budgetShare: 90 }), /cannot change/);
+    await assert.rejects(x.supervisor.triageUpdate(policy, { id: r.id, operation: "update", goal: "new goal" }), /cannot change/);
+    await assert.rejects(x.supervisor.triageUpdate(policy, { id: r.id, operation: "pause" }), /only update/);
+    // Adding a task another active arrangement covers is rejected.
+    await assert.rejects(x.supervisor.triageUpdate(policy, { id: r.id, operation: "update", addTaskIds: "missing" }));
+    // A human pause invalidates the in-flight triage turn.
+    await x.supervisor.update({ id: r.id, operation: "pause" });
+    await assert.rejects(x.supervisor.triageUpdate(policy, { id: r.id, operation: "update", addTaskIds: "a" }), /no longer authorized/);
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("auto-accept switch widens the delivery turn to accept_task; default refuses", async () => {
+  const x = await setup([task("a", { status: "delivery_review" })]);
+  try {
+    await x.create(undefined, { repairTasks: false, autoAccept: false });
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    // Without the switch a delivery_review task is a human boundary: no dispatch.
+    assert.equal(x.calls.length, 0);
+    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.state, "needs_human");
+  }
+  finally {
+    x.supervisor.stop();
+  }
+  const y = await setup([task("a", { status: "delivery_review" })]);
+  try {
+    await y.create(undefined, { repairTasks: false, autoAccept: true });
+    y.setBusy(false);
+    await y.supervisor.reconcile("repo");
+    assert.equal(y.calls.length, 1);
+    assert.equal(y.calls[0]!.kind, "delivery");
+    await y.supervisor.assertAuthorized(y.calls[0]!, "a", "accept_task");
+    await assert.rejects(y.supervisor.assertAuthorized(y.calls[0]!, "a", "verify_claim"));
+    // autoAccept alone does not grant owner messaging; that needs repairTasks.
+    await assert.rejects(y.supervisor.assertAuthorized(y.calls[0]!, "a", "message_task_owner"));
+  }
+  finally {
+    y.supervisor.stop();
+  }
+});
+test("governor throttling blocks expensive starts but keeps cheap turns; paused blocks everything", async () => {
+  const metered = { runtimeId: "opencode" as const, profileId: null, model: { providerId: "openai", modelId: "gpt-5" }, reasoningEffort: null };
+  const meteredTask = (id: string, overrides: Partial<TaskRecord> = {}) => task(id, { runtimeSelection: { mode: "override", target: metered }, ...overrides });
+  // Normal tier: the start dispatches and the action is metered.
+  const x = await setup([meteredTask("a")]);
+  x.runner.usageWindow = () => ({ usedPercent: 5, resetsAt: Date.parse(now) + 2 * 60 * 60_000, windowDurationMinutes: 300, confidence: "reported" });
+  try {
+    await x.create(undefined, {});
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    assert.equal(x.calls[0]!.kind, "start");
+    const governors = await x.supervisor.governorStates("repo");
+    assert.equal(governors.codex?.dayActions, 1);
+  }
+  finally {
+    x.supervisor.stop();
+  }
+  // Ahead of pace: the expensive start waits with the throttle reason.
+  const t = await setup([meteredTask("a")]);
+  t.runner.usageWindow = () => ({ usedPercent: 5, resetsAt: Date.parse(now) + 2 * 60 * 60_000, windowDurationMinutes: 300, confidence: "reported" });
+  try {
+    await t.create(undefined, {});
+    t.setBusy(false);
+    await t.supervisor.reconcile("repo");
+    await t.supervisor.result(t.calls[0]!, "started");
+    t.runner.usageWindow = () => ({ usedPercent: 45, resetsAt: Date.parse(now) + 2 * 60 * 60_000, windowDurationMinutes: 300, confidence: "reported" });
+    await t.store.update((s) => { s.tasks.a!.status = "ready_to_run"; s.tasks.a!.updatedAt = "2026-11-11T10:05:00Z"; });
+    t.advance(16 * 60_000);
+    await t.supervisor.reconcile("repo");
+    const entry = (await t.supervisor.list())[0]!.tasks[0]!;
+    assert.equal(t.calls.length, 1);
+    assert.equal(entry.state, "waiting");
+    assert.match(entry.nextStep, /节流|配速/);
+  }
+  finally {
+    t.supervisor.stop();
+  }
+  // Paused window: nothing dispatches at all.
+  const p = await setup([meteredTask("a")]);
+  p.runner.usageWindow = () => ({ usedPercent: 95, resetsAt: Date.parse(now) + 60 * 60_000, windowDurationMinutes: 300, confidence: "reported" });
+  try {
+    await p.create(undefined, {});
+    p.setBusy(false);
+    await p.supervisor.reconcile("repo");
+    assert.equal(p.calls.length, 0);
+    assert.match((await p.supervisor.list())[0]!.tasks[0]!.nextStep, /额度保护|硬底线|预算/);
+  }
+  finally {
+    p.supervisor.stop();
+  }
+});
+test("partial triage success backs off instead of looping; fresh tasks still re-triage promptly", async () => {
+  const x = await setup();
+  try {
+    await x.create("", { startTasks: false, repairTasks: false });
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    // Classify only A; B is neither added nor declined.
+    await x.supervisor.triageUpdate(x.calls[0]!, { id: (await x.supervisor.list())[0]!.id, operation: "update", addTaskIds: "a" });
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    assert.equal((await x.supervisor.list())[0]!.needsTriage, true);
+    // After the backoff the remaining task is re-triaged.
+    x.advance(61 * 60_000);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 2);
+    assert.equal(x.calls[1]!.kind, "triage");
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("actions on runtimes with no known usage provider are metered under the unknown key", async () => {
+  const x = await setup([task("a")]);
+  try {
+    await x.create();
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    assert.equal(x.calls.length, 1);
+    const governors = await x.supervisor.governorStates("repo");
+    assert.equal(governors.unknown?.dayActions, 1);
+  }
+  finally {
+    x.supervisor.stop();
+  }
+});
+test("a late receipt cannot resurrect an action invalidated by pause", async () => {
+  const x = await setup();
+  try {
+    const r = await x.create();
+    x.setBusy(false);
+    await x.supervisor.reconcile("repo");
+    const policy = x.calls[0]!;
+    await x.supervisor.update({ id: r.id, operation: "pause" });
+    assert.equal((await x.supervisor.list())[0]!.tasks[0]!.action!.status, "uncertain");
+    await x.supervisor.result(policy, "late receipt after pause");
+    const entry = (await x.supervisor.list())[0]!.tasks[0]!;
+    assert.equal(entry.action!.status, "uncertain");
+    assert.notEqual(entry.lastAction, "late receipt after pause");
+  }
+  finally {
     x.supervisor.stop();
   }
 });
