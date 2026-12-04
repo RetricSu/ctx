@@ -407,14 +407,17 @@ export class BoardSupervisor {
     // Governor: one evaluation per provider per step. budgetShare is per
     // entrustment; the shared provider window uses the most permissive active
     // share (the common case is one standing entrustment per project).
+    // Tasks whose runtime maps to no known provider are metered under the
+    // "unknown" key with the conservative count fallback — unmappable never
+    // means unmetered.
     const now0 = this.now();
     const day = governorDayKey(now0);
-    const decisions = new Map<UsageProviderId, GovernorDecision>();
-    const providerShare = new Map<UsageProviderId, number>();
+    const decisions = new Map<string, GovernorDecision>();
+    const providerShare = new Map<string, number>();
+    const providerKeyFor = (target: RuntimeTarget | null | undefined): string => usageProviderIdForTarget(target ?? null) ?? "unknown";
     const noteProvider = (target: RuntimeTarget | null | undefined, share: number) => {
-      const providerId = usageProviderIdForTarget(target ?? null);
-      if (providerId)
-        providerShare.set(providerId, Math.max(providerShare.get(providerId) ?? 0, share));
+      const key = providerKeyFor(target);
+      providerShare.set(key, Math.max(providerShare.get(key) ?? 0, share));
     };
     for (const r of activeFollowups) {
       const share = r.budgetShare ?? DEFAULT_BUDGET_SHARE;
@@ -425,17 +428,14 @@ export class BoardSupervisor {
     for (const [providerId, share] of providerShare) {
       let window: GovernorWindow | null = null;
       try {
-        window = this.runner.usageWindow?.(providerId) ?? null;
+        window = providerId === "unknown" ? null : this.runner.usageWindow?.(providerId as UsageProviderId) ?? null;
       }
       catch {
         window = null;
       }
       decisions.set(providerId, evaluateGovernor({ state: snapshot.entrustmentGovernor[`${repoId}:${providerId}`] ?? null, window, budgetSharePercent: share, now: now0, day }));
     }
-    const decisionFor = (target: RuntimeTarget | null | undefined): GovernorDecision | null => {
-      const providerId = usageProviderIdForTarget(target ?? null);
-      return providerId ? decisions.get(providerId) ?? null : null;
-    };
+    const decisionFor = (target: RuntimeTarget | null | undefined): GovernorDecision | null => decisions.get(providerKeyFor(target)) ?? null;
     const repoHasInFlight = (s: typeof snapshot) => Object.values(s.managerFollowups).some((other) => other.repoId === repoId && other.state === "active"
       && (other.tasks.some((x) => x.action && ["prepared", "dispatched"].includes(x.action.status))
         || (other.triage && ["prepared", "dispatched"].includes(other.triage.status))));
@@ -608,9 +608,9 @@ export class BoardSupervisor {
               ? (r.autoAccept ? "检查交付；项目检查通过时自动验收" : "检查交付是否满足托付目标，未达标时通知负责人继续处理")
               : "检查失败证据，最多发送一次有界修正";
           t.action = { ...policy, status: "prepared", runId: null, result: "动作已持久预留，等待派发。", progressKey: progressKeyOf(task, s.agentRuns) };
-          const providerId = usageProviderIdForTarget(task.runtimeSelection.target ?? r.target);
-          if (providerId && decisions.has(providerId))
-            s.entrustmentGovernor[`${repoId}:${providerId}`] = recordGovernorAction(s.entrustmentGovernor[`${repoId}:${providerId}`]!, now, day);
+          const meterKey = providerKeyFor(task.runtimeSelection.target ?? r.target);
+          if (decisions.has(meterKey))
+            s.entrustmentGovernor[`${repoId}:${meterKey}`] = recordGovernorAction(s.entrustmentGovernor[`${repoId}:${meterKey}`]!, now, day);
           picked = { r: structuredClone(r), policy, task: structuredClone(task) };
         }
         // Triage: standing (project-wide) entrustments classify untriaged open
@@ -641,9 +641,9 @@ export class BoardSupervisor {
               const batch = untriaged.slice(0, MAX_TRIAGE_BATCH);
               const policy: FollowupPolicy = { followupId: r.id, taskId: "", revision: r.revision, actionId: randomUUID(), taskRevision: "", kind: "triage" };
               r.triage = { actionId: policy.actionId, revision: r.revision, status: "prepared", runId: null, result: "待分诊", taskIds: batch, checkAt: new Date(now + CHECK_MS).toISOString(), retryAt: null };
-              const providerId = usageProviderIdForTarget(r.target);
-              if (providerId && decisions.has(providerId))
-                s.entrustmentGovernor[`${repoId}:${providerId}`] = recordGovernorAction(s.entrustmentGovernor[`${repoId}:${providerId}`]!, now, day);
+              const meterKey = providerKeyFor(r.target);
+              if (decisions.has(meterKey))
+                s.entrustmentGovernor[`${repoId}:${meterKey}`] = recordGovernorAction(s.entrustmentGovernor[`${repoId}:${meterKey}`]!, now, day);
               picked = { r: structuredClone(r), policy, task: null, triageTaskIds: batch };
             }
           }

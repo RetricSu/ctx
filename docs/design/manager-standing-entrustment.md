@@ -73,7 +73,7 @@ BoardSupervisor 的 reconcile、single-flight、actionId 预留、回执对账�
 
 窗口重置（resetsAt 经过或 usedPercent 回落）自动回补恢复正常档。`budgetShare` 是账户级 usedPercent 之内更内侧的一层：托管永远给用户手动使用留余量。
 
-**兜底**：`confidence: unavailable` 或仅本地快照的 provider 退回保守计数预算（每日动作数上限）；读不到额度绝不视为额度无限。
+**兜底**：`confidence: unavailable` 或仅本地快照的 provider 退回保守计数预算（每日动作数上限）；运行目标无法映射到任何已知 provider 时同样按计数兜底（metering key `unknown`）。读不到额度绝不视为额度无限，不可映射绝不等于不可计量。
 
 ## 7. 停滞检测（取代"每任务 2 次动作上限"）
 
