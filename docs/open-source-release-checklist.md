@@ -12,8 +12,11 @@ Before making the GitHub repository public:
 - [x] Remove the maintainer's real email and local `/Users/retric` paths from the tracked tree.
 - [x] Rewrite reachable Git history to replace the real email with the GitHub noreply address and `/Users/retric` with `/Users/ctx-user`.
 - [x] Add third-party notices for production dependencies and embedded OpenCC data.
-- [x] Pin downloaded speech model archives with SHA-256 checksums.
+- [x] Pin downloaded speech model archives with SHA-256 checksums and reject unsafe archive paths/link entries.
+- [x] Pin the Hugging Face Whisper model to an exact revision.
 - [x] Make `pnpm audit --prod --audit-level=moderate` pass.
+- [x] Document Desktop credential reads, private usage endpoints, and local plaintext secret storage.
+- [ ] Decide whether usage credentials require per-provider explicit opt-in and encrypted storage before public launch.
 - [ ] Enable GitHub Secret Scanning, Push Protection, private vulnerability reporting, and branch protection.
 - [ ] Force-push the rewritten default branch, then ask existing clones to re-clone or reset.
 
@@ -30,6 +33,7 @@ Do not publish a Desktop binary until these are resolved and tested from a Finde
 - Runtime model and voice licenses, including redistribution terms for model archives and reference audio.
 - A full third-party notice bundle for Electron/Chromium and packaged native dependencies.
 - Network/proxy behavior for model downloads and usage providers.
+- Rename or guard `package:mac` so packaging cannot be confused with a destructive local `/Applications` install.
 
 ## History rewrite record
 

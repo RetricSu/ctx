@@ -14,6 +14,7 @@ import { decodePcm16Wav, encodePcm16Wav, float32ToInt16Bytes, int16BytesToFloat3
 import { audioHasSpeech } from "./speech-text.js";
 
 const MODEL_ID = "onnx-community/whisper-small";
+const MODEL_REVISION = "36050c46d777d46dc4b5f43f6d90574fc38f8732";
 const KOKORO_MODEL_ID = "sherpa-onnx/kokoro-int8-multi-lang-v1_1";
 const KOKORO_MODEL: ModelArchiveSpec = {
   modelId: KOKORO_MODEL_ID,
@@ -560,7 +561,11 @@ async function requireTranscriber(cacheDir: string): Promise<AutomaticSpeechReco
       env.cacheDir = cacheDir;
       env.allowLocalModels = true;
       env.allowRemoteModels = true;
-      return pipeline("automatic-speech-recognition", MODEL_ID, { dtype: "q8", device: "cpu" });
+      return pipeline("automatic-speech-recognition", MODEL_ID, {
+        dtype: "q8",
+        device: "cpu",
+        revision: MODEL_REVISION,
+      });
     });
   }
   return transcriberPromise;

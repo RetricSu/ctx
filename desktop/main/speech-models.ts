@@ -105,6 +105,7 @@ export async function ensureModelArchive(cacheDir: string, spec: ModelArchiveSpe
         `Downloaded speech model ${spec.modelId} failed SHA-256 verification (expected ${spec.sha256}, got ${actualSha256}).`,
       );
     }
+    await assertSafeArchiveEntries(archivePath, spec);
     try {
       await execFileAsync("tar", ["-xjf", archivePath, "-C", staging]);
     } catch (error) {
@@ -132,6 +133,32 @@ export async function pruneUnusedModelFiles(modelRoot: string, unusedFiles: stri
     }
     return rm(path.join(modelRoot, entry), { force: true });
   }));
+}
+
+async function assertSafeArchiveEntries(archivePath: string, spec: ModelArchiveSpec): Promise<void> {
+  const [{ stdout: names }, { stdout: verbose }] = await Promise.all([
+    execFileAsync("tar", ["-tjf", archivePath], { maxBuffer: 16 * 1024 * 1024 }),
+    execFileAsync("tar", ["-tvjf", archivePath], { maxBuffer: 16 * 1024 * 1024 }),
+  ]);
+  for (const name of names.split("\n")) {
+    if (!name) continue;
+    const normalized = path.posix.normalize(name);
+    if (
+      name.startsWith("/") ||
+      name.includes("\\") ||
+      normalized === ".." ||
+      normalized.startsWith("../") ||
+      normalized.includes("/../")
+    ) {
+      throw new Error(`Downloaded speech model ${spec.modelId} contains an unsafe archive path: ${name}`);
+    }
+  }
+  for (const line of verbose.split("\n")) {
+    const entryType = line[0];
+    if (entryType === "l" || entryType === "h") {
+      throw new Error(`Downloaded speech model ${spec.modelId} contains an unsupported link entry.`);
+    }
+  }
 }
 
 async function sha256File(filePath: string): Promise<string> {
