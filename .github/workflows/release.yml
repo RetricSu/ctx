@@ -86,4 +86,4 @@ jobs:
           if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
             gh release create "$GITHUB_REF_NAME" --generate-notes --title "$GITHUB_REF_NAME"
           fi
-          find artifacts -type f -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
+          find artifacts -type f ! -name builder-debug.yml -print0 | xargs -0 gh release upload "$GITHUB_REF_NAME" --clobber
