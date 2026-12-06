@@ -17,8 +17,8 @@ Before making the GitHub repository public:
 - [x] Make `pnpm audit --prod --audit-level=moderate` pass.
 - [x] Document Desktop credential reads, private usage endpoints, and local plaintext secret storage.
 - [ ] Decide whether usage credentials require per-provider explicit opt-in and encrypted storage before public launch.
-- [ ] Enable GitHub Secret Scanning, Push Protection, private vulnerability reporting, and branch protection.
-- [ ] Force-push the rewritten default branch, then ask existing clones to re-clone or reset.
+- [x] Force-push the rewritten default branch, then ask existing clones to re-clone or reset.
+- [ ] Enable GitHub Secret Scanning, Push Protection, private vulnerability reporting, and branch protection after the repository becomes public (these APIs are unavailable for the current private repository).
 
 Known development-only audit remainder: `pnpm audit --audit-level=moderate` still reports moderate advisories in `electron-builder`'s `glob`/`minimatch` chain. They are not in the production dependency tree. Do not force major overrides there without packaging tests.
 
