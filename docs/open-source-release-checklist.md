@@ -37,9 +37,9 @@ Do not publish a Desktop binary until these are resolved and tested from a Finde
 
 ## History rewrite record
 
-The prepared rewrite used these replacements across reachable branch history:
+The prepared rewrite replaced the maintainer's previous Gmail address with the
+GitHub noreply address and the previous macOS home directory with
+`/Users/ctx-user`. The original values are intentionally not repeated here.
 
-- `23436060+RetricSu@users.noreply.github.com` → `23436060+RetricSu@users.noreply.github.com`
-- `/Users/ctx-user` → `/Users/ctx-user`
-
-The sanitized task branch was verified against reachable blobs on `master` and the task branch before preparing the force-push.
+The sanitized task branch was verified against reachable blobs on `master` and
+the task branch before the force-push.
