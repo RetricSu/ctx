@@ -1,0 +1,41 @@
+# Open-source release checklist
+
+This checklist separates publishing the source repository from publishing a Desktop binary.
+
+## Source repository
+
+Before making the GitHub repository public:
+
+- [ ] Choose and add the project license.
+- [x] Add `SECURITY.md` and `CONTRIBUTING.md`.
+- [x] Add CI, Dependabot, and production dependency auditing.
+- [x] Remove the maintainer's real email and local `/Users/ctx-user` paths from the tracked tree.
+- [x] Rewrite reachable Git history to replace the real email with the GitHub noreply address and `/Users/ctx-user` with `/Users/ctx-user`.
+- [x] Add third-party notices for production dependencies and embedded OpenCC data.
+- [x] Pin downloaded speech model archives with SHA-256 checksums.
+- [x] Make `pnpm audit --prod --audit-level=moderate` pass.
+- [ ] Enable GitHub Secret Scanning, Push Protection, private vulnerability reporting, and branch protection.
+- [ ] Force-push the rewritten default branch, then ask existing clones to re-clone or reset.
+
+Known development-only audit remainder: `pnpm audit --audit-level=moderate` still reports moderate advisories in `electron-builder`'s `glob`/`minimatch` chain. They are not in the production dependency tree. Do not force major overrides there without packaging tests.
+
+## Desktop binary
+
+Do not publish a Desktop binary until these are resolved and tested from a Finder-launched packaged app:
+
+- macOS microphone usage description and permission request.
+- `sherpa-onnx-node` Electron ABI/rebuild verification on supported Node/Electron versions.
+- Developer ID signing, notarization, and a release artifact flow.
+- OpenCode version policy: bundled known-good binary or a tested version range with user-facing repair guidance.
+- Runtime model and voice licenses, including redistribution terms for model archives and reference audio.
+- A full third-party notice bundle for Electron/Chromium and packaged native dependencies.
+- Network/proxy behavior for model downloads and usage providers.
+
+## History rewrite record
+
+The prepared rewrite used these replacements across reachable branch history:
+
+- `23436060+RetricSu@users.noreply.github.com` → `23436060+RetricSu@users.noreply.github.com`
+- `/Users/ctx-user` → `/Users/ctx-user`
+
+The sanitized task branch was verified against reachable blobs on `master` and the task branch before preparing the force-push.

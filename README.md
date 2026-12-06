@@ -38,12 +38,14 @@ delivery decision—not a general multi-agent desktop.
 Ctx is experimental. The CLI is the deterministic core; the Desktop app is a
 macOS-focused v0 that currently expects local development tools such as Git,
 pnpm, and supported agent CLIs. OpenCode is intentionally pinned to a known
-good version until runtime capability negotiation lands.
+good version until runtime capability negotiation lands. The package is not
+published to npm; build the CLI from this repository.
 
 Security reports and contribution guidelines are in
 [`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
 Production dependency licenses are summarized in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The public-release gates are
+tracked in [`docs/open-source-release-checklist.md`](docs/open-source-release-checklist.md).
 
 ## Quick Start
 

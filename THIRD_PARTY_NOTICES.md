@@ -130,3 +130,7 @@ and are not enumerated as pnpm production dependencies here.
 - `@fontsource-variable/jetbrains-mono` (5.3.0)
 - `@fontsource-variable/space-grotesk` (5.3.0)
 
+## Embedded data
+
+- OpenCC `TSCharacters` traditional-to-simplified data (Apache-2.0), embedded in `desktop/main/speech-text.ts`. Source: https://github.com/BYVoid/OpenCC
+
