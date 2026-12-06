@@ -6,7 +6,7 @@ This checklist separates publishing the source repository from publishing a Desk
 
 Before making the GitHub repository public:
 
-- [ ] Choose and add the project license.
+- [x] Choose and add the project license (MIT).
 - [x] Add `SECURITY.md` and `CONTRIBUTING.md`.
 - [x] Add CI, Dependabot, and production dependency auditing.
 - [x] Remove the maintainer's real email and local `/Users/ctx-user` paths from the tracked tree.
