@@ -2,5 +2,5 @@ packages:
   - .
 
 overrides:
-  cross-spawn: ">=7.1.2"
-  tar: ">=8.0.2"
+  cross-spawn: ">=7.1.2 <8"
+  tar: ">=8.0.2 <9"
