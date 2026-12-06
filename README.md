@@ -33,6 +33,18 @@ The bounded OpenCode-first Desktop v0 is specified in
 an implementation brief for one repo, one worktree, one task, and one human
 delivery decision—not a general multi-agent desktop.
 
+## Project status
+
+Ctx is experimental. The CLI is the deterministic core; the Desktop app is a
+macOS-focused v0 that currently expects local development tools such as Git,
+pnpm, and supported agent CLIs. OpenCode is intentionally pinned to a known
+good version until runtime capability negotiation lands.
+
+Security reports and contribution guidelines are in
+[`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
+Production dependency licenses are summarized in
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
+
 ## Quick Start
 
 ```bash

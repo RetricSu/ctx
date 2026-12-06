@@ -20,6 +20,7 @@ const KOKORO_MODEL: ModelArchiveSpec = {
   directory: "kokoro-int8-multi-lang-v1_1",
   archiveUrl: "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/kokoro-int8-multi-lang-v1_1.tar.bz2",
   maxArchiveBytes: 220 * 1024 * 1024,
+  sha256: "259c9c8bc906d6078e4e0570421885dabb68b539c2f970fcbb890a58eeaf3e9c",
   requiredFiles: [
     "model.int8.onnx",
     "voices.bin",

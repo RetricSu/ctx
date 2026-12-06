@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
-import { createWriteStream } from "node:fs";
+import { createHash } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
 import { access, mkdir, mkdtemp, rename, rm } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
@@ -17,6 +18,8 @@ export interface ModelArchiveSpec {
   archiveUrl: string;
   /** Hard download cap; archives beyond this are rejected while downloading. */
   maxArchiveBytes: number;
+  /** SHA-256 digest of the downloaded archive, checked before extraction. */
+  sha256: string;
   /** Files that must exist (relative to the model root) for the model to be usable. */
   requiredFiles: string[];
   /** Extra archive files the runtime never reads; deleted after extract and on later startups. */
@@ -31,6 +34,7 @@ export const STREAMING_ZIPFORMER_MODEL: ModelArchiveSpec = {
   archiveUrl:
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-bilingual-zh-en-2023-02-20-mobile.tar.bz2",
   maxArchiveBytes: 400 * 1024 * 1024,
+  sha256: "45b8d04fe8faf5146397ff2e71d90ca8effdfcbe9adc30fdce769e92cabd6b03",
   requiredFiles: [
     "encoder-epoch-99-avg-1.int8.onnx",
     // The mobile archive ships the decoder in fp32 only; it is 14 MB.
@@ -48,6 +52,7 @@ export const SENSE_VOICE_MODEL: ModelArchiveSpec = {
   archiveUrl:
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17.tar.bz2",
   maxArchiveBytes: 260 * 1024 * 1024,
+  sha256: "7d1efa2138a65b0b488df37f8b89e3d91a60676e416f515b952358d83dfd347e",
   requiredFiles: ["model.int8.onnx", "tokens.txt"],
 };
 
@@ -58,6 +63,7 @@ export const POCKET_TTS_MODEL: ModelArchiveSpec = {
   archiveUrl:
     "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/sherpa-onnx-pocket-tts-int8-2026-01-26.tar.bz2",
   maxArchiveBytes: 110 * 1024 * 1024,
+  sha256: "f4da7c7bd465f7b91e89191487fe90504396a51d6f0bcf94d0787633e2657293",
   requiredFiles: [
     "lm_flow.int8.onnx",
     "lm_main.int8.onnx",
@@ -93,6 +99,12 @@ export async function ensureModelArchive(cacheDir: string, spec: ModelArchiveSpe
   const archivePath = path.join(staging, "model.tar.bz2");
   try {
     await downloadModelArchive(archivePath, spec);
+    const actualSha256 = await sha256File(archivePath);
+    if (actualSha256 !== spec.sha256.toLowerCase()) {
+      throw new Error(
+        `Downloaded speech model ${spec.modelId} failed SHA-256 verification (expected ${spec.sha256}, got ${actualSha256}).`,
+      );
+    }
     try {
       await execFileAsync("tar", ["-xjf", archivePath, "-C", staging]);
     } catch (error) {
@@ -120,6 +132,12 @@ export async function pruneUnusedModelFiles(modelRoot: string, unusedFiles: stri
     }
     return rm(path.join(modelRoot, entry), { force: true });
   }));
+}
+
+async function sha256File(filePath: string): Promise<string> {
+  const hash = createHash("sha256");
+  for await (const chunk of createReadStream(filePath)) hash.update(chunk);
+  return hash.digest("hex");
 }
 
 async function downloadModelArchive(destination: string, spec: ModelArchiveSpec): Promise<void> {
