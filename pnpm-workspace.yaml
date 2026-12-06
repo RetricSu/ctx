@@ -4,3 +4,6 @@ packages:
 overrides:
   cross-spawn: ">=7.1.2 <8"
   tar: ">=8.0.2 <9"
+  # node-gyp 12.x calls the tar 7 API; tar 8 breaks Electron native rebuilds
+  # (release CI node-pty failure). Dev-only path, not covered by audit --prod.
+  node-gyp>tar: ">=7.5.4 <8"
