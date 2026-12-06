@@ -38,5 +38,12 @@ for (const license of licenses) {
   lines.push("");
 }
 
+lines.push(
+  "## Embedded data",
+  "",
+  "- OpenCC `TSCharacters` traditional-to-simplified data (Apache-2.0), embedded in `desktop/main/speech-text.ts`. Source: https://github.com/BYVoid/OpenCC",
+  "",
+);
+
 writeFileSync("THIRD_PARTY_NOTICES.md", `${lines.join("\n")}\n`);
 console.log(`Wrote THIRD_PARTY_NOTICES.md for ${licenses.length} license groups.`);
