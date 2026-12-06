@@ -127,7 +127,7 @@ async function setupFollowup(scoped = false) {
   const desk = await runs.sendManagerDesk({ repoId: preflight.repoId, ...(scoped ? { entrustment: { taskIds: [a.id, b.id], startTasks: false, repairTasks: false, autoAccept: false, createTasks: false } } : {}), message: "盯住 A/B，按优先级启动已授权任务；失败先排查，验收找我。", runtimeTarget: DEFAULT_TARGET });
   const manager = services[0]!;
   const tools = manager.starts[0]!.toolSession!;
-  const create = async (taskIds = [a.id, b.id].join(",")) => JSON.parse(await tools.invoke("create_manager_followup", { goal: "推进 A/B", taskIds, constraints: "原会话内修正；不自动验收", stopCondition: "完成或需要授权与产品决定", startTasks: true, repairTasks: true })) as ManagerFollowup;
+  const create = async (taskIds = [a.id, b.id].join(","), repairTasks = true) => JSON.parse(await tools.invoke("create_manager_followup", { goal: "推进 A/B", taskIds, constraints: "原会话内修正；不自动验收", stopCondition: "完成或需要授权与产品决定", startTasks: true, repairTasks })) as ManagerFollowup;
   const idle = () => manager.emit({ kind: "idle", sessionId: manager.sessions[0]! });
   return { project, runs, preflight, a, b, desk, manager, tools, create, idle, services, factory, stateRoot };
 }
@@ -135,7 +135,7 @@ test("human entrustment -> durable scope -> event wake -> existing start tool ->
   const x = await setupFollowup();
   try {
     await x.project.setTaskInitialMessage(x.a.id, "Full human request: write the exact alpha proof file.");
-    const r = await x.create();
+    const r = await x.create([x.a.id, x.b.id].join(","), false);
     assert.deepEqual(r.tasks.map((t) => t.taskId), [x.a.id, x.b.id]);
     assert.equal(x.manager.prompts.length, 1);
     x.idle();
