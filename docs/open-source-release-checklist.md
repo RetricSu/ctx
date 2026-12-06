@@ -34,6 +34,7 @@ Do not publish a Desktop binary until these are resolved and tested from a Finde
 - A full third-party notice bundle for Electron/Chromium and packaged native dependencies.
 - Network/proxy behavior for model downloads and usage providers.
 - Rename or guard `package:mac` so packaging cannot be confused with a destructive local `/Applications` install.
+- Replace the unsigned cross-platform artifacts from `.github/workflows/release.yml` with signed/notarized release artifacts before announcing binaries.
 
 ## History rewrite record
 
