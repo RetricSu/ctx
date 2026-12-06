@@ -7,6 +7,7 @@ const workerSource = readFileSync(path.join(process.cwd(), "desktop", "main", "s
 
 test("local STT uses whisper-small, detects language, and chunks long recordings", () => {
   assert.match(workerSource, /onnx-community\/whisper-small/);
+  assert.match(workerSource, /36050c46d777d46dc4b5f43f6d90574fc38f8732/);
   assert.match(workerSource, /detectSpeechLanguage/);
   assert.match(workerSource, /decoder_input_ids: \[startToken\]/);
   assert.match(workerSource, /chunk_length_s: 30/);

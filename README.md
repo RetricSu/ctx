@@ -3,9 +3,11 @@
 Deterministic context control for codebases.
 
 `ctx` keeps a repo-local graph of important project decisions, constraints, and
-architecture facts. It does not call an LLM. Humans and agents author claims;
-the CLI deterministically validates their shape, source anchors, dependencies,
-verification state, relevance, and CI policy.
+architecture facts. The ctx core does not call an LLM. Humans and agents author
+claims; the CLI deterministically validates their shape, source anchors,
+dependencies, verification state, relevance, and CI policy. The optional
+Desktop app can orchestrate external agent runtimes, but those runtimes are not
+part of the deterministic ctx core.
 
 The graph is a thin project-knowledge layer, not a replacement for source code
 or an exhaustive description of the repository. See
@@ -46,6 +48,15 @@ Security reports and contribution guidelines are in
 Production dependency licenses are summarized in
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The public-release gates are
 tracked in [`docs/open-source-release-checklist.md`](docs/open-source-release-checklist.md).
+
+## Privacy and credentials
+
+The Desktop usage panel can read existing local CLI credential files and call
+provider-specific usage endpoints, including some private or reverse-engineered
+endpoints. Credentials pasted into the UI are stored locally in a `0600` JSON
+file; that limits other local users but is not encryption. Review
+[`docs/usage-subscription-direct-config.md`](docs/usage-subscription-direct-config.md)
+before enabling provider usage features, especially on shared machines.
 
 ## Quick Start
 
@@ -158,8 +169,10 @@ After installing and building `ctx`, the required check is:
 pnpm run ci
 ```
 
-The repository's `ci` script builds the CLI, runs all tests, and then executes
-`ctx check --ci`. In an external repository, invoke the installed CLI directly.
+The repository's `ci` script builds the CLI, runs the CLI test suite, and then
+executes `ctx check --ci`. GitHub CI additionally runs the Desktop typecheck,
+Desktop test suite, and Desktop build through `pnpm run check:desktop`. In an
+external repository, invoke the installed CLI directly.
 
 ## Accept and merge from a task worktree
 

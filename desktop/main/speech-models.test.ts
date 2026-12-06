@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import os from "node:os";
 import path from "node:path";
@@ -48,6 +49,39 @@ test("ensureModelArchive rejects an archive with the wrong SHA-256", async () =>
       requiredFiles: ["model.onnx"],
     };
     await assert.rejects(() => ensureModelArchive(path.join(root, "cache"), spec), /SHA-256 verification/);
+    assert.equal(existsSync(path.join(root, "cache", "fixture-model")), false);
+  } finally {
+    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+  }
+});
+
+test("ensureModelArchive rejects link entries before extraction", async () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "ctx-speech-link-"));
+  const staging = path.join(root, "fixture-model");
+  mkdirSync(staging, { recursive: true });
+  writeFileSync(path.join(staging, "model.onnx"), "fixture");
+  symlinkSync(path.join(root, "outside.onnx"), path.join(staging, "linked.onnx"));
+  const archive = path.join(root, "fixture.tar.bz2");
+  await execFileAsync("tar", ["-cjf", archive, "-C", root, "fixture-model"]);
+  const sha256 = createHash("sha256").update(readFileSync(archive)).digest("hex");
+
+  const server = createServer((request, response) => {
+    response.setHeader("content-type", "application/x-bzip2");
+    response.end(readFileSync(archive));
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const address = server.address();
+    assert.ok(address && typeof address === "object");
+    const spec: ModelArchiveSpec = {
+      modelId: "fixture-model",
+      directory: "fixture-model",
+      archiveUrl: `http://127.0.0.1:${address.port}/fixture.tar.bz2`,
+      maxArchiveBytes: 1024 * 1024,
+      sha256,
+      requiredFiles: ["model.onnx"],
+    };
+    await assert.rejects(() => ensureModelArchive(path.join(root, "cache"), spec), /unsupported link entry/);
     assert.equal(existsSync(path.join(root, "cache", "fixture-model")), false);
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));

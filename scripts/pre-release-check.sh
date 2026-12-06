@@ -8,4 +8,5 @@ print "Running full pre-release checks"
 pnpm run check
 pnpm run typecheck:desktop
 pnpm run test:desktop:full
+pnpm run build:desktop
 print "Full pre-release checks passed."
