@@ -44,10 +44,11 @@ good version until runtime capability negotiation lands. The package is not
 published to npm; build the CLI from this repository.
 
 Security reports and contribution guidelines are in
-[`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md).
-Production dependency licenses are summarized in
-[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The public-release gates are
-tracked in [`docs/open-source-release-checklist.md`](docs/open-source-release-checklist.md).
+[`SECURITY.md`](SECURITY.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md). Ctx is
+released under the [MIT License](LICENSE). Production dependency licenses are
+summarized in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md). The
+public-release gates are tracked in
+[`docs/open-source-release-checklist.md`](docs/open-source-release-checklist.md).
 
 ## Privacy and credentials
 
